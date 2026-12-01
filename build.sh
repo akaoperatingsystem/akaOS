@@ -135,9 +135,8 @@ Target Architecture & Firmware:
 Desktop & Session Configuration:
   --desktop, --desktop-env NAME
                                Upstream desktop selection:
-                                 onyx         : Hardened native Onyx desktop and application suite
-                                 hellodesktop : Official helloDesktop (Menu, Dock, Filer, Openbox)
-                                 none    : No upstream desktop (headless/console)
+                                 onyx : Hardened native Onyx desktop and application suite
+                                 none : No upstream desktop (headless/console)
   --session-mode NAME          Default boot session mode:
                                  console : Direct tty1 shell login (default)
                                  desktop : Autostart graphical desktop environment
@@ -364,8 +363,7 @@ configure_build_interactively() {
                 if selection="$(akaos_ui_menu \
                     "Select Desktop Environment" "Choose desktop environment to bundle:" "$menu_desktop" \
                     "onyx" "Onyx (Hardened native desktop and full application suite) [Recommended]" \
-                    "none" "None (Pure Console / No GUI desktop installed) [Default]" \
-                    "hellodesktop" "helloDesktop (Menu, Dock, Filer, Openbox)")"; then
+                    "none" "None (Pure Console / No GUI desktop installed) [Default]")"; then
                     menu_desktop="$selection"
                     if [[ "$menu_desktop" == "none" && "$menu_session" == "desktop" ]]; then
                         menu_session="console"
@@ -531,15 +529,14 @@ while [[ $# -gt 0 ]]; do
             ;;
         --desktop|--desktop-env)
             if [[ $# -lt 2 ]]; then
-                echo "$1 requires onyx, hellodesktop, or none" >&2
+                echo "$1 requires onyx or none" >&2
                 exit 2
             fi
             target_desktop="$2"
             case "$target_desktop" in
                 none) target_desktop="none" ;;
                 onyx) target_desktop="onyx" ;;
-                hellodesktop|default) target_desktop="hellodesktop" ;;
-                *) echo "Unsupported desktop '$target_desktop'; supported: onyx, hellodesktop, none" >&2; exit 2 ;;
+                *) echo "Unsupported desktop '$target_desktop'; supported: onyx, none" >&2; exit 2 ;;
             esac
             if [[ "$target_desktop" != "none" ]]; then
                 session_mode="desktop"
@@ -654,14 +651,14 @@ case "$arch" in
         exit 2
         ;;
 esac
-if [[ "$target_desktop" != "none" && "$target_desktop" != "hellodesktop" && "$arch" != "x86_64" ]]; then
-    echo "Official upstream desktop '$target_desktop' is currently supported only for x86_64; rejecting $arch rather than packaging incompatible binaries." >&2
+if [[ "$target_desktop" != "none" && "$arch" != "x86_64" ]]; then
+    echo "Desktop '$target_desktop' is currently supported only for x86_64; rejecting $arch rather than packaging incompatible binaries." >&2
     exit 2
 fi
-if [[ "$target_desktop" == "none" || "$target_desktop" == "hellodesktop" || "$target_desktop" == "onyx" || "$target_desktop" == "default" ]]; then
+if [[ "$target_desktop" == "none" || "$target_desktop" == "onyx" ]]; then
     :
 else
-    echo "[ERROR] Unsupported desktop '$target_desktop'; supported: onyx, hellodesktop, none" >&2
+    echo "[ERROR] Unsupported desktop '$target_desktop'; supported: onyx, none" >&2
     exit 2
 fi
 case "$disk_type" in
@@ -1926,7 +1923,6 @@ build_account_program sudo "$ROOT_DIR/userspace/bin/sudo/main.c" SUDO.ELF
 build_user_program reboot "$ROOT_DIR/userspace/bin/reboot/main.c" REBOOT.ELF
 build_user_program poweroff "$ROOT_DIR/userspace/bin/poweroff/main.c" POWEROFF.ELF
 build_user_program lumen "$ROOT_DIR/userspace/bin/lumen/main.c" LUMEN.ELF
-build_user_program hellodesktop-session "$ROOT_DIR/userspace/bin/hellodesktop-session/main.c" HELLODESKTOP_SESSION.ELF
 build_user_program palette "$ROOT_DIR/userspace/bin/palette/main.c" PALETTE.ELF
 build_user_program terminal "$ROOT_DIR/userspace/bin/terminal/main.c" TERMINAL.ELF
 build_user_program notify "$ROOT_DIR/userspace/bin/notify/main.c" NOTIFY.ELF
@@ -2476,20 +2472,7 @@ else
     echo "[INFO] Upstream X11 client libraries are not built"
 fi
 
-# The upstream Openbox window manager is the window manager of the
-# helloDesktop session.  The build of the window manager also installs the
-# helloDesktop theme and points the window manager at it, so it runs again
-# when the theme of the session changed.
-if [[ "$target_desktop" == "hellodesktop" ]]; then
-    if [[ -f "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/lib/libX11.so.6" &&
-          -f "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/lib/libpng16.so.16" &&
-          -f "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/lib/pkgconfig/pangoxft.pc" ]]; then
-        echo "[BUILD] Upstream Openbox window manager"
-        bash "$ROOT_DIR/tools/build-upstream-openbox.sh"
-    else
-        echo "[INFO] The upstream X11 client stack is not built; the window manager of the session is missing"
-    fi
-elif [[ -f "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/bin/openbox" ]]; then
+if [[ -f "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/bin/openbox" ]]; then
     echo "[INFO] Upstream Openbox window manager is already staged: $UPSTREAM_GRAPHICS_SYSROOT/usr/local/bin/openbox"
 fi
 
@@ -3424,49 +3407,6 @@ if [[ "$UPSTREAM_CAIRO_ENABLED" -eq 1 ]]; then
     fi
 fi
 UPSTREAM_OPENBOX_INITRAMFS_ARGS=()
-if [[ "$target_desktop" == "hellodesktop" ]]; then
-if [[ -f "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/bin/openbox" ]]; then
-    echo "[BUILD] Staging the upstream Openbox window manager"
-    # The window manager and the libraries it needs travel in the local
-    # prefix, which is where the dynamic loader looks for them.
-    UPSTREAM_OPENBOX_INITRAMFS_ARGS=(
-        --dir "/usr/local/etc"
-        --dir "/usr/local/etc/xdg"
-        --dir "/usr/local/etc/xdg/openbox"
-        --dir "/usr/local/etc/openbox"
-        --file "/usr/local/bin/openbox:$UPSTREAM_GRAPHICS_SYSROOT/usr/local/bin/openbox:exec"
-        --file "/usr/local/etc/xdg/openbox/rc.xml:$UPSTREAM_GRAPHICS_SYSROOT/usr/local/etc/xdg/openbox/rc.xml:0444"
-        --file "/usr/local/etc/xdg/openbox/menu.xml:$UPSTREAM_GRAPHICS_SYSROOT/usr/local/etc/xdg/openbox/menu.xml:0444"
-        --file "/usr/local/etc/openbox/rc.xml:$UPSTREAM_GRAPHICS_SYSROOT/usr/local/etc/xdg/openbox/rc.xml:0444"
-        --file "/usr/local/etc/openbox/menu.xml:$UPSTREAM_GRAPHICS_SYSROOT/usr/local/etc/xdg/openbox/menu.xml:0444"
-    )
-    for openbox_library in libobt.so.2 libobrender.so.32 libxml2.so.2 \
-        libpangoxft-1.0.so.0 libpango-1.0.so.0 libXft.so.2 libglib-2.0.so.0 \
-        libX11.so.6 libXext.so.6 libXrender.so.1 libXcursor.so.1 libXrandr.so.2 \
-        libXinerama.so.1 libICE.so.6 libSM.so.6 libxcb.so.1 libpng16.so.16; do
-        library_path="$(akaos_find_lib "${openbox_library}*" "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/lib" "$UPSTREAM_GRAPHICS_SYSROOT/usr/lib")"
-        [[ -n "$library_path" ]] || continue
-        UPSTREAM_OPENBOX_INITRAMFS_ARGS+=(
-            --file "/lib/$openbox_library:$library_path:0444"
-            --file "/usr/local/lib/$openbox_library:$library_path:0444"
-        )
-    done
-    if [[ -d "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/share/themes" ]]; then
-        while IFS= read -r theme_dir; do
-            relative_path="${theme_dir#"$UPSTREAM_GRAPHICS_SYSROOT/usr/local/share/"}"
-            UPSTREAM_OPENBOX_INITRAMFS_ARGS+=(
-                --dir "/usr/local/share/$relative_path"
-            )
-        done < <(find "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/share/themes" -path "*/openbox-3*" -type d | sort)
-        while IFS= read -r theme_file; do
-            relative_path="${theme_file#"$UPSTREAM_GRAPHICS_SYSROOT/usr/local/share/"}"
-            UPSTREAM_OPENBOX_INITRAMFS_ARGS+=(
-                --file "/usr/local/share/$relative_path:$theme_file:0444"
-            )
-        done < <(find "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/share/themes" -path "*/openbox-3*" -type f | sort)
-    fi
-fi
-fi
 
 UPSTREAM_LXPANEL_INITRAMFS_ARGS=()
 if [[ "$target_desktop" == "lxde" && -f "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/bin/lxpanel" ]]; then
@@ -3745,45 +3685,6 @@ if [[ "$UPSTREAM_FREETYPE_ENABLED" -eq 1 ]]; then
 fi
 
 UPSTREAM_X11_INITRAMFS_ARGS=()
-# The console profile packages no desktop files, and the client libraries of
-# the X Window System belong to the desktop.
-if [[ "$target_desktop" == "hellodesktop" &&
-      -f "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/lib/libX11.so.6" ]]; then
-    echo "[BUILD] Staging the upstream X11 client libraries"
-    for x11_library in \
-        libX11.so.6 libX11-xcb.so.1 libSM.so.6 libICE.so.6 libXext.so.6 libXRes.so.1 libXrender.so.1 libXfixes.so.3 \
-        libXdamage.so.1 libXcomposite.so.1 libXi.so.6 libXrandr.so.2 \
-        libXcursor.so.1 libXtst.so.6 libxcb.so.1 libxcb-render.so.0 libxcb-shm.so.0 libxcb-render-util.so.0 libXau.so.6 \
-        libXdmcp.so.6 libXft.so.2 libXinerama.so.1 ; do
-        if [[ -f "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/lib/$x11_library" ]]; then
-            UPSTREAM_X11_INITRAMFS_ARGS+=(
-                --file "/lib/$x11_library:$UPSTREAM_GRAPHICS_SYSROOT/usr/local/lib/$x11_library:0444"
-                --file "/usr/local/lib/$x11_library:$UPSTREAM_GRAPHICS_SYSROOT/usr/local/lib/$x11_library:0444"
-            )
-        fi
-    done
-    if [[ -f "$BUILD_DIR/X11_CLIENT.ELF" ]]; then
-        UPSTREAM_X11_INITRAMFS_ARGS+=(
-            --file "/bin/x11-client:$BUILD_DIR/X11_CLIENT.ELF:exec"
-        )
-    fi
-    if [[ -f "$BUILD_DIR/X11_WM_CLIENT.ELF" ]]; then
-        UPSTREAM_X11_INITRAMFS_ARGS+=(
-            --file "/bin/x11-wm-client:$BUILD_DIR/X11_WM_CLIENT.ELF:exec"
-        )
-    fi
-    # The client library of the X Window System builds its locale database
-    # from the files of the locale directory, and a client that asks for an
-    # input method reads the same files.
-    if [[ -d "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/share/X11/locale" ]]; then
-        while IFS= read -r locale_file; do
-            locale_relative="${locale_file#"$UPSTREAM_GRAPHICS_SYSROOT/usr/local/"}"
-            UPSTREAM_X11_INITRAMFS_ARGS+=(
-                --file "/usr/local/$locale_relative:$locale_file:0444"
-            )
-        done < <(find "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/share/X11/locale" -type f | sort)
-    fi
-fi
 
 echo "[BUILD] akaOS initramfs archive (Desktop: $target_desktop, Session: $session_mode, Software: $menu_software)"
 
@@ -3815,20 +3716,6 @@ if [[ "${AKAOS_LOW_MEMORY_PROFILE:-0}" == "1" ]]; then
     initramfs_profile_args+=(--profile minimal)
 fi
 desktop_files=()
-if [[ "$target_desktop" == "hellodesktop" ]]; then
-    # The helloDesktop session needs the compositor that owns the framebuffer,
-    # the display server that speaks X11, and the window manager that draws
-    # the frames of the windows.
-    desktop_files=(
-        --file "/bin/lumen:$BUILD_DIR/LUMEN.ELF:exec"
-        --file "/bin/xserver:$BUILD_DIR/XSERVER.ELF:exec"
-        --file "/bin/x11-server:$BUILD_DIR/DISPLAY_PROTOCOLS.ELF:exec"
-        --file "/bin/display-protocols:$BUILD_DIR/DISPLAY_PROTOCOLS.ELF:exec"
-        --file "/bin/wayland-compositor:$BUILD_DIR/DISPLAY_PROTOCOLS.ELF:exec"
-        --file "/bin/hellodesktop-session:$BUILD_DIR/HELLODESKTOP_SESSION.ELF:exec"
-        --file "/bin/terminal:$BUILD_DIR/TERMINAL.ELF:exec"
-    )
-fi
 python3 "$ROOT_DIR/tools/mkinitramfs.py" "$BUILD_DIR/initramfs.img" $(get_initramfs_args) \
     "${desktop_files[@]}" \
     --exclude-long-vfs-names \
@@ -4085,22 +3972,7 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$BUILD_DIR/initramfs.img" $(get_initra
     --file "/lib/libakaos-capacity-11.so:$BUILD_DIR/libakaos-versioned.so:0444" \
     --file "/lib/libpthread.so:$BUILD_DIR/libpthread.so:0444" \
     --file "/lib/libpthread.so.0:$BUILD_DIR/libpthread.so:0444" \
-    $([[ "$target_desktop" == "hellodesktop" && "$menu_software" != "minimal" ]] && echo "
-    --file /lib/libglib.so:$BUILD_DIR/libglib.so:0444
-    --file /lib/libglib-2.0.so.0:$BUILD_DIR/libglib.so:0444
-    --file /lib/libgobject-2.0.so.0:$BUILD_DIR/libglib.so:0444
-    --file /lib/libgio.so:$BUILD_DIR/libgio.so:0444
-    --file /lib/libgio-2.0.so.0:$BUILD_DIR/libgio.so:0444
-    --file /lib/libgtk.so:$BUILD_DIR/libgtk.so:0444
-    --file /lib/libgtk-3.so.0:$BUILD_DIR/libgtk.so:0444
-    --file /lib/libgdk-3.so.0:$BUILD_DIR/libgtk.so:0444
-    --file /lib/libQt6Core.so:$BUILD_DIR/libQt6Core.so:0444
-    --file /lib/libQt6Core.so.6:$BUILD_DIR/libQt6Core.so:0444
-    --file /lib/libQt6Gui.so:$BUILD_DIR/libQt6Gui.so:0444
-    --file /lib/libQt6Gui.so.6:$BUILD_DIR/libQt6Gui.so:0444
-    --file /lib/libQt6Widgets.so:$BUILD_DIR/libQt6Widgets.so:0444
-    --file /lib/libQt6Widgets.so.6:$BUILD_DIR/libQt6Widgets.so:0444") \
-        --file "/etc/test_all_181_commands.sh:$ROOT_DIR/userspace/etc/test_all_181_commands.sh:0755" \
+    --file "/etc/test_all_181_commands.sh:$ROOT_DIR/userspace/etc/test_all_181_commands.sh:0755" \
 --file "/etc/passwd:$ROOT_DIR/userspace/etc/passwd:0644" \
     --file "/etc/group:$ROOT_DIR/userspace/etc/group:0644" \
     --file "/etc/sudoers:$ROOT_DIR/userspace/etc/sudoers:0440" \

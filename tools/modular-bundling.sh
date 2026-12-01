@@ -52,21 +52,16 @@ get_initramfs_args() {
         )
     fi
 
-    # 2. If not the helloDesktop desktop, exclude the desktop programs
-    if [[ "$dt" != "hellodesktop" ]]; then
-        args+=(
-            --exclude-prefix "/bin/lumen"
-            --exclude-prefix "/bin/terminal"
-            --exclude-prefix "/bin/xserver"
-            --exclude-prefix "/bin/hellodesktop-session"
-        )
-    fi
+    # 2. Exclude legacy Lumen/X11/helloDesktop binaries across all supported profiles (onyx / none)
+    args+=(
+        --exclude-prefix "/bin/lumen"
+        --exclude-prefix "/bin/terminal"
+        --exclude-prefix "/bin/xserver"
+        --exclude-prefix "/bin/hellodesktop-session"
+    )
 
     if [[ "$dt" == "onyx" ]]; then
         args+=(
-            --exclude-prefix "/bin/lumen"
-            --exclude-prefix "/bin/xserver"
-            --exclude-prefix "/bin/hellodesktop-session"
             --exclude-prefix "/bin/webviewer"
             --exclude-prefix "/bin/status_cgi"
             --exclude-prefix "/var/www/cgi-bin/status"
