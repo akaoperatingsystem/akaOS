@@ -24,21 +24,25 @@ Target Architecture & Firmware:
 Desktop & Session Options:
   --desktop, --desktop-env NAME
                                Upstream desktop selection:
-                                 onyx : Hardened native Onyx desktop and application suite
-                                 none : No upstream desktop (headless/console)
+                                 onyx    : Hardened native Onyx desktop and application suite
+                                 none    : No upstream desktop (headless/console)
   --session-mode NAME          Default boot session mode:
-                                 console : Direct tty1 shell login
+                                 console : Direct tty1 shell login (default)
                                  desktop : Autostart graphical desktop environment
 
 Software Package Bundle:
   --software, --software-bundle NAME
                                Software bundle selection:
-                                 all     : Full suite (All 124+ tools, GUIs, Net, Dev, Audio, WMs)
-                                 desktop : Desktop Essentials (GUIs, Editors, Tools, Panels)
-                                 net     : Network & Servers (wget, curl, httpd, sshd, telnetd, tftpd)
-                                 dev     : Developer & Diagnostics (akafetch, pkg, lscpu, lspci, gpuinfo)
+                                 all     : Full Suite (All 124+ tools, GUI apps, WMs, GTK3/4, Qt6, X11 libs)
+                                 apps    : All Apps (All 124+ tools without heavy upstream GUI libs)
+                                 libs    : Runtime Libraries (Shared libc, GLib, GTK3/4, Qt6, Cairo, X11 libs)
+                                 desktop : Desktop Essentials (GUIs, Editors, Panels, Tools, Compositors)
+                                 net     : Network & Server Suite (wget, curl, httpd, sshd, telnetd, tftpd, ip)
+                                 dev     : Developer & Diagnostics (akafetch, pkg, lscpu, lspci, gpuinfo, sysmon)
+                                 manual  : Manual Package Selector (Checklist of individual packages)
                                  minimal : Minimal Base (Core Unix utilities & akash shell only)
                                  none    : None (Barebones kernel bootstrap only)
+  --packages LIST              Comma-separated list of individual packages to bundle (manual mode)
 
 Display & Interface Options:
   --boot-mode NAME             Boot display mode: splash or text (default: splash)
@@ -71,6 +75,7 @@ Hardware Device & Emulation Flags:
 Examples:
   ./run.sh                                       # Interactive TUI configuration menu
   ./run.sh --arch x86_64 --firmware uefi --gui
+  ./run.sh --arch x86_64 --desktop onyx --gui
   ./run.sh --arch x86_64 --device virtio --smp 4 --mem 1G --gui
   ./run.sh --arch x86_64 --console               # Headless console terminal run
   ./run.sh --arch aarch64 --gui
@@ -102,7 +107,7 @@ configure_run_interactively() {
     while true; do
         if ! action="$(akaos_ui_menu \
             "akaOS Run Configuration" \
-            "Select any option to change it, then select Start akaOS." \
+            "Select any option to change it, then select Start akaOS QEMU." \
             "start" \
             "arch" "Architecture    : [$menu_arch]" \
             "firmware" "Firmware        : [$menu_firmware]" \
@@ -125,7 +130,7 @@ configure_run_interactively() {
             boot_mode)
                 if selection="$(akaos_ui_menu \
                     "Boot Display & Diagnostic Mode" \
-                    "Select the boot display mode:" "$menu_boot_mode" \
+                    "Select the default boot display mode:" "$menu_boot_mode" \
                     "splash" "Graphical Splash Screen (Clean logo & progress indicator)" \
                     "text" "Text-Only Verbose Console (Line-by-line scrolling kernel diagnostics)")"; then
                     menu_boot_mode="$selection"
@@ -133,14 +138,16 @@ configure_run_interactively() {
                 ;;
             software)
                 if selection="$(akaos_ui_menu \
-                    "Software Packages" "Select software bundle for QEMU:" "$menu_software" \
-                    "all" "Full Suite (All 124+ Tools, GUIs, Net, Dev, Audio, WMs)" \
+                    "Software Packages" \
+                    "Select the software bundle to include:" "$menu_software" \
+                    "all" "Full Suite (All 124+ tools, GUI apps, WMs, GTK3/4, Qt6, X11 libs)" \
                     "apps" "All Apps (All 124+ tools without heavy upstream GUI libs)" \
-                    "desktop" "Desktop Essentials (GUIs, Editors, Panels, Tools)" \
-                    "net" "Network & Servers (wget, curl, httpd, sshd, telnetd)" \
-                    "dev" "Developer & Diagnostics (akafetch, pkg, lscpu, lspci)" \
-                    "manual" "Manual Package Selector (Choose any packages individually)" \
-                    "minimal" "Minimal Base (Core Unix utilities & shell only)" \
+                    "libs" "Runtime Libraries (Shared libc, GLib, GTK3/4, Qt6, Cairo, X11 libs)" \
+                    "desktop" "Desktop Essentials (GUIs, Editors, Panels, Tools, Compositors)" \
+                    "net" "Network & Server Suite (wget, curl, httpd, sshd, telnetd, tftpd, ip)" \
+                    "dev" "Developer & Diagnostics (akafetch, pkg, lscpu, lspci, gpuinfo, sysmon)" \
+                    "manual" "Manual Package Selector (Checklist of individual packages)" \
+                    "minimal" "Minimal Base (Core Unix utilities & akash shell only)" \
                     "none" "None (Barebones kernel bootstrap only)")"; then
                     menu_software="$selection"
                     if [[ "$menu_software" == "manual" ]]; then
@@ -239,7 +246,7 @@ configure_run_interactively() {
                 if selection="$(akaos_ui_menu \
                     "Select Desktop Environment" "Choose desktop environment to bundle:" "$menu_desktop" \
                     "onyx" "Onyx (Hardened native desktop and full application suite) [Recommended]" \
-                    "none" "None (Pure Console / No GUI desktop installed)")"; then
+                    "none" "None (Pure Console / No GUI desktop installed) [Default]")"; then
                     menu_desktop="$selection"
                     if [[ "$menu_desktop" == "none" ]]; then
                         if [[ "$menu_session" == "desktop" ]]; then
@@ -261,7 +268,7 @@ configure_run_interactively() {
             session)
                 if selection="$(akaos_ui_menu \
                     "Select Startup Mode" "How should akaOS start on boot?" "$menu_session" \
-                    "console" "Console TTY: Shell login terminal" \
+                    "console" "Console TTY: Direct shell terminal login" \
                     "desktop" "Desktop GUI: Autostart graphical desktop")"; then
                     if [[ "$selection" == "desktop" && "$menu_desktop" == "none" ]]; then
                         akaos_ui_message "Configuration Error" "A desktop environment is required for graphical startup, but none is currently selected.\n\nPlease choose a desktop environment from the menu before selecting the Desktop GUI startup mode."
@@ -282,28 +289,28 @@ configure_run_interactively() {
                 ;;
             arch)
                 if selection="$(akaos_ui_menu \
-                    "Target Architecture" "Select the CPU architecture." "$menu_arch" \
-                    "x86_64" "64-bit x86 PC" \
-                    "x86_32" "32-bit x86 PC" \
-                    "aarch64" "64-bit ARM" \
-                    "arm32" "32-bit ARM" \
-                    "riscv64" "64-bit RISC-V" \
-                    "riscv32" "32-bit RISC-V")"; then
+                    "Target Architecture" "Select the target CPU architecture:" "$menu_arch" \
+                    "x86_64" "64-bit x86 PC (UEFI / SeaBIOS)" \
+                    "x86_32" "32-bit x86 PC (UEFI / BIOS Hybrid)" \
+                    "aarch64" "64-bit ARM (QEMU virt / direct kernel)" \
+                    "arm32" "32-bit ARM (ARMv7-A QEMU virt)" \
+                    "riscv64" "64-bit RISC-V (RV64GC QEMU virt)" \
+                    "riscv32" "32-bit RISC-V (RV32GC QEMU virt)")"; then
                     menu_arch="$selection"
                 fi
                 ;;
             firmware)
                 if selection="$(akaos_ui_menu \
-                    "Firmware" "Select the firmware used for this run." "$menu_firmware" \
-                    "uefi" "Run with UEFI firmware (GOP Display)" \
-                    "bios" "Run with legacy BIOS firmware")"; then
+                    "Firmware" "Select the target firmware:" "$menu_firmware" \
+                    "uefi" "UEFI firmware (GOP Framebuffer)" \
+                    "bios" "Legacy BIOS firmware (Multiboot2)")"; then
                     menu_firmware="$selection"
                 fi
                 ;;
             disk)
                 if selection="$(akaos_ui_menu \
-                    "Disk / File Format" "Select the boot-media format." "$menu_disk" \
-                    "fat32" "FAT32 disk image (.img)" \
+                    "Disk / File Format" "Select the boot-media image format:" "$menu_disk" \
+                    "fat32" "FAT32 ESP disk image (.img)" \
                     "iso" "Bootable hybrid ISO image (.iso)")"; then
                     menu_disk="$selection"
                 fi
@@ -372,8 +379,8 @@ Boot Firmware       : $menu_firmware
 File / Disk Type    : $menu_disk
 Desktop Environment : $menu_desktop
 Startup Mode        : $menu_session
-Software Suite      : $menu_software
 Boot Display Mode   : $menu_boot_mode
+Software Suite      : $menu_software
 Display Window      : $menu_display
 Graphics Device     : $menu_vga
 Virtual CPU Cores   : $menu_smp vCPUs

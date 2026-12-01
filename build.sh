@@ -135,19 +135,22 @@ Target Architecture & Firmware:
 Desktop & Session Configuration:
   --desktop, --desktop-env NAME
                                Upstream desktop selection:
-                                 onyx : Hardened native Onyx desktop and application suite
-                                 none : No upstream desktop (headless/console)
+                                 onyx    : Hardened native Onyx desktop and application suite
+                                 none    : No upstream desktop (headless/console)
   --session-mode NAME          Default boot session mode:
                                  console : Direct tty1 shell login (default)
                                  desktop : Autostart graphical desktop environment
+
+Software Package Bundle:
   --software, --software-bundle NAME
-                               Software package bundle selection:
-                                 all     : Full Suite (124+ tools, GUI apps, WMs, GTK3/4, Qt6, X11 libs)
-                                 libs    : Runtime Libraries (libc, libm, libc++, GLib, GTK, Qt6, X11 libs)
-                                 desktop : Desktop Essentials (GUIs, Editors, Tools, Panels, Compositor)
-                                 net     : Network & Servers (wget, curl, httpd, sshd, telnetd, tftpd)
-                                 dev     : Developer & Diagnostics (akafetch, pkg, lscpu, lspci, gpuinfo)
-                                 manual  : Custom Interactive Package Picker (Select individual packages)
+                               Software bundle selection:
+                                 all     : Full Suite (All 124+ tools, GUI apps, WMs, GTK3/4, Qt6, X11 libs)
+                                 apps    : All Apps (All 124+ tools without heavy upstream GUI libs)
+                                 libs    : Runtime Libraries (Shared libc, GLib, GTK3/4, Qt6, Cairo, X11 libs)
+                                 desktop : Desktop Essentials (GUIs, Editors, Panels, Tools, Compositors)
+                                 net     : Network & Server Suite (wget, curl, httpd, sshd, telnetd, tftpd, ip)
+                                 dev     : Developer & Diagnostics (akafetch, pkg, lscpu, lspci, gpuinfo, sysmon)
+                                 manual  : Manual Package Selector (Checklist of individual packages)
                                  minimal : Minimal Base (Core Unix utilities & akash shell only)
                                  none    : None (Barebones kernel bootstrap only)
   --packages LIST              Comma-separated list of individual packages to bundle (manual mode)
@@ -166,10 +169,10 @@ Kernel & Build Flags:
   -h, --help                   Display this comprehensive help manual
 
 Examples:
-  ./build.sh                                     # Launch interactive configuration TUI
+  ./build.sh                                     # Interactive TUI configuration menu
   ./build.sh --arch x86_64 --firmware uefi --disk-type fat32
-  ./build.sh --arch x86_64 --desktop xfce --session-mode desktop
-  ./build.sh --arch x86_64 --desktop lxde --session-mode desktop
+  ./build.sh --arch x86_64 --desktop onyx --session-mode desktop
+  ./build.sh --arch x86_64 --desktop none --session-mode console
   ./build.sh --arch aarch64 --session-mode console
   ./build.sh --arch riscv64 --test
 EOF
@@ -195,20 +198,20 @@ configure_build_interactively() {
     while true; do
         if ! action="$(akaos_ui_menu \
             "akaOS Build Configuration" \
-            "Select an option to customize, then select Start Build." \
+            "Select any option to change it, then select Start akaOS Build." \
             "start" \
-            "arch" "Architecture: $menu_arch" \
-            "firmware" "Firmware: $menu_firmware" \
-            "disk" "Format: $menu_disk" \
-            "desktop" "Desktop: $menu_desktop" \
-            "session" "Startup mode: $menu_session" \
-            "software" "Software package: $menu_software" \
-            "boot_mode" "Boot display: $menu_boot_mode" \
-            "test" "Test mode: $menu_test" \
-            "verbose" "Verbose logging: $menu_verbose" \
-            "deps" "Check host dependencies" \
-            "start" "Start build" \
-            "quit" "Exit")"; then
+            "arch" "Architecture    : [$menu_arch]" \
+            "firmware" "Firmware        : [$menu_firmware]" \
+            "disk" "File / Disk Type: [$menu_disk]" \
+            "desktop" "Desktop Env     : [$menu_desktop]" \
+            "session" "Startup Mode    : [$menu_session]" \
+            "boot_mode" "Boot Display    : [$menu_boot_mode]" \
+            "software" "Software Suite  : [$menu_software]" \
+            "test" "Test Mode       : [$menu_test]" \
+            "verbose" "Verbose Logging : [$menu_verbose]" \
+            "deps" "Check Host Dependencies" \
+            "start" ">> Start akaOS Build <<" \
+            "quit" "Cancel / Exit")"; then
             exit 0
         fi
 
@@ -227,14 +230,15 @@ configure_build_interactively() {
                 ;;
             software)
                 if selection="$(akaos_ui_menu \
-                    "Software Packages" "Select software bundle to include in akaOS:" "$menu_software" \
-                    "all" "Full Suite (All 124+ Tools, GUI apps, WMs, GTK3/4, Qt6, X11 libs)" \
+                    "Software Packages" \
+                    "Select the software bundle to include:" "$menu_software" \
+                    "all" "Full Suite (All 124+ tools, GUI apps, WMs, GTK3/4, Qt6, X11 libs)" \
                     "apps" "All Apps (All 124+ tools without heavy upstream GUI libs)" \
                     "libs" "Runtime Libraries (Shared libc, GLib, GTK3/4, Qt6, Cairo, X11 libs)" \
                     "desktop" "Desktop Essentials (GUIs, Editors, Panels, Tools, Compositors)" \
-                    "manual" "Manual Package Selector (Checklist of individual packages)" \
                     "net" "Network & Server Suite (wget, curl, httpd, sshd, telnetd, tftpd, ip)" \
-                    "dev" "Developer & Build Tools (akafetch, pkg, lscpu, lspci, gpuinfo, sysmon)" \
+                    "dev" "Developer & Diagnostics (akafetch, pkg, lscpu, lspci, gpuinfo, sysmon)" \
+                    "manual" "Manual Package Selector (Checklist of individual packages)" \
                     "minimal" "Minimal Base (Core Unix utilities & akash shell only)" \
                     "none" "None (Barebones kernel bootstrap only)")"; then
                     menu_software="$selection"
@@ -332,7 +336,7 @@ configure_build_interactively() {
                 ;;
             arch)
                 if selection="$(akaos_ui_menu \
-                    "Target Architecture" "Select the target CPU architecture." "$menu_arch" \
+                    "Target Architecture" "Select the target CPU architecture:" "$menu_arch" \
                     "x86_64" "64-bit x86 PC (UEFI / SeaBIOS)" \
                     "x86_32" "32-bit x86 PC (UEFI / BIOS Hybrid)" \
                     "aarch64" "64-bit ARM (QEMU virt / direct kernel)" \
@@ -344,18 +348,18 @@ configure_build_interactively() {
                 ;;
             firmware)
                 if selection="$(akaos_ui_menu \
-                    "Firmware" "Select the firmware target." "$menu_firmware" \
-                    "uefi" "Build for UEFI (GOP Framebuffer)" \
-                    "bios" "Build for legacy BIOS (Multiboot2)" \
+                    "Firmware" "Select the target firmware:" "$menu_firmware" \
+                    "uefi" "UEFI firmware (GOP Framebuffer)" \
+                    "bios" "Legacy BIOS firmware (Multiboot2)" \
                     "both" "Build UEFI and BIOS boot support")"; then
                     menu_firmware="$selection"
                 fi
                 ;;
             disk)
                 if selection="$(akaos_ui_menu \
-                    "Disk / File Format" "Select the boot-media image format." "$menu_disk" \
+                    "Disk / File Format" "Select the boot-media image format:" "$menu_disk" \
                     "fat32" "FAT32 ESP disk image (.img)" \
-                    "iso" "Bootable hybrid optical image (.iso)")"; then
+                    "iso" "Bootable hybrid ISO image (.iso)")"; then
                     menu_disk="$selection"
                 fi
                 ;;
@@ -429,14 +433,15 @@ configure_build_interactively() {
                     heavy_warning="\n\n[!] Build Notice: You have selected extensive desktop/software components ($menu_desktop / $menu_software).\nCompiling and packaging these components may require additional time depending on your CPU performance, available RAM, and storage speed."
                 fi
 
-                summary="Architecture  : $menu_arch
-Firmware      : $menu_firmware
-Format        : $menu_disk
-Desktop       : $menu_desktop
-Startup Mode  : $menu_session
-Software      : $menu_software
-Test Mode     : $menu_test
-Verbose       : $menu_verbose$heavy_warning"
+                summary="Target Architecture : $menu_arch
+Boot Firmware       : $menu_firmware
+File / Disk Type    : $menu_disk
+Desktop Environment : $menu_desktop
+Startup Mode        : $menu_session
+Boot Display Mode   : $menu_boot_mode
+Software Suite      : $menu_software
+Test Mode           : $menu_test
+Verbose Logging     : $menu_verbose$heavy_warning"
                 if akaos_ui_confirm "Confirm akaOS Build" "$summary" "Start Build" "Back"; then
                     INTERACTIVE_BUILD_ARGS=(
                         --arch "$menu_arch"
