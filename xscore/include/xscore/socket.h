@@ -12,7 +12,11 @@
 #else
 #define XSCORE_SOCKET_MAX 256
 #endif
+#if defined(XSCORE_LOW_MEMORY)
 #define XSCORE_SOCKET_BUF_SIZE 8192
+#else
+#define XSCORE_SOCKET_BUF_SIZE 32768
+#endif
 
 #define AKAOS_AF_UNIX 1
 #define AKAOS_AF_INET 2
@@ -75,7 +79,7 @@ struct xscore_socket {
     uint32_t write_shutdown;
     uint32_t peer_write_shutdown;
 
-    uint8_t rx_buf[8192];
+    uint8_t rx_buf[XSCORE_SOCKET_BUF_SIZE];
     uint32_t rx_head;
     uint32_t rx_tail;
     uint32_t rx_count;
@@ -86,7 +90,10 @@ struct xscore_socket {
         rights_records[XSCORE_UNIX_RIGHTS_QUEUE];
     xscore_spinlock_t rx_consumer_lock;
 
-    int pending_socket_id;
+#define XSCORE_SOCKET_BACKLOG_MAX 32U
+    int pending_sockets[XSCORE_SOCKET_BACKLOG_MAX];
+    uint32_t pending_head;
+    uint32_t pending_count;
     int peer_socket_id;
     struct akaos_ucred listener_credentials;
     struct akaos_ucred peer_credentials;

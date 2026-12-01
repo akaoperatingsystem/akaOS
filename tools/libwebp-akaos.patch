@@ -1,0 +1,24 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -337,6 +337,9 @@
+ add_library(sharpyuv ${WEBP_SHARPYUV_SRCS})
+ target_link_libraries(sharpyuv ${SHARPYUV_DEP_LIBRARIES})
+ set_version(sharpyuv/Makefile.am sharpyuv sharpyuv)
++if(AKAOS_CROSS_BUILD)
++  set_target_properties(sharpyuv PROPERTIES VERSION 0.1.2 SOVERSION 0)
++endif()
+ target_include_directories(
+   sharpyuv PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+@@ -449,6 +452,11 @@
+ set_version(src/Makefile.am webp webp)
+ set_version(src/Makefile.am webpdecoder webpdecoder)
+ set_version(src/demux/Makefile.am webpdemux webpdemux)
++if(AKAOS_CROSS_BUILD)
++  set_target_properties(webp PROPERTIES VERSION 9.0.2 SOVERSION 9)
++  set_target_properties(webpdecoder PROPERTIES VERSION 5.0.2 SOVERSION 5)
++  set_target_properties(webpdemux PROPERTIES VERSION 2.17.0 SOVERSION 2)
++endif()
+ file(READ ${CMAKE_CURRENT_SOURCE_DIR}/configure.ac CONFIGURE_FILE)
+ string(REGEX MATCH "AC_INIT\\([^\n]*\\[[0-9\\.]+\\]" TMP ${CONFIGURE_FILE})
+ string(REGEX MATCH "[0-9\\.]+" PROJECT_VERSION ${TMP})

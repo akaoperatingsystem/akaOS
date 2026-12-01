@@ -1,0 +1,128 @@
+# French translation for Onyx.
+# This file is distributed under the same license as Onyx.
+msgid ""
+msgstr ""
+"Project-Id-Version: Onyx\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-11-25 00:00+0000\n"
+"PO-Revision-Date: 2026-11-25 00:00+0000\n"
+"Last-Translator: Onyx contributors\n"
+"Language-Team: French\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "Onyx"
+msgstr "Onyx"
+
+msgid "akaOS"
+msgstr "akaOS"
+
+msgid "Terminal"
+msgstr "Terminal"
+
+msgid "Files"
+msgstr "Fichiers"
+
+msgid "Settings"
+msgstr "Réglages"
+
+msgid "Text Editor"
+msgstr "Éditeur de texte"
+
+msgid "Calculator"
+msgstr "Calculatrice"
+
+msgid "Calendar"
+msgstr "Calendrier"
+
+msgid "System Monitor"
+msgstr "Moniteur système"
+
+msgid "Video Player"
+msgstr "Lecteur vidéo"
+
+msgid "Preview"
+msgstr "Aperçu"
+
+msgid "Search"
+msgstr "Rechercher"
+
+msgid "Open"
+msgstr "Ouvrir"
+
+msgid "Save"
+msgstr "Enregistrer"
+
+msgid "Cancel"
+msgstr "Annuler"
+
+msgid "Apply"
+msgstr "Appliquer"
+
+msgid "Back"
+msgstr "Retour"
+
+msgid "Close"
+msgstr "Fermer"
+
+msgid "Minimize"
+msgstr "Réduire"
+
+msgid "Maximize"
+msgstr "Agrandir"
+
+msgid "Lock Screen"
+msgstr "Écran de verrouillage"
+
+msgid "Log Out"
+msgstr "Fermer la session"
+
+msgid "Shut Down"
+msgstr "Arrêter"
+
+msgid "Restart"
+msgstr "Redémarrer"
+
+msgid "Sleep"
+msgstr "Veille"
+
+msgid "Display"
+msgstr "Affichage"
+
+msgid "Audio"
+msgstr "Son"
+
+msgid "Theme"
+msgstr "Thème"
+
+msgid "Network"
+msgstr "Réseau"
+
+msgid "Language"
+msgstr "Langue"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "VPN"
+msgstr "VPN"
+
+msgid "PID"
+msgstr "PID"
+
+msgid "MiB"
+msgstr "MiB"
+
+msgid "Welcome, {name}!"
+msgstr "Bienvenue, {name} !"
+
+msgid "{n} process"
+msgid_plural "{n} processes"
+msgstr[0] "{n} processus"
+msgstr[1] "{n} processus"

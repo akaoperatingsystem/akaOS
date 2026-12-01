@@ -21,7 +21,13 @@ struct statvfs {
     unsigned long f_namemax;
 };
 
+#ifndef ST_RDONLY
+#define ST_RDONLY 1
+#define ST_NOSUID 2
+#endif
+
 int statvfs(const char *path, struct statvfs *status);
+int fstatvfs(int descriptor, struct statvfs *status);
 
 #ifdef __cplusplus
 }

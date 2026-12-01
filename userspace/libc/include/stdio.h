@@ -89,6 +89,7 @@ char *fgets(char *buffer, int capacity, FILE *stream);
 ssize_t getdelim(char **lineptr, size_t *capacity, int delimiter, FILE *stream);
 ssize_t getline(char **lineptr, size_t *capacity, FILE *stream);
 int fputs(const char *text, FILE *stream);
+int fputs_unlocked(const char *text, FILE *stream);
 int puts(const char *text);
 int vfscanf(FILE *stream, const char *format, va_list ap);
 int fscanf(FILE *stream, const char *format, ...);
@@ -107,8 +108,15 @@ int __isoc99_vscanf(const char *format, va_list ap);
 void perror(const char *s);
 int remove(const char *path);
 int rename(const char *oldpath, const char *newpath);
+#ifndef RENAME_NOREPLACE
+#define RENAME_NOREPLACE (1U << 0)
+#define RENAME_EXCHANGE  (1U << 1)
+#define RENAME_WHITEOUT  (1U << 2)
+#endif
 int renameat(int old_directory, const char *oldpath, int new_directory,
              const char *newpath);
+int renameat2(int old_directory, const char *oldpath, int new_directory,
+              const char *newpath, unsigned int flags);
 FILE *popen(const char *command, const char *mode);
 int pclose(FILE *stream);
 

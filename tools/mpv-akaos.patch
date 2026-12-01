@@ -1,0 +1,277 @@
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -832,6 +832,12 @@
+     sources += files('audio/out/ao_oss.c')
+ endif
+ 
++features += {'akaos-audio': host_machine.system() == 'akaos'}
++if features['akaos-audio']
++    dependencies += cc.find_library('m', required: true)
++    sources += files('audio/out/ao_akaos.c')
++endif
++
+ pipewire = dependency('libpipewire-0.3', version: '>= 0.3.48', required: get_option('pipewire'))
+ features += {'pipewire': pipewire.found()}
+ if features['pipewire']
+diff --git a/audio/out/ao.c b/audio/out/ao.c
+--- a/audio/out/ao.c
++++ b/audio/out/ao.c
+@@ -36,6 +36,7 @@
+ #include "common/global.h"
+ 
+ extern const struct ao_driver audio_out_oss;
++extern const struct ao_driver audio_out_akaos;
+ extern const struct ao_driver audio_out_audiotrack;
+ extern const struct ao_driver audio_out_audiounit;
+ extern const struct ao_driver audio_out_coreaudio;
+@@ -80,6 +81,9 @@
+ #if HAVE_OSS_AUDIO
+     &audio_out_oss,
+ #endif
++#if HAVE_AKAOS_AUDIO
++    &audio_out_akaos,
++#endif
+     // wrappers:
+ #if HAVE_JACK
+     &audio_out_jack,
+diff --git a/audio/out/ao_akaos.c b/audio/out/ao_akaos.c
+--- /dev/null
++++ b/audio/out/ao_akaos.c
+@@ -0,0 +1,209 @@
++/*
++ * akaOS /dev/audio output driver
++ *
++ * This file is part of mpv.
++ *
++ * mpv is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ */
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdint.h>
++#include <string.h>
++#include <sys/ioctl.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <akaos/audio.h>
++
++#include "audio/format.h"
++#include "ao.h"
++#include "common/msg.h"
++#include "internal.h"
++#include "osdep/timer.h"
++
++struct priv {
++    int fd;
++    int queued;
++    double last_time;
++    bool paused;
++};
++
++static int open_device(struct ao *ao)
++{
++    const char *device = ao->device ? ao->device : "/dev/audio";
++    int fd = open(device, O_WRONLY | O_CLOEXEC);
++
++    if (fd < 0 && !ao->device) {
++        device = "/dev/dsp";
++        fd = open(device, O_WRONLY | O_CLOEXEC);
++    }
++    if (fd < 0) {
++        MP_ERR(ao, "Cannot open akaOS audio device %s: %s.\n",
++               device, mp_strerror(errno));
++        return -1;
++    }
++    return fd;
++}
++
++static int init(struct ao *ao)
++{
++    struct priv *priv = ao->priv;
++    struct mp_chmap_sel sel = {0};
++    audio_params_t params;
++
++    priv->fd = -1;
++    priv->queued = 0;
++    priv->paused = false;
++    priv->last_time = mp_time_sec();
++
++    /* The akaOS character device exposes signed 16-bit PCM. */
++    ao->format = AF_FORMAT_S16;
++    mp_chmap_sel_add_map(&sel, &(const struct mp_chmap)MP_CHMAP_INIT_MONO);
++    mp_chmap_sel_add_map(&sel, &(const struct mp_chmap)MP_CHMAP2(FL, FR));
++    if (!ao_chmap_sel_adjust(ao, &sel, &ao->channels))
++        return -1;
++
++    priv->fd = open_device(ao);
++    if (priv->fd < 0)
++        return -1;
++
++    params.rate = ao->samplerate;
++    params.channels = ao->channels.num;
++    params.format = 16;
++    if (ioctl(priv->fd, SND_SET_PARAMS, &params) < 0) {
++        MP_ERR(ao, "Cannot configure akaOS audio device: %s.\n",
++               mp_strerror(errno));
++        close(priv->fd);
++        priv->fd = -1;
++        return -1;
++    }
++
++    /* A small software queue paces writes and supplies delay information even
++     * though the simple akaOS character device has no OSS position ioctl. */
++    ao->device_buffer = 512;
++    ao->bps = ao->channels.num * ao->samplerate * sizeof(int16_t);
++    MP_INFO(ao, "akaOS audio: %d Hz, %d channels, signed 16-bit PCM\n",
++            ao->samplerate, ao->channels.num);
++    return 0;
++}
++
++static void uninit(struct ao *ao)
++{
++    struct priv *priv = ao->priv;
++
++    if (priv->fd >= 0) {
++        close(priv->fd);
++        priv->fd = -1;
++    }
++}
++
++static void reset(struct ao *ao)
++{
++    struct priv *priv = ao->priv;
++
++    priv->queued = 0;
++    priv->last_time = mp_time_sec();
++}
++
++static void start(struct ao *ao)
++{
++    struct priv *priv = ao->priv;
++
++    priv->paused = false;
++    priv->last_time = mp_time_sec();
++}
++
++static bool set_pause(struct ao *ao, bool paused)
++{
++    struct priv *priv = ao->priv;
++
++    if (priv->paused != paused) {
++        priv->paused = paused;
++        priv->last_time = mp_time_sec();
++    }
++    return true;
++}
++
++static bool audio_write(struct ao *ao, void **data, int samples)
++{
++    struct priv *priv = ao->priv;
++    const size_t size = (size_t)samples * ao->sstride;
++    size_t done = 0;
++
++    while (done < size) {
++        ssize_t written = write(priv->fd, (const uint8_t *)data[0] + done,
++                                size - done);
++        if (written < 0 && errno == EINTR)
++            continue;
++        if (written <= 0) {
++            MP_WARN(ao, "akaOS audio write failed: %s.\n", mp_strerror(errno));
++            return false;
++        }
++        done += (size_t)written;
++    }
++    priv->queued += samples;
++    return true;
++}
++
++static void get_state(struct ao *ao, struct mp_pcm_state *state)
++{
++    struct priv *priv = ao->priv;
++    const double now = mp_time_sec();
++
++    if (!priv->paused) {
++        priv->queued -= (int)((now - priv->last_time) * ao->samplerate);
++        if (priv->queued < 0)
++            priv->queued = 0;
++    }
++    priv->last_time = now;
++
++    state->free_samples = ao->device_buffer - priv->queued;
++    if (state->free_samples < 0)
++        state->free_samples = 0;
++    state->queued_samples = priv->queued;
++    state->delay = priv->queued / (double)ao->samplerate;
++    state->playing = priv->queued > 0;
++}
++
++static void list_devs(struct ao *ao, struct ao_device_list *list)
++{
++    static const struct {
++        const char *name;
++        const char *description;
++    } devices[] = {
++        {"/dev/audio", "akaOS audio"},
++        {"/dev/dsp", "akaOS DSP"},
++    };
++    struct stat st;
++
++    for (size_t i = 0; i < sizeof(devices) / sizeof(devices[0]); i++) {
++        if (stat(devices[i].name, &st) == 0) {
++            const struct ao_device_desc desc = {
++                .name = devices[i].name,
++                .desc = devices[i].description,
++            };
++            ao_device_list_add(list, ao, &desc);
++        }
++    }
++}
++
++const struct ao_driver audio_out_akaos = {
++    .name = "akaos",
++    .description = "akaOS /dev/audio PCM output",
++    .init = init,
++    .uninit = uninit,
++    .reset = reset,
++    .start = start,
++    .set_pause = set_pause,
++    .write = audio_write,
++    .get_state = get_state,
++    .list_devs = list_devs,
++    .priv_size = sizeof(struct priv),
++    .priv_defaults = &(const struct priv) {
++        .fd = -1,
++    },
++};
+diff --git a/audio/decode/ad_spdif.c b/audio/decode/ad_spdif.c
+--- a/audio/decode/ad_spdif.c
++++ b/audio/decode/ad_spdif.c
+@@ -53,7 +53,7 @@
+     struct mp_decoder public;
+ };
+ 
+-static int write_packet(void *p, uint8_t *buf, int buf_size)
++static int write_packet(void *p, const uint8_t *buf, int buf_size)
+ {
+     struct spdifContext *ctx = p;
+ 
+diff --git a/filters/f_lavfi.c b/filters/f_lavfi.c
+--- a/filters/f_lavfi.c
++++ b/filters/f_lavfi.c
+@@ -1024,7 +1024,11 @@
+     case AV_OPT_TYPE_VIDEO_RATE:        return "fps";
+     case AV_OPT_TYPE_DURATION:          return "duration";
+     case AV_OPT_TYPE_COLOR:             return "color";
++#if LIBAVUTIL_VERSION_MAJOR >= 59
++    case AV_OPT_TYPE_CHLAYOUT:          return "channellayout";
++#else
+     case AV_OPT_TYPE_CHANNEL_LAYOUT:    return "channellayout";
++#endif
+     case AV_OPT_TYPE_BOOL:              return "bool";
+     case AV_OPT_TYPE_CONST: // fallthrough
+     default:

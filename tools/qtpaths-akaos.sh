@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ "$#" -eq 2 && "$1" == "--query" ]]; then
+if [[ "$#" -eq 2 && ( "$1" == "--query" || "$1" == "-query" ) ]]; then
     query_name="$2"
 elif [[ "$#" -eq 1 ]]; then
     query_name="$1"

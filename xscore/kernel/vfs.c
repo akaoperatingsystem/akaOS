@@ -85,7 +85,7 @@ static uint64_t active_superblock_sector;
 static uint8_t persistence_payload[AKAOS_FS_PAYLOAD_MAX];
 static uint8_t persistence_sector[AKAOS_FS_SECTOR_SIZE];
 
-#define XSCORE_VFS_PROC_PID_BASE UINT32_C(0x1000)
+#define XSCORE_VFS_PROC_PID_BASE UINT32_C(0x4000)
 static uint32_t proc_root_node;
 static uint32_t proc_self_node;
 static uint32_t proc_self_status_node;
@@ -1186,6 +1186,7 @@ int xscore_vfs_pts_access(uint32_t node_id, uint32_t access) {
 
 int xscore_vfs_install_devfs(void) {
     if (!xscore_vfs_add_directory("/dev", 0755)) return 0;
+    if (!xscore_vfs_add_directory("/dev/dri", 0755)) return 0;
     if (!xscore_vfs_add_directory("/dev/input", 0755)) return 0;
     if (!xscore_vfs_add_directory("/dev/pts", 0755)) return 0;
 
@@ -1209,6 +1210,7 @@ int xscore_vfs_install_devfs(void) {
         !xscore_vfs_add_character_device("/dev/audio", 0666) ||
         !xscore_vfs_add_character_device("/dev/dsp", 0666) ||
         !xscore_vfs_add_character_device("/dev/gpu0", 0666) ||
+        !xscore_vfs_add_character_device("/dev/dri/card0", 0600) ||
         !xscore_vfs_add_character_device("/dev/net", 0666))
         return 0;
 #if defined(__x86_64__) || defined(__i386__)
@@ -1394,6 +1396,7 @@ enum xscore_device_kind xscore_vfs_device_kind_at(uint32_t cwd_node,
         {"/dev/audio", XSCORE_DEVICE_AUDIO},
         {"/dev/dsp", XSCORE_DEVICE_AUDIO},
         {"/dev/gpu0", XSCORE_DEVICE_GPU0},
+        {"/dev/dri/card0", XSCORE_DEVICE_GPU0},
         {"/dev/nvme0n1", XSCORE_DEVICE_NVME0N1},
         {"/dev/net", XSCORE_DEVICE_NET},
     };

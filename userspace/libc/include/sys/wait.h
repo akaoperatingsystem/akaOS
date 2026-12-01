@@ -13,7 +13,17 @@
 
 #define WNOHANG 1
 #define WUNTRACED 2
+#define WSTOPPED   2
+#define WEXITED    4
 #define WCONTINUED 8
+#define WNOWAIT    0x01000000
+
+typedef enum {
+    P_ALL,
+    P_PID,
+    P_PGID,
+    P_PIDFD
+} idtype_t;
 
 #ifdef __cplusplus
 extern "C" {
@@ -26,5 +36,20 @@ pid_t wait4(pid_t pid, int *status, int options, struct rusage *rusage);
 #ifdef __cplusplus
 }
 #endif
+
+#include <akaos/signal.h>
+#ifndef _SIGINFO_T_DEFINED
+#define _SIGINFO_T_DEFINED
+typedef struct akaos_siginfo siginfo_t;
+#endif
+#ifdef __cplusplus
+extern "C" {
+#endif
+int waitid(idtype_t idtype, id_t id, siginfo_t *infop, int options);
+#ifdef __cplusplus
+}
+#endif
+
+#include <signal.h>
 
 #endif

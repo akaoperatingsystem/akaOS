@@ -24,11 +24,6 @@ void *operator new[](size_t size, const std::nothrow_t &) noexcept;
 void operator delete(void *memory, const std::nothrow_t &) noexcept;
 void operator delete[](void *memory, const std::nothrow_t &) noexcept;
 
-inline void *operator new(size_t, void *memory) noexcept { return memory; }
-inline void *operator new[](size_t, void *memory) noexcept { return memory; }
-inline void operator delete(void *, void *) noexcept {}
-inline void operator delete[](void *, void *) noexcept {}
-
 #if __cplusplus >= 201402L
 void operator delete(void *memory, size_t size) noexcept;
 void operator delete[](void *memory, size_t size) noexcept;

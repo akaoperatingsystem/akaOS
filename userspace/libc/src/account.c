@@ -3,7 +3,9 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <pwd.h>
+#include <shadow.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -462,6 +464,11 @@ int setgroups(size_t size, const gid_t *list) {
     return 0;
 }
 
+int initgroups(const char *user, gid_t group) {
+    (void)user;
+    return setgroups(1U, &group);
+}
+
 static int shadow_hash(const char *name, char salt[33], char hash[65]) {
     char *file = account_buffer;
     int length = read_file("/etc/shadow", file, ACCOUNT_FILE_MAX);
@@ -565,4 +572,200 @@ int akaos_read_secret(const char *prompt, char *buffer, size_t capacity) {
         if(used+1<capacity)buffer[used++]=c;
     }
     tty_set_echo(1); buffer[used]=0; return 1;
+}
+
+static int parse_shadow_line(const char *line, size_t len, struct spwd *spbuf,
+                             char *buf, size_t buflen) {
+    if (!line || !spbuf || !buf || len + 1U > buflen) return 0;
+    memcpy(buf, line, len);
+    buf[len] = '\0';
+    char *fields[9];
+    size_t count = 0U;
+    fields[count++] = buf;
+    for (char *p = buf; *p && count < 9U; ++p) {
+        if (*p == ':') {
+            *p = '\0';
+            fields[count++] = p + 1;
+        }
+    }
+    if (count < 2U || !fields[0][0]) return 0;
+    spbuf->sp_namp = fields[0];
+    spbuf->sp_pwdp = fields[1];
+    spbuf->sp_lstchg = (count > 2U && fields[2][0]) ? atol(fields[2]) : -1L;
+    spbuf->sp_min = (count > 3U && fields[3][0]) ? atol(fields[3]) : -1L;
+    spbuf->sp_max = (count > 4U && fields[4][0]) ? atol(fields[4]) : -1L;
+    spbuf->sp_warn = (count > 5U && fields[5][0]) ? atol(fields[5]) : -1L;
+    spbuf->sp_inact = (count > 6U && fields[6][0]) ? atol(fields[6]) : -1L;
+    spbuf->sp_expire = (count > 7U && fields[7][0]) ? atol(fields[7]) : -1L;
+    spbuf->sp_flag = (count > 8U && fields[8][0]) ? (unsigned long)atol(fields[8]) : 0UL;
+    return 1;
+}
+
+static struct spwd akaos_static_spwd;
+static char akaos_static_spwd_buf[512];
+static size_t akaos_shadow_offset = 0U;
+
+void setspent(void) { akaos_shadow_offset = 0U; }
+void endspent(void) { akaos_shadow_offset = 0U; }
+
+struct spwd *getspent(void) {
+    int length = read_file("/etc/shadow", account_buffer, ACCOUNT_FILE_MAX);
+    if (length < 0 || akaos_shadow_offset >= (size_t)length) return NULL;
+    const char *cursor = account_buffer + akaos_shadow_offset;
+    const char *limit = account_buffer + length;
+    while (cursor < limit) {
+        const char *end = cursor;
+        while (end < limit && *end != '\n') ++end;
+        akaos_shadow_offset = (size_t)((end < limit ? end + 1 : limit) - account_buffer);
+        size_t line_len = (size_t)(end - cursor);
+        if (line_len > 0U && cursor[line_len - 1U] == '\r') --line_len;
+        if (parse_shadow_line(cursor, line_len, &akaos_static_spwd,
+                              akaos_static_spwd_buf, sizeof(akaos_static_spwd_buf))) {
+            return &akaos_static_spwd;
+        }
+        cursor = end < limit ? end + 1 : limit;
+    }
+    return NULL;
+}
+
+int getspnam_r(const char *name, struct spwd *spbuf, char *buf,
+               size_t buflen, struct spwd **spbufp) {
+    if (spbufp) *spbufp = NULL;
+    if (!name || !spbuf || !buf || !spbufp) return EINVAL;
+    int length = read_file("/etc/shadow", account_buffer, ACCOUNT_FILE_MAX);
+    if (length < 0) return ENOENT;
+    size_t name_len = strlen(name);
+    const char *cursor = account_buffer;
+    const char *limit = account_buffer + length;
+    while (cursor < limit) {
+        const char *end = cursor;
+        while (end < limit && *end != '\n') ++end;
+        size_t line_len = (size_t)(end - cursor);
+        if (line_len > 0U && cursor[line_len - 1U] == '\r') --line_len;
+        if (line_len > name_len && cursor[name_len] == ':' &&
+            strncmp(cursor, name, name_len) == 0) {
+            if (line_len + 1U > buflen) return ERANGE;
+            if (parse_shadow_line(cursor, line_len, spbuf, buf, buflen)) {
+                *spbufp = spbuf;
+                return 0;
+            }
+        }
+        cursor = end < limit ? end + 1 : limit;
+    }
+    return ENOENT;
+}
+
+struct spwd *getspnam(const char *name) {
+    struct spwd *result = NULL;
+    int error = getspnam_r(name, &akaos_static_spwd, akaos_static_spwd_buf,
+                           sizeof(akaos_static_spwd_buf), &result);
+    if (error != 0) {
+        errno = error;
+        return NULL;
+    }
+    return result;
+}
+
+struct spwd *fgetspent(FILE *stream) {
+    if (!stream) {
+        errno = EINVAL;
+        return NULL;
+    }
+    char line[512];
+    while (fgets(line, (int)sizeof(line), stream)) {
+        size_t len = strlen(line);
+        while (len > 0U && (line[len - 1U] == '\n' || line[len - 1U] == '\r')) {
+            line[--len] = '\0';
+        }
+        if (len == 0U || line[0] == '#') continue;
+        if (parse_shadow_line(line, len, &akaos_static_spwd,
+                              akaos_static_spwd_buf, sizeof(akaos_static_spwd_buf))) {
+            return &akaos_static_spwd;
+        }
+    }
+    return NULL;
+}
+
+int putspent(const struct spwd *p, FILE *stream) {
+    if (!p || !p->sp_namp || !stream) {
+        errno = EINVAL;
+        return -1;
+    }
+    int rc = fprintf(stream, "%s:%s:", p->sp_namp, p->sp_pwdp ? p->sp_pwdp : "");
+    if (rc < 0) return -1;
+    if (p->sp_lstchg >= 0L) rc = fprintf(stream, "%ld:", p->sp_lstchg);
+    else rc = fprintf(stream, ":");
+    if (rc < 0) return -1;
+    if (p->sp_min >= 0L) rc = fprintf(stream, "%ld:", p->sp_min);
+    else rc = fprintf(stream, ":");
+    if (rc < 0) return -1;
+    if (p->sp_max >= 0L) rc = fprintf(stream, "%ld:", p->sp_max);
+    else rc = fprintf(stream, ":");
+    if (rc < 0) return -1;
+    if (p->sp_warn >= 0L) rc = fprintf(stream, "%ld:", p->sp_warn);
+    else rc = fprintf(stream, ":");
+    if (rc < 0) return -1;
+    if (p->sp_inact >= 0L) rc = fprintf(stream, "%ld:", p->sp_inact);
+    else rc = fprintf(stream, ":");
+    if (rc < 0) return -1;
+    if (p->sp_expire >= 0L) rc = fprintf(stream, "%ld:", p->sp_expire);
+    else rc = fprintf(stream, ":");
+    if (rc < 0) return -1;
+    if (p->sp_flag != 0UL) rc = fprintf(stream, "%lu\n", p->sp_flag);
+    else rc = fprintf(stream, "\n");
+    return rc < 0 ? -1 : 0;
+}
+
+static struct passwd akaos_static_fgetpw_entry;
+static char akaos_static_fgetpw_buf[512];
+
+struct passwd *fgetpwent(FILE *stream) {
+    if (!stream) {
+        errno = EINVAL;
+        return NULL;
+    }
+    char line[512];
+    while (fgets(line, (int)sizeof(line), stream)) {
+        size_t len = strlen(line);
+        while (len > 0U && (line[len - 1U] == '\n' || line[len - 1U] == '\r')) {
+            line[--len] = '\0';
+        }
+        if (len == 0U || line[0] == '#' || len + 1U > sizeof(akaos_static_fgetpw_buf)) continue;
+        memcpy(akaos_static_fgetpw_buf, line, len + 1U);
+        char *fields[7];
+        size_t count = 0U;
+        fields[count++] = akaos_static_fgetpw_buf;
+        for (char *p = akaos_static_fgetpw_buf; *p && count < 7U; ++p) {
+            if (*p == ':') {
+                *p = '\0';
+                fields[count++] = p + 1;
+            }
+        }
+        if (count < 7U || !fields[0][0]) continue;
+        akaos_static_fgetpw_entry.pw_name = fields[0];
+        akaos_static_fgetpw_entry.pw_passwd = fields[1];
+        akaos_static_fgetpw_entry.pw_uid = (uid_t)strtoul(fields[2], NULL, 10);
+        akaos_static_fgetpw_entry.pw_gid = (gid_t)strtoul(fields[3], NULL, 10);
+        akaos_static_fgetpw_entry.pw_gecos = fields[4];
+        akaos_static_fgetpw_entry.pw_dir = fields[5];
+        akaos_static_fgetpw_entry.pw_shell = fields[6];
+        return &akaos_static_fgetpw_entry;
+    }
+    return NULL;
+}
+
+int putpwent(const struct passwd *p, FILE *stream) {
+    if (!p || !p->pw_name || !stream) {
+        errno = EINVAL;
+        return -1;
+    }
+    int rc = fprintf(stream, "%s:%s:%u:%u:%s:%s:%s\n",
+                     p->pw_name,
+                     p->pw_passwd ? p->pw_passwd : "x",
+                     (unsigned)p->pw_uid,
+                     (unsigned)p->pw_gid,
+                     p->pw_gecos ? p->pw_gecos : "",
+                     p->pw_dir ? p->pw_dir : "",
+                     p->pw_shell ? p->pw_shell : "");
+    return rc < 0 ? -1 : 0;
 }

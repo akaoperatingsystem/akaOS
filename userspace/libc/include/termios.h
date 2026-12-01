@@ -21,7 +21,16 @@ struct termios {
 #define ISIG AKAOS_ISIG
 #define ICANON AKAOS_ICANON
 #define ECHO AKAOS_ECHO
+#define IXON   0002000
+#define IXANY  0004000
+#define IXOFF  0010000
+#define IUTF8  0040000
 #define ECHOE AKAOS_ECHOE
+#define ECHOK  0000040
+#define ECHONL 0000100
+#define NOFLSH 0000200
+#define TOSTOP 0000400
+#define ECHOCTL 0001000
 #define VINTR AKAOS_VINTR
 #define VQUIT AKAOS_VQUIT
 #define VERASE AKAOS_VERASE
@@ -34,9 +43,19 @@ struct termios {
 #define TCSANOW 0
 #define TCSADRAIN 1
 #define TCSAFLUSH 2
+#define TCIFLUSH 0
+#define TCOFLUSH 1
+#define TCIOFLUSH 2
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 int tcgetattr(int fd, struct termios *termios_p);
 int tcsetattr(int fd, int optional_actions, const struct termios *termios_p);
+int tcflush(int fd, int queue_selector);
 void cfmakeraw(struct termios *termios_p);
+#ifdef __cplusplus
+}
+#endif
 
 #endif

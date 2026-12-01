@@ -4,6 +4,7 @@
 #include <features.h>
 #include <sys/types.h>
 #include <stddef.h>
+#include <stdio.h>
 
 struct passwd {
     char *pw_name;
@@ -28,6 +29,8 @@ int getpwnam_r(const char *name, struct passwd *entry, char *buffer,
                size_t buffer_size, struct passwd **result);
 int getpwuid_r(uid_t uid, struct passwd *entry, char *buffer,
                size_t buffer_size, struct passwd **result);
+struct passwd *fgetpwent(FILE *stream);
+int putpwent(const struct passwd *p, FILE *stream);
 
 #ifdef __cplusplus
 }

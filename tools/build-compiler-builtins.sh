@@ -51,15 +51,48 @@ case "$arch" in
     x86_64)
         target=x86_64-unknown-none-elf
         builtin_sources=(
+            ashlti3.c
+            ashrti3.c
+            clzti2.c
+            cmpti2.c
+            ctzti2.c
             divmodti4.c
             divti3.c
+            extendhfdf2.c
+            extendhfsf2.c
+            ffsti2.c
+            fixdfti.c
+            fixsfti.c
+            fixunsdfti.c
+            fixunssfti.c
+            fixunsxfti.c
+            fixxfti.c
+            floattidf.c
+            floattisf.c
+            floattixf.c
+            floatuntidf.c
+            floatuntisf.c
+            floatuntixf.c
+            lshrti3.c
             modti3.c
+            multi3.c
+            negti2.c
+            parityti2.c
+            popcountti2.c
+            truncdfhf2.c
+            truncsfhf2.c
+            ucmpti2.c
             udivmodti4.c
             udivti3.c
             umodti3.c
         )
         required_symbols=(
-            __divmodti4 __divti3 __modti3 __udivmodti4 __udivti3 __umodti3
+            __ashlti3 __ashrti3 __clzti2 __divmodti4 __divti3
+            __extendhfdf2 __extendhfsf2 __fixdfti __fixsfti
+            __fixunsdfti __fixunssfti __floattidf __floattisf
+            __floatuntidf __floatuntisf __lshrti3 __modti3
+            __multi3 __truncdfhf2 __truncsfhf2 __udivmodti4
+            __udivti3 __umodti3
         )
         ;;
     arm32)

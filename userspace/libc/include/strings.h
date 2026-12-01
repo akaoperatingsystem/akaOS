@@ -18,6 +18,8 @@ int bcmp(const void *s1, const void *s2, size_t n);
 int ffs(int i);
 int ffsl(long i);
 int ffsll(long long i);
+char *index(const char *text, int character);
+char *rindex(const char *text, int character);
 
 #ifdef __cplusplus
 }

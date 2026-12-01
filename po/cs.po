@@ -1,0 +1,129 @@
+# Czech translation for Onyx.
+# This file is distributed under the same license as Onyx.
+msgid ""
+msgstr ""
+"Project-Id-Version: Onyx\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-11-25 00:00+0000\n"
+"PO-Revision-Date: 2026-11-25 00:00+0000\n"
+"Last-Translator: Onyx contributors\n"
+"Language-Team: Czech\n"
+"Language: cs\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : (n>=2 && n<=4) ? 1 : 2);\n"
+
+msgid "Onyx"
+msgstr "Onyx"
+
+msgid "akaOS"
+msgstr "akaOS"
+
+msgid "Terminal"
+msgstr "Terminál"
+
+msgid "Files"
+msgstr "Soubory"
+
+msgid "Settings"
+msgstr "Nastavení"
+
+msgid "Text Editor"
+msgstr "Textový editor"
+
+msgid "Calculator"
+msgstr "Kalkulačka"
+
+msgid "Calendar"
+msgstr "Kalendář"
+
+msgid "System Monitor"
+msgstr "Sledování systému"
+
+msgid "Video Player"
+msgstr "Přehrávač videa"
+
+msgid "Preview"
+msgstr "Náhled"
+
+msgid "Search"
+msgstr "Hledat"
+
+msgid "Open"
+msgstr "Otevřít"
+
+msgid "Save"
+msgstr "Uložit"
+
+msgid "Cancel"
+msgstr "Zrušit"
+
+msgid "Apply"
+msgstr "Použít"
+
+msgid "Back"
+msgstr "Zpět"
+
+msgid "Close"
+msgstr "Zavřít"
+
+msgid "Minimize"
+msgstr "Minimalizovat"
+
+msgid "Maximize"
+msgstr "Maximalizovat"
+
+msgid "Lock Screen"
+msgstr "Uzamknout obrazovku"
+
+msgid "Log Out"
+msgstr "Odhlásit"
+
+msgid "Shut Down"
+msgstr "Vypnout"
+
+msgid "Restart"
+msgstr "Restartovat"
+
+msgid "Sleep"
+msgstr "Uspat"
+
+msgid "Display"
+msgstr "Obrazovka"
+
+msgid "Audio"
+msgstr "Zvuk"
+
+msgid "Theme"
+msgstr "Motiv"
+
+msgid "Network"
+msgstr "Síť"
+
+msgid "Language"
+msgstr "Jazyk"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "VPN"
+msgstr "VPN"
+
+msgid "PID"
+msgstr "PID"
+
+msgid "MiB"
+msgstr "MiB"
+
+msgid "Welcome, {name}!"
+msgstr "Vítejte, {name}!"
+
+msgid "{n} process"
+msgid_plural "{n} processes"
+msgstr[0] "{n} proces"
+msgstr[1] "{n} procesy"
+msgstr[2] "{n} procesů"

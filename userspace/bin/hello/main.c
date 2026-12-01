@@ -41,6 +41,7 @@
 #include <sys/stat.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
+#include <sys/shm.h>
 #include <sys/un.h>
 #include <termios.h>
 #include <time.h>
@@ -810,6 +811,19 @@ static int test_pthread_atfork(void) {
     return 0;
 }
 
+static volatile int pthread_timed_mutex_release;
+static volatile int pthread_timed_mutex_locked;
+
+static void *pthread_timed_mutex_worker(void *argument) {
+    pthread_mutex_t *mutex = argument;
+    if (pthread_mutex_lock(mutex) != 0) return 0;
+    __atomic_store_n(&pthread_timed_mutex_locked, 1, __ATOMIC_RELEASE);
+    while (!__atomic_load_n(&pthread_timed_mutex_release, __ATOMIC_ACQUIRE))
+        (void)sched_yield();
+    if (pthread_mutex_unlock(mutex) != 0) return 0;
+    return argument;
+}
+
 static int test_pthread_compatibility(void) {
     int executable_tls_status = test_pthread_executable_tls_isolation();
     if (executable_tls_status != 0) return executable_tls_status;
@@ -978,6 +992,40 @@ static int test_pthread_compatibility(void) {
         pthread_mutex_destroy(&timed_mutex) != 0 ||
         pthread_cond_destroy(&timed_condition) != 0)
         return 548;
+
+    pthread_mutex_t contention_mutex = PTHREAD_MUTEX_INITIALIZER;
+    pthread_timed_mutex_release = 0;
+    pthread_timed_mutex_locked = 0;
+    pthread_t timed_mutex_thread;
+    if (pthread_create(&timed_mutex_thread, NULL,
+                       pthread_timed_mutex_worker, &contention_mutex) != 0)
+        return 585;
+    for (unsigned attempt = 0; attempt < 5000U &&
+         !__atomic_load_n(&pthread_timed_mutex_locked, __ATOMIC_ACQUIRE);
+         ++attempt)
+        (void)sched_yield();
+    if (!__atomic_load_n(&pthread_timed_mutex_locked, __ATOMIC_ACQUIRE))
+        return 586;
+    if (clock_gettime(CLOCK_REALTIME, &deadline) != 0) return 587;
+    deadline.tv_nsec += 20000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        ++deadline.tv_sec;
+        deadline.tv_nsec -= 1000000000L;
+    }
+    int mutex_timeout = pthread_mutex_timedlock(&contention_mutex, &deadline);
+    __atomic_store_n(&pthread_timed_mutex_release, 1, __ATOMIC_RELEASE);
+    void *timed_worker_result = NULL;
+    if (mutex_timeout != ETIMEDOUT ||
+        pthread_join(timed_mutex_thread, &timed_worker_result) != 0 ||
+        timed_worker_result != &contention_mutex ||
+        pthread_mutex_trylock(&contention_mutex) != 0 ||
+        pthread_mutex_unlock(&contention_mutex) != 0 ||
+        pthread_mutex_destroy(&contention_mutex) != 0)
+        return 588;
+    struct timespec invalid_deadline = {.tv_sec = 0, .tv_nsec = 1000000000L};
+    if (pthread_mutex_timedlock(&contention_mutex, &invalid_deadline) != EINVAL)
+        return 589;
+    puts("POSIX timed mutex locking verified");
 
     volatile uint32_t sub_tick_futex = 0U;
     struct timespec sub_tick_timeout = {.tv_sec = 0, .tv_nsec = 1000000L};
@@ -7086,6 +7134,111 @@ static int test_poll_and_input(void) {
     return 0;
 }
 
+static int test_surface_protocol(void) {
+    const uint32_t width = 64;
+    const uint32_t height = 64;
+    const size_t pixel_bytes = (size_t)width * height * sizeof(uint32_t);
+    const size_t content_size = sizeof(struct akaos_surface_header) + pixel_bytes;
+    const size_t size = (content_size + 4095U) & ~(size_t)4095U;
+    const char *surface_name = "/onyx-surface-test";
+    const char *ipc_name = "/onyx-ipc-test";
+
+    (void)shm_unlink(surface_name);
+    (void)shm_unlink(ipc_name);
+    int sfd = shm_open(surface_name, O_CREAT | O_EXCL | O_RDWR, 0600);
+    if (sfd < 0 || ftruncate(sfd, (off_t)size) != 0) {
+        if (sfd >= 0) close(sfd);
+        return 461;
+    }
+    struct akaos_surface_header *surface = mmap(
+        NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, sfd, 0);
+    close(sfd);
+    if (surface == MAP_FAILED) {
+        (void)shm_unlink(surface_name);
+        return 462;
+    }
+    surface->abi_version = AKAOS_DISPLAY_ABI_VERSION;
+    surface->width = width;
+    surface->height = height;
+    surface->stride_pixels = width;
+    surface->format = AKAOS_SURFACE_FORMAT_XRGB8888;
+    surface->pixel_offset = sizeof(*surface);
+    surface->byte_size = content_size;
+    uint32_t *pixels = (uint32_t *)((uint8_t *)surface + surface->pixel_offset);
+    pixels[0] = UINT32_C(0x61afef);
+
+    int ifd = shm_open(ipc_name, O_CREAT | O_EXCL | O_RDWR, 0600);
+    if (ifd < 0 || ftruncate(ifd, (off_t)sizeof(struct akaos_compositor_channel)) != 0) {
+        if (ifd >= 0) close(ifd);
+        munmap(surface, size);
+        (void)shm_unlink(surface_name);
+        return 463;
+    }
+    struct akaos_compositor_channel *channel = mmap(
+        NULL, sizeof(*channel), PROT_READ | PROT_WRITE, MAP_SHARED, ifd, 0);
+    close(ifd);
+    if (channel == MAP_FAILED) {
+        munmap(surface, size);
+        (void)shm_unlink(surface_name);
+        (void)shm_unlink(ipc_name);
+        return 464;
+    }
+    memset(channel, 0, sizeof(*channel));
+    channel->abi_version = AKAOS_DISPLAY_ABI_VERSION;
+    channel->compositor_pid = (uint32_t)getpid();
+    channel->display_width = 640;
+    channel->display_height = 480;
+    channel->protocol_version = AKAOS_COMPOSITOR_PROTOCOL_VERSION;
+
+    struct akaos_display_message msgs[3];
+    memset(msgs, 0, sizeof(msgs));
+    msgs[0].type = AKAOS_DISPLAY_MSG_ATTACH;
+    msgs[0].surface_id = 1001;
+    msgs[0].client_pid = (uint32_t)getpid();
+    msgs[0].width = width;
+    msgs[0].height = height;
+    msgs[0].z_order = 2;
+    strncpy(msgs[0].shm_name, surface_name, sizeof(msgs[0].shm_name) - 1);
+    strncpy(msgs[0].title, "Queue Window", sizeof(msgs[0].title) - 1);
+    msgs[1] = msgs[0];
+    msgs[1].type = AKAOS_DISPLAY_MSG_DAMAGE;
+    msgs[1].damage_w = 20;
+    msgs[1].damage_h = 20;
+    msgs[2] = msgs[0];
+    msgs[2].type = AKAOS_DISPLAY_MSG_DESTROY;
+    for (size_t i = 0; i < 3U; ++i) {
+        if (!akaos_compositor_submit(channel, &msgs[i])) return 465;
+    }
+    for (size_t i = 0; i < 3U; ++i) {
+        struct akaos_display_message received;
+        if (!akaos_compositor_receive(channel, &received) ||
+            received.type != msgs[i].type ||
+            received.surface_id != msgs[i].surface_id) return 466;
+    }
+
+    pid_t child = fork();
+    if (child < 0) return 467;
+    if (child == 0) {
+        if (surface->width != width || pixels[0] != UINT32_C(0x61afef)) _exit(468);
+        pixels[width + 1] = UINT32_C(0x55aa77);
+        channel->surfaces[0].surface_id = 999;
+        channel->surfaces[0].active = 1;
+        channel->surface_count = 1;
+        _exit(0);
+    }
+    int status = -1;
+    if (waitpid(child, &status, 0) != child || status != 0 ||
+        pixels[width + 1] != UINT32_C(0x55aa77) ||
+        !channel->surfaces[0].active || channel->surfaces[0].surface_id != 999) {
+        return 469;
+    }
+    munmap(channel, sizeof(*channel));
+    shm_unlink(ipc_name);
+    if (munmap(surface, size) != 0 || shm_unlink(surface_name) != 0) return 470;
+    puts("userspace display surface protocol verified");
+    return 0;
+}
+
 static int test_framebuffer_device(void) {
     int descriptor = open(AKAOS_FRAMEBUFFER_PATH, O_RDONLY);
     if (descriptor < 0) return 471;
@@ -7355,6 +7508,622 @@ static int wait_shared_futex(volatile uint32_t *word, uint32_t expected) {
     }
 }
 
+static int sysv_shm_write_byte(int descriptor, unsigned char value) {
+    ssize_t written;
+    do {
+        written = write(descriptor, &value, 1U);
+    } while (written < 0 && errno == EINTR);
+    return written == 1 ? 0 : -1;
+}
+
+static int sysv_shm_read_byte(int descriptor, unsigned char *value) {
+    struct pollfd ready = {descriptor, POLLIN, 0};
+    int polled;
+    do {
+        polled = poll(&ready, 1U, 10000);
+    } while (polled < 0 && errno == EINTR);
+    if (polled <= 0) return -1;
+    ssize_t received;
+    do {
+        received = read(descriptor, value, 1U);
+    } while (received < 0 && errno == EINTR);
+    return received == 1 ? 0 : -1;
+}
+
+static int sysv_shm_wait_child(pid_t child, int *status) {
+    pid_t waited;
+    do {
+        waited = waitpid(child, status, 0);
+    } while (waited < 0 && errno == EINTR);
+    return waited == child ? 0 : -1;
+}
+
+static int sysv_shm_wait_nattch(int shmid, shmatt_t expected) {
+    const struct timespec pause = {0, 1000000L};
+    for (int attempt = 0; attempt < 5000; ++attempt) {
+        struct shmid_ds status;
+        if (shmctl(shmid, IPC_STAT, &status) == 0 &&
+            status.shm_nattch == expected)
+            return 0;
+        (void)nanosleep(&pause, NULL);
+    }
+    return -1;
+}
+
+static int sysv_shm_first_touch_test(void) {
+    const struct timespec pause = {0, 1000000L};
+    for (int round = 0; round < 4; ++round) {
+        int id = shmget(IPC_PRIVATE, 4096U, IPC_CREAT | 0600);
+        if (id < 0) return 670 + round * 10;
+        int pipes[2][2] = {{-1, -1}, {-1, -1}};
+        pid_t children[2] = {-1, -1};
+        for (int index = 0; index < 2; ++index) {
+            if (pipe(pipes[index]) != 0) {
+                (void)shmctl(id, IPC_RMID, NULL);
+                return 671 + round * 10;
+            }
+            pid_t child = fork();
+            if (child < 0) {
+                close(pipes[index][0]);
+                close(pipes[index][1]);
+                (void)shmctl(id, IPC_RMID, NULL);
+                return 672 + round * 10;
+            }
+            if (child == 0) {
+                uint32_t *mapping = shmat(id, NULL, 0);
+                if (mapping == MAP_FAILED) _exit(680);
+                unsigned char byte = 0;
+                if (sysv_shm_write_byte(pipes[index][1], 'R') != 0 ||
+                    sysv_shm_read_byte(pipes[index][0], &byte) != 0 ||
+                    byte != 'G')
+                    _exit(681);
+                __atomic_store_n(&mapping[index],
+                                 UINT32_C(0x11111111) + (uint32_t)index,
+                                 __ATOMIC_RELEASE);
+                if (sysv_shm_write_byte(pipes[index][1], 'D') != 0 ||
+                    sysv_shm_read_byte(pipes[index][0], &byte) != 0 ||
+                    byte != 'V')
+                    _exit(682);
+                if (__atomic_load_n(&mapping[0], __ATOMIC_ACQUIRE) !=
+                        UINT32_C(0x11111111) ||
+                    __atomic_load_n(&mapping[1], __ATOMIC_ACQUIRE) !=
+                        UINT32_C(0x11111112) ||
+                    shmdt(mapping) != 0)
+                    _exit(683);
+                close(pipes[index][0]);
+                close(pipes[index][1]);
+                _exit(0);
+            }
+            children[index] = child;
+        }
+
+        int failure = 0;
+        unsigned char byte = 0;
+        for (int index = 0; index < 2; ++index) {
+            if (sysv_shm_read_byte(pipes[index][0], &byte) != 0 || byte != 'R')
+                failure = 673 + round * 10;
+        }
+        for (int index = 0; index < 2 && !failure; ++index) {
+            if (sysv_shm_write_byte(pipes[index][1], 'G') != 0)
+                failure = 674 + round * 10;
+        }
+        for (int index = 0; index < 2 && !failure; ++index) {
+            if (sysv_shm_read_byte(pipes[index][0], &byte) != 0 || byte != 'D')
+                failure = 675 + round * 10;
+        }
+        for (int index = 0; index < 2 && !failure; ++index) {
+            if (sysv_shm_write_byte(pipes[index][1], 'V') != 0)
+                failure = 676 + round * 10;
+        }
+        for (int index = 0; index < 2; ++index) {
+            if (failure && children[index] > 0)
+                (void)kill(children[index], SIGKILL);
+            int child_status = -1;
+            if (sysv_shm_wait_child(children[index], &child_status) != 0 ||
+                child_status != 0)
+                failure = failure ? failure : 677 + round * 10;
+            children[index] = -1;
+            close(pipes[index][0]);
+            close(pipes[index][1]);
+            pipes[index][0] = pipes[index][1] = -1;
+        }
+        if (!failure && (sysv_shm_wait_nattch(id, 0U) != 0 ||
+                         shmctl(id, IPC_RMID, NULL) != 0))
+            failure = 678 + round * 10;
+        if (failure) {
+            for (int index = 0; index < 2; ++index) {
+                if (children[index] > 0) {
+                    (void)kill(children[index], SIGKILL);
+                    (void)waitpid(children[index], NULL, 0);
+                }
+                if (pipes[index][0] >= 0) close(pipes[index][0]);
+                if (pipes[index][1] >= 0) close(pipes[index][1]);
+            }
+            (void)shmctl(id, IPC_RMID, NULL);
+            return failure;
+        }
+        (void)nanosleep(&pause, NULL);
+    }
+    return 0;
+}
+
+static int sysv_shm_remap_race_test(void) {
+    const key_t key = (key_t)(0x42000000 + (int)(getpid() & 0xffffU));
+    const struct timespec pause = {0, 1000000L};
+    int id = shmget(key, 4096U, IPC_CREAT | IPC_EXCL | 0666);
+    if (id < 0) return 700;
+    uint32_t *mapping = shmat(id, NULL, 0);
+    if (mapping == MAP_FAILED) {
+        (void)shmctl(id, IPC_RMID, NULL);
+        return 701;
+    }
+    mapping[0] = UINT32_C(0x5a5a5a5a);
+    int sync_pipe[2] = {-1, -1};
+    if (pipe(sync_pipe) != 0) {
+        (void)shmdt(mapping);
+        (void)shmctl(id, IPC_RMID, NULL);
+        return 702;
+    }
+    pid_t child = fork();
+    if (child < 0) {
+        close(sync_pipe[0]);
+        close(sync_pipe[1]);
+        (void)shmdt(mapping);
+        (void)shmctl(id, IPC_RMID, NULL);
+        return 703;
+    }
+    if (child == 0) {
+        close(sync_pipe[0]);
+        if (geteuid() == 0 &&
+            (setgid(1303) != 0 || setuid(1303) != 0))
+            _exit(710);
+        if (sysv_shm_write_byte(sync_pipe[1], 'R') != 0) _exit(711);
+        for (int attempt = 0; attempt < 256; ++attempt) {
+            errno = 0;
+            void *replacement = shmat(id, mapping, SHM_REMAP);
+            if (replacement == MAP_FAILED) {
+                if (errno != EACCES && errno != EINVAL) _exit(712);
+            } else if (replacement != (void *)mapping) {
+                _exit(713);
+            }
+            if (mapping[0] != UINT32_C(0x5a5a5a5a)) _exit(714);
+            (void)nanosleep(&pause, NULL);
+        }
+        if (sysv_shm_write_byte(sync_pipe[1], 'D') != 0) _exit(715);
+        close(sync_pipe[1]);
+        _exit(0);
+    }
+
+    close(sync_pipe[1]);
+    sync_pipe[1] = -1;
+    unsigned char byte = 0;
+    int failure = 0;
+    if (sysv_shm_read_byte(sync_pipe[0], &byte) != 0 || byte != 'R')
+        failure = 704;
+    struct shmid_ds status;
+    for (int attempt = 0; attempt < 128 && !failure; ++attempt) {
+        if (shmctl(id, IPC_STAT, &status) != 0) {
+            failure = 705;
+            break;
+        }
+        status.shm_perm.mode = (attempt & 1) ? 0U : 0666U;
+        if (shmctl(id, IPC_SET, &status) != 0) {
+            failure = 706;
+            break;
+        }
+        (void)nanosleep(&pause, NULL);
+    }
+    if (!failure) {
+        if (shmctl(id, IPC_STAT, &status) != 0) failure = 707;
+        status.shm_perm.mode = 0666U;
+        if (!failure && shmctl(id, IPC_SET, &status) != 0) failure = 708;
+    }
+    if (!failure && shmctl(id, IPC_RMID, NULL) != 0) failure = 709;
+    errno = 0;
+    if (!failure && (shmctl(id, IPC_STAT, &status) != -1 || errno != EINVAL))
+        failure = 716;
+    if (!failure && mapping[0] != UINT32_C(0x5a5a5a5a)) failure = 717;
+
+    int replacement_id = -1;
+    void *replacement_mapping = MAP_FAILED;
+    if (!failure) {
+        replacement_id = shmget(key, 4096U, IPC_CREAT | IPC_EXCL | 0600);
+        if (replacement_id < 0 || replacement_id == id) failure = 718;
+    }
+    if (!failure) {
+        replacement_mapping = shmat(replacement_id, NULL, 0);
+        if (replacement_mapping == MAP_FAILED) {
+            failure = 719;
+        } else {
+            ((uint32_t *)replacement_mapping)[0] = UINT32_C(0x3c3c3c3c);
+            if (mapping[0] != UINT32_C(0x5a5a5a5a)) failure = 720;
+        }
+    }
+    if (!failure && (shmdt(replacement_mapping) != 0 ||
+                     shmctl(replacement_id, IPC_RMID, NULL) != 0))
+        failure = 721;
+    if (!failure) {
+        /* A removed segment with live mappings must not consume one of the
+         * sixteen namespace slots. */
+        for (int slot = 0; slot < 16; ++slot) {
+            int temporary = shmget(IPC_PRIVATE, 4096U, IPC_CREAT | 0600);
+            if (temporary < 0 || shmctl(temporary, IPC_RMID, NULL) != 0) {
+                failure = 722;
+                break;
+            }
+        }
+    }
+    if (!failure && (sysv_shm_read_byte(sync_pipe[0], &byte) != 0 || byte != 'D'))
+        failure = 723;
+    int child_status = -1;
+    int child_waited = sysv_shm_wait_child(child, &child_status) == 0;
+    if (!child_waited || child_status != 0)
+        failure = failure ? failure : 724;
+    close(sync_pipe[0]);
+    if (!failure && mapping[0] != UINT32_C(0x5a5a5a5a)) failure = 725;
+    if (!failure && shmdt(mapping) != 0) failure = 726;
+    if (failure) {
+        if (!child_waited) {
+            (void)kill(child, SIGKILL);
+            (void)waitpid(child, NULL, 0);
+        }
+        if (replacement_mapping != MAP_FAILED) (void)shmdt(replacement_mapping);
+        if (replacement_id >= 0) (void)shmctl(replacement_id, IPC_RMID, NULL);
+        (void)shmdt(mapping);
+        return failure;
+    }
+    return 0;
+}
+
+static int sysv_shm_remap_capacity_test(void) {
+    enum { MAP_COUNT = 16, MAP_SPACING = 1024 * 1024 };
+    void *mappings[MAP_COUNT];
+    for (int index = 0; index < MAP_COUNT; ++index)
+        mappings[index] = MAP_FAILED;
+    int id = shmget(IPC_PRIVATE, 8192U, IPC_CREAT | 0600);
+    if (id < 0) return 770;
+
+    uintptr_t base = 0;
+    int result = 0;
+    for (int index = 0; index < MAP_COUNT - 1; ++index) {
+        uintptr_t hint = base != 0U
+            ? base + (uintptr_t)(index + 1) * MAP_SPACING : 0U;
+        mappings[index] = shmat(id, (const void *)hint, 0);
+        if (mappings[index] == MAP_FAILED ||
+            (hint != 0U && (uintptr_t)mappings[index] != hint)) {
+            result = 771;
+            goto cleanup;
+        }
+        if (index == 0) base = (uintptr_t)mappings[0];
+    }
+    ((uint32_t *)mappings[0])[0] = UINT32_C(0x26739641);
+    struct shmid_ds status;
+    if (shmctl(id, IPC_STAT, &status) != 0 || status.shm_nattch != 15U) {
+        result = 772;
+        goto cleanup;
+    }
+
+    /* This range splits the first two-page attachment.  The replacement needs
+     * one more slot after the split, so it must fail without changing it. */
+    errno = 0;
+    if (shmat(id, (const void *)(base + 4096U), SHM_REMAP) != MAP_FAILED ||
+        errno != ENOMEM || ((uint32_t *)mappings[0])[0] !=
+            UINT32_C(0x26739641) ||
+        shmctl(id, IPC_STAT, &status) != 0 || status.shm_nattch != 15U) {
+        result = 773;
+        goto cleanup;
+    }
+
+    mappings[MAP_COUNT - 1] = shmat(
+        id, (const void *)(base + (uintptr_t)MAP_COUNT * MAP_SPACING), 0);
+    if (mappings[MAP_COUNT - 1] == MAP_FAILED ||
+        shmctl(id, IPC_STAT, &status) != 0 || status.shm_nattch != 16U) {
+        result = 774;
+        goto cleanup;
+    }
+    /* Replacing a complete attachment must still work at full capacity. */
+    if (shmat(id, mappings[0], SHM_REMAP) != mappings[0] ||
+        ((uint32_t *)mappings[0])[0] != UINT32_C(0x26739641) ||
+        shmctl(id, IPC_STAT, &status) != 0 || status.shm_nattch != 16U) {
+        result = 775;
+        goto cleanup;
+    }
+    errno = 0;
+    if (shmat(id, (const void *)(base + 4096U), SHM_REMAP) != MAP_FAILED ||
+        errno != ENOMEM || ((uint32_t *)mappings[0])[0] !=
+            UINT32_C(0x26739641) ||
+        shmctl(id, IPC_STAT, &status) != 0 || status.shm_nattch != 16U)
+        result = 776;
+
+cleanup:
+    for (int index = 0; index < MAP_COUNT; ++index) {
+        if (mappings[index] != MAP_FAILED) (void)shmdt(mappings[index]);
+    }
+    if (id >= 0) (void)shmctl(id, IPC_RMID, NULL);
+    return result;
+}
+
+static int sysv_shm_exec_child_check(int shmid) {
+    struct shmid_ds status;
+    if (shmctl(shmid, IPC_STAT, &status) != 0 || status.shm_nattch != 1U)
+        return 631;
+    uint32_t *mapping = shmat(shmid, NULL, 0);
+    if (mapping == MAP_FAILED || mapping[0] != UINT32_C(0x51515151))
+        return 632;
+    if (shmctl(shmid, IPC_STAT, &status) != 0 || status.shm_nattch != 2U)
+        return 633;
+    if (shmdt(mapping) != 0) return 634;
+    if (shmctl(shmid, IPC_STAT, &status) != 0 || status.shm_nattch != 1U)
+        return 635;
+    return 0;
+}
+
+static int test_sysv_shared_memory(void) {
+    const key_t key = (key_t)(0x41000000 + (int)(getpid() & 0xffffU));
+    const size_t requested_size = 2U * 4096U + 1U;
+    int keyed_id = -1;
+    int private_id = -1;
+    int restricted_id = -1;
+    int exec_id = -1;
+    int reap_id = -1;
+    void *remap_first = MAP_FAILED;
+    void *remap_third = MAP_FAILED;
+    void *parent_mapping = MAP_FAILED;
+    void *exec_mapping = MAP_FAILED;
+    void *reap_mapping = MAP_FAILED;
+    int sync_pipe[2] = {-1, -1};
+    pid_t child = -1;
+    struct shmid_ds status;
+
+    errno = 0;
+    if (shmget(IPC_PRIVATE, SIZE_MAX, IPC_CREAT | 0600) != -1 ||
+        errno != EINVAL) return 601;
+    errno = 0;
+    if (shmget(IPC_PRIVATE, (size_t)AKAOS_SHM_MAX_SIZE + 1U,
+               IPC_CREAT | 0600) != -1 || errno != ENOSPC) return 602;
+
+    keyed_id = shmget(key, requested_size, IPC_CREAT | IPC_EXCL | 0666);
+    if (keyed_id < 0) return 603;
+    memset(&status, 0, sizeof(status));
+    if (shmctl(keyed_id, IPC_STAT, &status) != 0 ||
+        status.shm_perm.__key != key || status.shm_segsz != requested_size ||
+        status.shm_perm.mode != 0666 || status.shm_cpid != getpid() ||
+        status.shm_nattch != 0U || status.shm_ctime == 0) return 604;
+    if (shmget(key, 0U, 0) != keyed_id ||
+        shmget(key, 0U, IPC_CREAT | 0666) != keyed_id ||
+        shmget(key, 4096U, 0) != keyed_id) return 605;
+    errno = 0;
+    if (shmget(key, requested_size + 1U, 0) != -1 || errno != EINVAL)
+        return 606;
+    errno = 0;
+    if (shmget(key, 4096U, IPC_CREAT | IPC_EXCL | 0666) != -1 ||
+        errno != EEXIST) return 607;
+    errno = 0;
+    if (shmget(IPC_PRIVATE, 0U, IPC_CREAT | 0600) != -1 || errno != EINVAL)
+        return 669;
+    errno = 0;
+    if (shmget(IPC_PRIVATE, 4096U, IPC_EXCL | 0600) != -1 ||
+        errno != EINVAL) return 608;
+    errno = 0;
+    if (shmctl(keyed_id, IPC_INFO, NULL) != -1 || errno != ENOSYS)
+        return 609;
+
+    status.shm_perm.mode = 0640;
+    if (shmctl(keyed_id, IPC_SET, &status) != 0) return 610;
+    memset(&status, 0, sizeof(status));
+    if (shmctl(keyed_id, IPC_STAT, &status) != 0 ||
+        status.shm_perm.mode != 0640) return 611;
+    status.shm_perm.mode = 0666;
+    if (shmctl(keyed_id, IPC_SET, &status) != 0) return 612;
+
+    restricted_id = shmget(IPC_PRIVATE, 4096U, IPC_CREAT | 0600);
+    if (restricted_id < 0) return 613;
+    private_id = shmget(IPC_PRIVATE, 4096U, IPC_CREAT | 0600);
+    if (private_id < 0) return 614;
+    if (shmctl(private_id, IPC_STAT, &status) != 0 ||
+        status.shm_perm.__key != IPC_PRIVATE) return 615;
+
+    remap_first = shmat(private_id, NULL, 0);
+    if (remap_first == MAP_FAILED) return 616;
+    ((uint32_t *)remap_first)[0] = UINT32_C(0x47474747);
+    errno = 0;
+    if (shmat(private_id, (const void *)((uintptr_t)remap_first + 37U), 0) !=
+            MAP_FAILED || errno != EINVAL)
+        return 617;
+    errno = 0;
+    if (shmat(private_id, remap_first, 0) != MAP_FAILED || errno != EINVAL ||
+        ((uint32_t *)remap_first)[0] != UINT32_C(0x47474747))
+        return 618;
+    void *remapped = shmat(private_id, remap_first, SHM_REMAP);
+    if (remapped != remap_first ||
+        ((uint32_t *)remapped)[0] != UINT32_C(0x47474747)) return 619;
+    remap_first = remapped;
+    if (shmctl(private_id, IPC_STAT, &status) != 0 ||
+        status.shm_nattch != 1U) return 620;
+    uintptr_t rounded_hint = ((uintptr_t)remap_first + 8192U + 37U) &
+                             ~(uintptr_t)(SHMLBA - 1U);
+    remap_third = shmat(private_id, (const void *)rounded_hint, SHM_RND);
+    if ((uintptr_t)remap_third != rounded_hint) return 621;
+    if (shmdt(remap_third) != 0) return 620;
+    remap_third = MAP_FAILED;
+    if (shmdt(remap_first) != 0) return 621;
+    remap_first = MAP_FAILED;
+    errno = 0;
+    if (shmdt(remap_first) != -1 || errno != EINVAL) return 622;
+    if (shmctl(private_id, IPC_RMID, NULL) != 0) return 623;
+    private_id = -1;
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sync_pipe) != 0) return 624;
+    child = fork();
+    if (child < 0) return 625;
+    if (child == 0) {
+        close(sync_pipe[0]);
+        if (geteuid() == 0 &&
+            (setgid(1303) != 0 || setuid(1303) != 0)) _exit(626);
+        errno = 0;
+        if (shmat(restricted_id, NULL, 0) != MAP_FAILED || errno != EACCES)
+            _exit(627);
+        errno = 0;
+        if (shmctl(restricted_id, IPC_STAT, &status) != -1 ||
+            errno != EACCES) _exit(628);
+        errno = 0;
+        if (shmctl(restricted_id, IPC_RMID, NULL) != -1 || errno != EPERM)
+            _exit(629);
+        int creator_id = shmget(IPC_PRIVATE, 4096U, IPC_CREAT | 0600);
+        if (creator_id < 0 ||
+            shmctl(creator_id, IPC_STAT, &status) != 0 ||
+            status.shm_perm.cuid != 1303U || status.shm_cpid != getpid())
+            _exit(731);
+        status.shm_perm.uid = 0U;
+        status.shm_perm.gid = 0U;
+        if (shmctl(creator_id, IPC_SET, &status) != 0) _exit(732);
+        status.shm_perm.mode = 0666U;
+        if (shmctl(creator_id, IPC_SET, &status) != 0 ||
+            shmctl(creator_id, IPC_STAT, &status) != 0 ||
+            status.shm_perm.cuid != 1303U || status.shm_perm.mode != 0666U)
+            _exit(733);
+        if (shmctl(creator_id, IPC_RMID, NULL) != 0) _exit(734);
+        unsigned char byte = 0;
+        if (sysv_shm_read_byte(sync_pipe[1], &byte) != 0 || byte != 'I')
+            _exit(630);
+        uint32_t *readonly_mapping = shmat(keyed_id, NULL, SHM_RDONLY);
+        if (readonly_mapping == MAP_FAILED ||
+            readonly_mapping[0] != UINT32_C(0x12345678) ||
+            readonly_mapping[1023] != UINT32_C(0x87654321) ||
+            readonly_mapping[2047] != 0U ||
+            ((unsigned char *)readonly_mapping)[requested_size] != 0x5aU)
+            _exit(631);
+        errno = 0;
+        if (mprotect(readonly_mapping, 8192U, PROT_READ | PROT_WRITE) != -1 ||
+            errno != EACCES)
+            _exit(735);
+        if (mprotect(readonly_mapping, 8192U, PROT_NONE) != 0 ||
+            mprotect(readonly_mapping, 8192U, PROT_READ) != 0 ||
+            readonly_mapping[0] != UINT32_C(0x12345678))
+            _exit(736);
+        if (shmdt(readonly_mapping) != 0) _exit(737);
+        uint32_t *child_mapping = shmat(keyed_id, NULL, SHM_RND);
+        if (child_mapping == MAP_FAILED ||
+            child_mapping[0] != UINT32_C(0x12345678)) _exit(633);
+        child_mapping[0] = UINT32_C(0xaabbccdd);
+        child_mapping[1023] = UINT32_C(0x13579bdf);
+        child_mapping[2047] = UINT32_C(0x0badf00d);
+        ((unsigned char *)child_mapping)[requested_size] = 0xa5U;
+        if (mprotect(child_mapping, 8192U, PROT_READ) != 0 ||
+            mprotect(child_mapping, 8192U, PROT_READ | PROT_WRITE) != 0)
+            _exit(738);
+        if (shmctl(keyed_id, IPC_STAT, &status) != 0 ||
+            status.shm_nattch != 2U || status.shm_atime == 0) _exit(634);
+        if (sysv_shm_write_byte(sync_pipe[1], 'R') != 0) _exit(635);
+        if (sysv_shm_read_byte(sync_pipe[1], &byte) != 0 || byte != 'D')
+            _exit(636);
+        if (child_mapping[0] != UINT32_C(0xaabbccdd) ||
+            child_mapping[1023] != UINT32_C(0x13579bdf) ||
+            child_mapping[2047] != UINT32_C(0x0badf00d) ||
+            ((unsigned char *)child_mapping)[requested_size] != 0xa5U)
+            _exit(637);
+        if (shmdt(child_mapping) != 0) _exit(638);
+        close(sync_pipe[1]);
+        _exit(0);
+    }
+
+    close(sync_pipe[1]);
+    parent_mapping = shmat(keyed_id, NULL, 0);
+    if (parent_mapping == MAP_FAILED) return 639;
+    ((uint32_t *)parent_mapping)[0] = UINT32_C(0x12345678);
+    ((uint32_t *)parent_mapping)[1023] = UINT32_C(0x87654321);
+    ((uint32_t *)parent_mapping)[2047] = 0U;
+    ((unsigned char *)parent_mapping)[requested_size] = 0x5aU;
+    if (sysv_shm_write_byte(sync_pipe[0], 'I') != 0) return 640;
+    unsigned char byte = 0;
+    if (sysv_shm_read_byte(sync_pipe[0], &byte) != 0 || byte != 'R')
+        return 641;
+    if (((uint32_t *)parent_mapping)[0] != UINT32_C(0xaabbccdd) ||
+        ((uint32_t *)parent_mapping)[1023] != UINT32_C(0x13579bdf) ||
+        ((uint32_t *)parent_mapping)[2047] != UINT32_C(0x0badf00d) ||
+        ((unsigned char *)parent_mapping)[requested_size] != 0xa5U ||
+        shmctl(keyed_id, IPC_STAT, &status) != 0 || status.shm_nattch != 2U)
+        return 642;
+    if (shmdt(parent_mapping) != 0) return 643;
+    parent_mapping = MAP_FAILED;
+    if (shmctl(keyed_id, IPC_STAT, &status) != 0 || status.shm_nattch != 1U)
+        return 644;
+    if (shmctl(keyed_id, IPC_RMID, NULL) != 0) return 645;
+    errno = 0;
+    if (shmctl(keyed_id, IPC_STAT, &status) != -1 || errno != EINVAL)
+        return 729;
+    errno = 0;
+    if (shmget(key, 4096U, 0) != -1 || errno != ENOENT) return 646;
+    if (sysv_shm_write_byte(sync_pipe[0], 'D') != 0) return 647;
+    int child_status = -1;
+    if (sysv_shm_wait_child(child, &child_status) != 0 || child_status != 0)
+        return 648;
+    child = -1;
+    errno = 0;
+    if (shmctl(keyed_id, IPC_STAT, &status) != -1 || errno != EINVAL)
+        return 649;
+    keyed_id = -1;
+    close(sync_pipe[0]);
+    close(sync_pipe[1]);
+    sync_pipe[0] = sync_pipe[1] = -1;
+
+    exec_id = shmget(IPC_PRIVATE, 4096U, IPC_CREAT | 0600);
+    if (exec_id < 0) return 650;
+    exec_mapping = shmat(exec_id, NULL, 0);
+    if (exec_mapping == MAP_FAILED) return 651;
+    ((uint32_t *)exec_mapping)[0] = UINT32_C(0x51515151);
+    child = fork();
+    if (child < 0) return 652;
+    if (child == 0) {
+        char argument[32];
+        snprintf(argument, sizeof(argument), "%d", exec_id);
+        execl("/bin/hello", "hello", "--sysv-shm-exec-check", argument,
+              (char *)NULL);
+        _exit(653);
+    }
+    if (sysv_shm_wait_child(child, &child_status) != 0 || child_status != 0)
+        return 654;
+    child = -1;
+    if (shmctl(exec_id, IPC_STAT, &status) != 0 || status.shm_nattch != 1U)
+        return 655;
+    if (shmdt(exec_mapping) != 0) return 656;
+    exec_mapping = MAP_FAILED;
+    if (shmctl(exec_id, IPC_RMID, NULL) != 0) return 657;
+    exec_id = -1;
+
+    reap_id = shmget(IPC_PRIVATE, 4096U, IPC_CREAT | 0600);
+    if (reap_id < 0) return 658;
+    reap_mapping = shmat(reap_id, NULL, 0);
+    if (reap_mapping == MAP_FAILED) return 659;
+    child = fork();
+    if (child < 0) return 660;
+    if (child == 0) _exit(0);
+    /* Observe the detached count before waitpid/reap has run. */
+    if (sysv_shm_wait_nattch(reap_id, 1U) != 0) return 661;
+    if (shmctl(reap_id, IPC_STAT, &status) != 0 || status.shm_nattch != 1U)
+        return 662;
+    if (sysv_shm_wait_child(child, &child_status) != 0 || child_status != 0)
+        return 763;
+    child = -1;
+    if (shmdt(reap_mapping) != 0) return 663;
+    reap_mapping = MAP_FAILED;
+    if (shmctl(reap_id, IPC_RMID, NULL) != 0) return 664;
+    reap_id = -1;
+
+    if (shmctl(restricted_id, IPC_RMID, NULL) != 0) return 665;
+    restricted_id = -1;
+
+    int extended_result = sysv_shm_first_touch_test();
+    if (extended_result != 0) return extended_result;
+    extended_result = sysv_shm_remap_race_test();
+    if (extended_result != 0) return extended_result;
+    extended_result = sysv_shm_remap_capacity_test();
+    if (extended_result != 0) return extended_result;
+    puts("[PASS] System V shared memory sizes, permissions, atomic RMID/remap, "
+         "first-touch sharing, fork/exec/exit cleanup verified");
+    return 0;
+}
+
 static int wait_shared_marker(volatile uint32_t *word) {
     const struct timespec pause = {0, 1000000L};
     for (uint32_t attempt = 0; attempt < 5000U; ++attempt) {
@@ -7597,6 +8366,14 @@ int main(int argument_count, char **arguments) {
         return 0;
     }
     if (argument_count == 3 &&
+        strcmp(arguments[1], "--sysv-shm-exec-check") == 0) {
+        char *end = NULL;
+        long shmid = strtol(arguments[2], &end, 10);
+        if (!end || *end != '\0' || shmid <= 0 || shmid > INT32_MAX)
+            return 630;
+        return sysv_shm_exec_child_check((int)shmid);
+    }
+    if (argument_count == 3 &&
         strcmp(arguments[1], "--cloexec-check") == 0) {
         char *end = NULL;
         long descriptor = strtol(arguments[2], &end, 10);
@@ -7697,6 +8474,14 @@ int main(int argument_count, char **arguments) {
         if (result != 0) printf("shared memory test failed: %d\n", result);
         return result;
     }
+    if (argument_count == 2 &&
+        strcmp(arguments[1], "--sysv-shm-test") == 0) {
+        int result = test_sysv_shared_memory();
+        if (result != 0)
+            printf("System V shared memory test failed: %d (errno=%d)\n",
+                   result, errno);
+        return result;
+    }
     if (argument_count == 2 && strcmp(arguments[1], "--poll-test") == 0) {
         int result = test_poll_and_input();
         if (result != 0) printf("poll/input test failed: %d\n", result);
@@ -7706,6 +8491,12 @@ int main(int argument_count, char **arguments) {
         strcmp(arguments[1], "--framebuffer-test") == 0) {
         int result = test_framebuffer_device();
         if (result != 0) printf("framebuffer test failed: %d\n", result);
+        return result;
+    }
+    if (argument_count == 2 &&
+        strcmp(arguments[1], "--surface-protocol-test") == 0) {
+        int result = test_surface_protocol();
+        if (result != 0) printf("surface protocol test failed: %d\n", result);
         return result;
     }
     if (argument_count == 2 && strcmp(arguments[1], "--devfs-test") == 0) {

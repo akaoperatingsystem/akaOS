@@ -66,8 +66,8 @@ done
 
 export PKG_CONFIG_LIBDIR="$GRAPHICS_SYSROOT/usr/local/lib/pkgconfig:$GRAPHICS_SYSROOT/usr/lib/pkgconfig"
 export PKG_CONFIG_SYSROOT_DIR="$GRAPHICS_SYSROOT"
-export CFLAGS="-Os -ffunction-sections -fdata-sections -nostdinc -idirafter /usr/lib/llvm-21/lib/clang/21/include -ffreestanding -fno-builtin -fno-stack-protector -fPIC -D__AKAOS__ -I$ROOT_DIR/sdk/include -I$ROOT_DIR/userspace/libc/include"
-export LDFLAGS="-nostdlib -fuse-ld=lld -Wl,--no-undefined -Wl,--as-needed -L$GRAPHICS_SYSROOT/usr/local/lib -L$GRAPHICS_SYSROOT/usr/lib -L$BUILD_DIR $BUILD_DIR/libm.so.6 $BUILD_DIR/libc.so.6"
+export CFLAGS="-Os -ffunction-sections -fdata-sections -nostdinc -idirafter /usr/lib/llvm-21/lib/clang/21/include -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 -D__AKAOS__ -I$ROOT_DIR/sdk/include -I$ROOT_DIR/userspace/libc/include"
+export LDFLAGS="-nostdlib -fuse-ld=lld -Wl,--no-undefined -Wl,--as-needed -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,-s -Wl,--strip-all -L$GRAPHICS_SYSROOT/usr/local/lib -L$GRAPHICS_SYSROOT/usr/lib -L$BUILD_DIR $BUILD_DIR/libm.so.6 $BUILD_DIR/libc.so.6"
 
 MESON_ARGS=(
     --cross-file "$ROOT_DIR/tools/meson-akaos-x86_64.ini"
@@ -111,7 +111,7 @@ TOOL_OBJECT="$BUILD_DIR/dbus-update-activation-environment.o"
 TOOL_COMMON_OBJECT="$BUILD_DIR/dbus-tool-common.o"
 TOOL_CFLAGS=(
     --target=x86_64-unknown-none-elf -std=gnu17 -O2 -Wall -Wextra -Werror
-    -ffreestanding -fno-builtin -fno-stack-protector -fpie
+    -ffreestanding -fno-builtin -fstack-protector-strong -fpie -D_FORTIFY_SOURCE=2
     -mno-red-zone -mcmodel=small
     -nostdinc -idirafter /usr/lib/llvm-21/lib/clang/21/include
     -I"$ROOT_DIR/sdk/include" -I"$ROOT_DIR/userspace/libc/include"
@@ -125,6 +125,7 @@ clang "${TOOL_CFLAGS[@]}" -c \
 clang "${TOOL_CFLAGS[@]}" -c "$SOURCE_DIR/tools/tool-common.c" \
     -o "$TOOL_COMMON_OBJECT"
 ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    -z relro -z now -z noexecstack -s --strip-all \
     --dynamic-linker /lib/ld-akaos.so \
     -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
     "$BUILD_DIR/user-dynamic-crt0.o" "$TOOL_OBJECT" \

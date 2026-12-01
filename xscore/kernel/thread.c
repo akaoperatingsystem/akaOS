@@ -46,7 +46,7 @@ static uint32_t preemption_pending[SMP_MAX_CPUS];
 /* One bit per TCB, partitioned by owner CPU.  Keeping this beside the TCB
  * table makes READY admission explicit without introducing a second mutable
  * queue object or allowing stale entries after reap. */
-static uint64_t per_cpu_ready_mask[SMP_MAX_CPUS];
+static uint64_t per_cpu_ready_mask[SMP_MAX_CPUS][XSCORE_READY_MASK_WORDS];
 static xscore_spinlock_t thread_lock = XSCORE_SPINLOCK_INIT;
 #if defined(__x86_64__) || defined(__i386__)
 static uint8_t initial_fpu_state[4096] __attribute__((aligned(64)));
@@ -369,7 +369,7 @@ static void ready_mask_add_locked(uint32_t index) {
     if (index >= XSCORE_MAX_THREADS) return;
     uint32_t cpu = threads[index].owner_cpu;
     if (cpu < SMP_MAX_CPUS) {
-        per_cpu_ready_mask[cpu] |= UINT64_C(1) << index;
+        per_cpu_ready_mask[cpu][index >> 6] |= UINT64_C(1) << (index & 63U);
     }
 }
 
@@ -377,7 +377,7 @@ static void ready_mask_remove_locked(uint32_t index) {
     if (index >= XSCORE_MAX_THREADS) return;
     uint32_t cpu = threads[index].owner_cpu;
     if (cpu < SMP_MAX_CPUS) {
-        per_cpu_ready_mask[cpu] &= ~(UINT64_C(1) << index);
+        per_cpu_ready_mask[cpu][index >> 6] &= ~(UINT64_C(1) << (index & 63U));
     }
 }
 
@@ -447,7 +447,8 @@ int xscore_thread_initialize(void) {
         per_core_current_thread[c] = 0;
         current_slice_ticks[c] = 0;
         preemption_pending[c] = 0;
-        per_cpu_ready_mask[c] = 0;
+        for (uint32_t w = 0; w < XSCORE_READY_MASK_WORDS; ++w)
+            per_cpu_ready_mask[c][w] = 0;
     }
     set_current_thread_idx(0);
     threads_initialized = 1;
@@ -466,10 +467,16 @@ uint64_t xscore_thread_create_in_address_space(void (*entry)(void *argument),
                                        current_cpu());
 }
 
-uint64_t xscore_thread_create_on_cpu(void (*entry)(void *argument),
-                                     void *argument,
-                                     uint64_t address_space_root,
-                                     uint32_t cpu_index) {
+static uint64_t thread_create_internal(void (*entry)(void *argument),
+                                      void *argument,
+                                      uint64_t address_space_root,
+                                      struct xscore_process *process,
+                                      struct xscore_fd_table *file_descriptors,
+                                      int user_mode,
+                                      uint64_t user_entry,
+                                      uint64_t user_stack,
+                                      uint64_t user_arg0,
+                                      uint32_t cpu_index) {
     if (!threads_initialized) return 0;
     if (!address_space_root) return 0;
     if (cpu_index >= SMP_MAX_CPUS || cpu_index >= xscore_smp_cpu_count()) return 0;
@@ -503,27 +510,46 @@ uint64_t xscore_thread_create_on_cpu(void (*entry)(void *argument),
     irq_flags = xscore_spin_lock_irqsave(&thread_lock);
     thread->id = next_thread_id++;
     thread->address_space_root = address_space_root;
-    thread->file_descriptors = 0;
+    thread->file_descriptors = file_descriptors;
     thread->user_transition = (struct xscore_user_transition){0};
     initialize_fpu_state(thread->fpu_state);
     thread->fpu_initialized = 1;
     thread->entry = entry;
     thread->argument = argument;
-    thread->process = 0;
-    thread->user_entry = 0;
-    thread->user_stack = 0;
-    thread->user_arg0 = 0;
+    thread->process = process;
+    thread->user_entry = user_entry;
+    thread->user_stack = user_stack;
+    thread->user_arg0 = user_arg0;
     thread->user_return_value = 0;
     thread->join_waiter_id = 0;
     thread->wake_pending = 0;
     thread->exit_requested = 0;
-    thread->user_mode_thread = 0;
+    thread->user_mode_thread = user_mode ? 1 : 0;
     thread->detached = 0;
     fabricate_initial_context(thread);
     thread->state = XSCORE_THREAD_READY;
     ready_mask_add_locked(index);
     xscore_spin_unlock_irqrestore(&thread_lock, irq_flags);
     return thread->id;
+}
+
+uint64_t xscore_thread_create_on_cpu(void (*entry)(void *argument),
+                                     void *argument,
+                                     uint64_t address_space_root,
+                                     uint32_t cpu_index) {
+    return thread_create_internal(entry, argument, address_space_root,
+                                  0, 0, 0, 0, 0, 0, cpu_index);
+}
+
+uint64_t xscore_thread_create_process(void (*entry)(void *argument),
+                                      struct xscore_process *process,
+                                      uint64_t address_space_root,
+                                      struct xscore_fd_table *file_descriptors,
+                                      uint32_t cpu_index) {
+    if (!process || !file_descriptors) return 0;
+    if (cpu_index >= SMP_MAX_CPUS) cpu_index = current_cpu();
+    return thread_create_internal(entry, process, address_space_root,
+                                  process, file_descriptors, 0, 0, 0, 0, cpu_index);
 }
 
 int xscore_thread_register_cpu(uint32_t cpu_index, uint64_t privilege_stack_top) {
@@ -574,34 +600,39 @@ static uint32_t find_next_runnable(void) {
     uint32_t cpu = current_cpu();
     uintptr_t flags = xscore_spin_lock_irqsave(&thread_lock);
     uint32_t current = current_thread_index;
-    uint64_t mask = per_cpu_ready_mask[cpu];
-    if (mask == 0) {
-        xscore_spin_unlock_irqrestore(&thread_lock, flags);
-        return current;
-    }
-    /* Fast-path O(1) bitscan: search for next runnable thread bit above current */
-    uint64_t higher_mask = (current < 63) ? (mask & (~UINT64_C(0) << (current + 1))) : 0;
-    if (higher_mask != 0) {
-        uint32_t index = (uint32_t)__builtin_ctzll(higher_mask);
-        if (threads[index].state == XSCORE_THREAD_READY && threads[index].owner_cpu == cpu) {
-            xscore_spin_unlock_irqrestore(&thread_lock, flags);
-            return index;
+    const uint32_t cur_word = current >> 6;
+    const uint32_t cur_bit = current & 63U;
+    for (uint32_t step = 0; step < XSCORE_READY_MASK_WORDS; ++step) {
+        const uint32_t w = (cur_word + step) % XSCORE_READY_MASK_WORDS;
+        uint64_t word = per_cpu_ready_mask[cpu][w];
+        if (step == 0) {
+            word = (cur_bit < 63U) ? (word & (~UINT64_C(0) << (cur_bit + 1U))) : 0U;
+        }
+        while (word != 0U) {
+            uint32_t bit = (uint32_t)__builtin_ctzll(word);
+            uint32_t index = (w << 6) + bit;
+            if (index < XSCORE_MAX_THREADS &&
+                threads[index].state == XSCORE_THREAD_READY &&
+                threads[index].owner_cpu == cpu) {
+                xscore_spin_unlock_irqrestore(&thread_lock, flags);
+                return index;
+            }
+            word &= word - 1U;
         }
     }
-    /* Wrap-around O(1) bitscan from bit 0 */
-    uint32_t index = (uint32_t)__builtin_ctzll(mask);
-    if (threads[index].state == XSCORE_THREAD_READY && threads[index].owner_cpu == cpu) {
-        xscore_spin_unlock_irqrestore(&thread_lock, flags);
-        return index;
-    }
-    /* Fallback scan */
-    for (uint32_t offset = 1; offset < XSCORE_MAX_THREADS; ++offset) {
-        uint32_t idx = (current + offset) % XSCORE_MAX_THREADS;
-        if (!(mask & (UINT64_C(1) << idx))) continue;
-        if (threads[idx].state == XSCORE_THREAD_READY &&
-            threads[idx].owner_cpu == cpu) {
-            xscore_spin_unlock_irqrestore(&thread_lock, flags);
-            return idx;
+    if (cur_word < XSCORE_READY_MASK_WORDS) {
+        uint64_t low_word = per_cpu_ready_mask[cpu][cur_word] &
+                            ((UINT64_C(1) << cur_bit) - 1U);
+        while (low_word != 0U) {
+            uint32_t bit = (uint32_t)__builtin_ctzll(low_word);
+            uint32_t index = (cur_word << 6) + bit;
+            if (index < XSCORE_MAX_THREADS &&
+                threads[index].state == XSCORE_THREAD_READY &&
+                threads[index].owner_cpu == cpu) {
+                xscore_spin_unlock_irqrestore(&thread_lock, flags);
+                return index;
+            }
+            low_word &= low_word - 1U;
         }
     }
     xscore_spin_unlock_irqrestore(&thread_lock, flags);
@@ -1022,23 +1053,9 @@ uint64_t xscore_thread_create_user(struct xscore_process *process,
                                    uint64_t entry, uint64_t stack,
                                    uint64_t user_arg0) {
     if (!process || !entry || !stack) return 0;
-    uint64_t id = xscore_thread_create_in_address_space(
-        0, 0, xscore_vmm_current_root());
-    if (!id) return 0;
-    uintptr_t flags = xscore_spin_lock_irqsave(&thread_lock);
-    for (uint32_t index = 0; index < XSCORE_MAX_THREADS; ++index) {
-        if (threads[index].id != id) continue;
-        threads[index].process = process;
-        threads[index].user_entry = entry;
-        threads[index].user_stack = stack;
-        threads[index].user_arg0 = user_arg0;
-        threads[index].user_mode_thread = 1;
-        threads[index].file_descriptors = xscore_process_fd_table(process);
-        xscore_spin_unlock_irqrestore(&thread_lock, flags);
-        return id;
-    }
-    xscore_spin_unlock_irqrestore(&thread_lock, flags);
-    return 0;
+    return thread_create_internal(0, 0, xscore_vmm_current_root(),
+                                  process, xscore_process_fd_table(process),
+                                  1, entry, stack, user_arg0, current_cpu());
 }
 
 int xscore_thread_bind_process(uint64_t thread_id,
@@ -1091,7 +1108,8 @@ int64_t xscore_thread_join(uint64_t thread_id, uint64_t *return_value) {
         }
         target->join_waiter_id = xscore_thread_current_id();
         xscore_spin_unlock_irqrestore(&thread_lock, flags);
-        if (!xscore_thread_block()) return -AKAOS_EAGAIN;
+        if (!xscore_thread_block() && xscore_thread_current_exit_requested())
+            return -AKAOS_EINTR;
     }
 }
 

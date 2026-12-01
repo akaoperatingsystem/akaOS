@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -129,9 +130,50 @@ perform_authenticated_session:
             (void)mkdir("/run/user", 0755);
             (void)mkdir("/run/user/0", 0700);
 
-            /* Start the helloDesktop session: the display server, the window
-             * manager and the components of the desktop. */
-            if (access("/bin/hellodesktop-session", X_OK) == 0) {
+            if (strcmp(env_buf, "onyx") == 0) {
+                char session_path[] = "/usr/bin/cutefish-session";
+                if (access(session_path, X_OK) != 0) {
+                    puts("login: Onyx desktop is not installed");
+                    return 1;
+                }
+                (void)unsetenv("DISPLAY");
+                (void)unsetenv("XAUTHORITY");
+                (void)setenv("XDG_CURRENT_DESKTOP", "Onyx", 1);
+                (void)setenv("XDG_SESSION_DESKTOP", "onyx", 1);
+                (void)setenv("QT_QPA_PLATFORM", "wayland", 1);
+                (void)setenv("QT_QPA_PLATFORMTHEME", "cutefish", 1);
+                (void)setenv("QT_PLUGIN_PATH", "/usr/local/plugins", 1);
+                (void)setenv("GSETTINGS_BACKEND", "keyfile", 1);
+                puts("login: starting Onyx desktop");
+                fflush(stdout);
+                char *session_args[] = {session_path, NULL};
+                posix_spawn_file_actions_t actions;
+                posix_spawnattr_t attr;
+                pid_t session_pid = -1;
+                int spawn_err = -1;
+                if (posix_spawn_file_actions_init(&actions) == 0 &&
+                    posix_spawnattr_init(&attr) == 0) {
+                    (void)posix_spawn_file_actions_addopen(
+                        &actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+                    (void)posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
+                    spawn_err = posix_spawn(&session_pid, session_path,
+                                            &actions, &attr, session_args,
+                                            NULL);
+                    (void)posix_spawnattr_destroy(&attr);
+                    (void)posix_spawn_file_actions_destroy(&actions);
+                } else {
+                    session_pid = spawn(session_path, session_args);
+                    spawn_err = session_pid >= 0 ? 0 : errno;
+                }
+                if (spawn_err != 0 || session_pid < 0) {
+                    puts("login: unable to start Onyx desktop");
+                    return 1;
+                }
+                (void)usleep(500000);
+            }
+
+            /* Start the helloDesktop session only when Onyx was not selected. */
+            else if (access("/bin/hellodesktop-session", X_OK) == 0) {
                 char session_path[] = "/bin/hellodesktop-session";
                 char *session_args[] = {session_path, NULL};
                 (void)spawn(session_path, session_args);

@@ -9,6 +9,7 @@
 #define TFD_CLOEXEC       0x80000
 #define TFD_NONBLOCK      0x800
 #define TFD_TIMER_ABSTIME 1
+#define TFD_TIMER_CANCEL_ON_SET (1 << 1)
 
 #ifdef __cplusplus
 extern "C" {

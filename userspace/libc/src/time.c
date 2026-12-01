@@ -10,6 +10,7 @@
 #include <sys/time.h>
 #include <time.h>
 #include <utime.h>
+#include <ctype.h>
 #include <unistd.h>
 
 long timezone;
@@ -263,6 +264,54 @@ int nanosleep(const struct timespec *requested, struct timespec *remaining) {
     return 0;
 }
 
+int clock_nanosleep(clockid_t clock_id, int flags,
+                    const struct timespec *requested, struct timespec *remaining) {
+    if (!requested || requested->tv_sec < 0 || requested->tv_nsec < 0 ||
+        requested->tv_nsec >= 1000000000L ||
+        (flags & ~TIMER_ABSTIME) != 0)
+        return EINVAL;
+    if (remaining) {
+        remaining->tv_sec = 0;
+        remaining->tv_nsec = 0;
+    }
+    struct timespec duration = *requested;
+    if (flags & TIMER_ABSTIME) {
+        struct timespec now;
+        if (clock_gettime(clock_id, &now) < 0) return errno;
+        duration.tv_sec -= now.tv_sec;
+        duration.tv_nsec -= now.tv_nsec;
+        if (duration.tv_nsec < 0) {
+            --duration.tv_sec;
+            duration.tv_nsec += 1000000000L;
+        }
+        if (duration.tv_sec < 0 ||
+            (duration.tv_sec == 0 && duration.tv_nsec == 0))
+            return 0;
+    }
+    time_t seconds = duration.tv_sec;
+    while (seconds > 0) {
+        if (poll(NULL, 0, 1000) < 0) {
+            if (remaining) {
+                remaining->tv_sec = seconds;
+                remaining->tv_nsec = duration.tv_nsec;
+            }
+            return errno;
+        }
+        --seconds;
+    }
+    if (duration.tv_nsec != 0) {
+        int milliseconds = (int)((duration.tv_nsec + 999999L) / 1000000L);
+        if (poll(NULL, 0, milliseconds) < 0) {
+            if (remaining) {
+                remaining->tv_sec = 0;
+                remaining->tv_nsec = duration.tv_nsec;
+            }
+            return errno;
+        }
+    }
+    return 0;
+}
+
 static int64_t floor_divide(int64_t value, int64_t divisor) {
     int64_t quotient = value / divisor;
     int64_t remainder = value % divisor;
@@ -496,6 +545,83 @@ time_t mktime(struct tm *value) {
     return converted;
 }
 
+time_t timegm(struct tm *value) {
+    if (!value) {
+        errno = EFAULT;
+        return (time_t)-1;
+    }
+    int64_t year = (int64_t)value->tm_year + 1900;
+    int64_t month = value->tm_mon;
+    year += floor_divide(month, 12);
+    month -= floor_divide(month, 12) * 12;
+
+    int64_t seconds = value->tm_sec;
+    int64_t minutes = value->tm_min;
+    int64_t hours = value->tm_hour;
+    int64_t days = (int64_t)value->tm_mday - 1;
+    days += normalize_component(seconds, 60, &seconds);
+    minutes += seconds / 60;
+    seconds %= 60;
+    days += normalize_component(minutes, 60, &minutes);
+    hours += minutes / 60;
+    minutes %= 60;
+    days += normalize_component(hours, 24, &hours);
+    hours %= 24;
+
+    int64_t epoch_days = civil_days_from_epoch(year, (unsigned int)month + 1U, 1U) + days;
+    if (epoch_days > INT64_MAX / 86400 || epoch_days < INT64_MIN / 86400) {
+        errno = ERANGE;
+        return (time_t)-1;
+    }
+    int64_t epoch_seconds = epoch_days * 86400 + hours * 3600 +
+                            minutes * 60 + seconds;
+    time_t converted = (time_t)epoch_seconds;
+    if ((int64_t)converted != epoch_seconds) {
+        errno = ERANGE;
+        return (time_t)-1;
+    }
+    if (!gmtime_r(&converted, value)) return (time_t)-1;
+    return converted;
+}
+
+int getitimer(int which, struct itimerval *curr_value) {
+    if (which < ITIMER_REAL || which > ITIMER_PROF) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!curr_value) {
+        errno = EFAULT;
+        return -1;
+    }
+    curr_value->it_interval.tv_sec = 0;
+    curr_value->it_interval.tv_usec = 0;
+    curr_value->it_value.tv_sec = 0;
+    curr_value->it_value.tv_usec = 0;
+    return 0;
+}
+
+int setitimer(int which, const struct itimerval *new_value,
+              struct itimerval *old_value) {
+    if (which < ITIMER_REAL || which > ITIMER_PROF) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!new_value) {
+        errno = EFAULT;
+        return -1;
+    }
+    if (old_value) {
+        (void)getitimer(which, old_value);
+    }
+    if (which == ITIMER_REAL) {
+        unsigned int secs = new_value->it_value.tv_sec > 0
+                                ? (unsigned int)new_value->it_value.tv_sec
+                                : (new_value->it_value.tv_usec > 0 ? 1U : 0U);
+        (void)alarm(secs);
+    }
+    return 0;
+}
+
 static int append_text(char *destination, size_t capacity, size_t *length,
                        const char *text) {
     size_t index = 0U;
@@ -646,6 +772,282 @@ size_t strftime_l(char *destination, size_t capacity, const char *format,
 size_t strftime(char *destination, size_t capacity, const char *format,
                 const struct tm *value) {
     return strftime_l(destination, capacity, format, value, LC_GLOBAL_LOCALE);
+}
+
+static int parse_int_digits(const char **cursor, int max_digits, int min_val,
+                            int max_val, int *out) {
+    const char *p = *cursor;
+    int value = 0;
+    int count = 0;
+    while (count < max_digits && *p >= '0' && *p <= '9') {
+        value = value * 10 + (*p - '0');
+        ++p;
+        ++count;
+    }
+    if (count == 0 || value < min_val || value > max_val) return 0;
+    *cursor = p;
+    *out = value;
+    return 1;
+}
+
+static int match_ci_prefix(const char *haystack, const char *needle, size_t *len) {
+    size_t i = 0;
+    while (needle[i]) {
+        unsigned char a = (unsigned char)haystack[i];
+        unsigned char b = (unsigned char)needle[i];
+        if (!a || tolower(a) != tolower(b)) return 0;
+        ++i;
+    }
+    *len = i;
+    return 1;
+}
+
+static int parse_word_table(const char **cursor, const char *const *long_tbl,
+                            const char *const *short_tbl, int count, int *out) {
+    for (int i = 0; i < count; ++i) {
+        size_t len = 0;
+        if (long_tbl && match_ci_prefix(*cursor, long_tbl[i], &len)) {
+            *cursor += len;
+            *out = i;
+            return 1;
+        }
+        if (short_tbl && match_ci_prefix(*cursor, short_tbl[i], &len)) {
+            *cursor += len;
+            *out = i;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+char *strptime(const char *s, const char *format, struct tm *tm) {
+    if (!s || !format || !tm) return NULL;
+    static const char *const weekdays_short[] =
+        {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    static const char *const weekdays_long[] =
+        {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+    static const char *const months_short[] =
+        {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    static const char *const months_long[] =
+        {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
+
+    int century = -1;
+    int hour12 = -1;
+    int is_pm = -1;
+    int year_in_century = -1;
+
+    while (*format) {
+        if (isspace((unsigned char)*format)) {
+            while (isspace((unsigned char)*format)) ++format;
+            while (isspace((unsigned char)*s)) ++s;
+            continue;
+        }
+        if (*format != '%') {
+            if (*s != *format) return NULL;
+            ++s;
+            ++format;
+            continue;
+        }
+        ++format;
+        if (*format == 'E' || *format == 'O') ++format;
+        char conv = *format++;
+        if (!conv) return NULL;
+        int val = 0;
+        size_t matched = 0;
+        switch (conv) {
+            case '%':
+                if (*s != '%') return NULL;
+                ++s;
+                break;
+            case 'n':
+            case 't':
+                while (isspace((unsigned char)*s)) ++s;
+                break;
+            case 'a':
+            case 'A':
+                if (!parse_word_table(&s, weekdays_long, weekdays_short, 7, &val))
+                    return NULL;
+                tm->tm_wday = val;
+                break;
+            case 'b':
+            case 'B':
+            case 'h':
+                if (!parse_word_table(&s, months_long, months_short, 12, &val))
+                    return NULL;
+                tm->tm_mon = val;
+                break;
+            case 'c': {
+                const char *next = strptime(s, "%a %b %e %H:%M:%S %Y", tm);
+                if (!next) return NULL;
+                s = next;
+                break;
+            }
+            case 'C':
+                if (!parse_int_digits(&s, 2, 0, 99, &val)) return NULL;
+                century = val;
+                break;
+            case 'd':
+            case 'e':
+                if (conv == 'e') while (*s == ' ') ++s;
+                if (!parse_int_digits(&s, 2, 1, 31, &val)) return NULL;
+                tm->tm_mday = val;
+                break;
+            case 'D': {
+                const char *next = strptime(s, "%m/%d/%y", tm);
+                if (!next) return NULL;
+                s = next;
+                break;
+            }
+            case 'F': {
+                const char *next = strptime(s, "%Y-%m-%d", tm);
+                if (!next) return NULL;
+                s = next;
+                break;
+            }
+            case 'H':
+                if (!parse_int_digits(&s, 2, 0, 23, &val)) return NULL;
+                tm->tm_hour = val;
+                hour12 = -1;
+                break;
+            case 'I':
+                if (!parse_int_digits(&s, 2, 1, 12, &val)) return NULL;
+                hour12 = val;
+                break;
+            case 'j':
+                if (!parse_int_digits(&s, 3, 1, 366, &val)) return NULL;
+                tm->tm_yday = val - 1;
+                break;
+            case 'm':
+                if (!parse_int_digits(&s, 2, 1, 12, &val)) return NULL;
+                tm->tm_mon = val - 1;
+                break;
+            case 'M':
+                if (!parse_int_digits(&s, 2, 0, 59, &val)) return NULL;
+                tm->tm_min = val;
+                break;
+            case 'p':
+            case 'P':
+                if (match_ci_prefix(s, "PM", &matched)) {
+                    s += matched;
+                    is_pm = 1;
+                } else if (match_ci_prefix(s, "AM", &matched)) {
+                    s += matched;
+                    is_pm = 0;
+                } else {
+                    return NULL;
+                }
+                break;
+            case 'r': {
+                const char *next = strptime(s, "%I:%M:%S %p", tm);
+                if (!next) return NULL;
+                s = next;
+                break;
+            }
+            case 'R': {
+                const char *next = strptime(s, "%H:%M", tm);
+                if (!next) return NULL;
+                s = next;
+                break;
+            }
+            case 'S':
+                if (!parse_int_digits(&s, 2, 0, 60, &val)) return NULL;
+                tm->tm_sec = val;
+                break;
+            case 'T':
+            case 'X': {
+                const char *next = strptime(s, "%H:%M:%S", tm);
+                if (!next) return NULL;
+                s = next;
+                break;
+            }
+            case 'x': {
+                const char *next = strptime(s, "%m/%d/%y", tm);
+                if (!next) return NULL;
+                s = next;
+                break;
+            }
+            case 'u':
+                if (!parse_int_digits(&s, 1, 1, 7, &val)) return NULL;
+                tm->tm_wday = (val == 7) ? 0 : val;
+                break;
+            case 'w':
+                if (!parse_int_digits(&s, 1, 0, 6, &val)) return NULL;
+                tm->tm_wday = val;
+                break;
+            case 'U':
+            case 'W':
+                if (!parse_int_digits(&s, 2, 0, 53, &val)) return NULL;
+                break;
+            case 'y':
+                if (!parse_int_digits(&s, 2, 0, 99, &val)) return NULL;
+                year_in_century = val;
+                if (century < 0)
+                    tm->tm_year = (val >= 69) ? val : val + 100;
+                break;
+            case 'Y': {
+                int neg = 0;
+                if (*s == '-') { neg = 1; ++s; }
+                else if (*s == '+') ++s;
+                if (!parse_int_digits(&s, 4, 0, 9999, &val)) return NULL;
+                if (neg) val = -val;
+                tm->tm_year = val - 1900;
+                century = -1;
+                year_in_century = -1;
+                break;
+            }
+            case 'z': {
+                if (*s == 'Z' || *s == 'z') {
+                    tm->tm_gmtoff = 0;
+                    ++s;
+                } else if (*s == '+' || *s == '-') {
+                    int sign = (*s++ == '-') ? -1 : 1;
+                    int hh = 0, mm = 0;
+                    if (!parse_int_digits(&s, 2, 0, 23, &hh)) return NULL;
+                    if (*s == ':') ++s;
+                    if (*s >= '0' && *s <= '9') {
+                        if (!parse_int_digits(&s, 2, 0, 59, &mm)) return NULL;
+                    }
+                    tm->tm_gmtoff = (long)sign * (hh * 3600L + mm * 60L);
+                } else {
+                    return NULL;
+                }
+                break;
+            }
+            case 'Z': {
+                const char *start = s;
+                while (isupper((unsigned char)*s) || isdigit((unsigned char)*s) ||
+                       *s == '+' || *s == '-') ++s;
+                if (s == start) return NULL;
+                break;
+            }
+            case 's': {
+                int neg = 0;
+                if (*s == '-') { neg = 1; ++s; }
+                const char *start = s;
+                int64_t sec = 0;
+                while (*s >= '0' && *s <= '9') {
+                    sec = sec * 10 + (*s++ - '0');
+                }
+                if (s == start) return NULL;
+                time_t t = (time_t)(neg ? -sec : sec);
+                if (!gmtime_r(&t, tm)) return NULL;
+                break;
+            }
+            default:
+                return NULL;
+        }
+    }
+    if (century >= 0 && year_in_century >= 0) {
+        tm->tm_year = century * 100 + year_in_century - 1900;
+    } else if (century >= 0) {
+        tm->tm_year = century * 100 - 1900;
+    }
+    if (hour12 >= 1) {
+        int h = hour12 % 12;
+        if (is_pm == 1) h += 12;
+        tm->tm_hour = h;
+    }
+    return (char *)(uintptr_t)s;
 }
 
 clock_t clock(void) {

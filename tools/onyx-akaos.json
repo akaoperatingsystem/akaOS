@@ -1,0 +1,742 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "path": "cutefish-toolkit/src/base/CMakeLists.txt",
+      "before_sha256": "af03c4f9dc7e1bf068abccdbb8cc39ed5bdda24e5f38674e6b65dd8d7e0361ed",
+      "after_sha256": "752c7b68ea5871c2661f6ef1431f00d8d2408bc0c6e00b18fa09b7a84bd2fe42",
+      "hunks": [
+        {
+          "old": "    CUTEFISH_LOCALE_DIR=\"${CMAKE_INSTALL_FULL_LOCALEDIR}\"\n)\n\ntarget_link_libraries(cutefish-toolkit-base\n    PRIVATE\n        PkgConfig::Icu\n        PkgConfig::Systemd\n        Threads::Threads\n)\n\ninstall(TARGETS cutefish-toolkit-base EXPORT CutefishToolkitTargets\n",
+          "new": "    CUTEFISH_LOCALE_DIR=\"${CMAKE_INSTALL_FULL_LOCALEDIR}\"\n)\n\nif(DEFINED AKAOS_SYSROOT AND EXISTS \"${AKAOS_SYSROOT}/usr/local/lib/libintl.a\")\n    set(AKAOS_TOOLKIT_INTL_LIB \"${AKAOS_SYSROOT}/usr/local/lib/libintl.a\")\nelse()\n    set(AKAOS_TOOLKIT_INTL_LIB \"\")\nendif()\n\ntarget_link_libraries(cutefish-toolkit-base\n    PRIVATE\n        PkgConfig::Icu\n        PkgConfig::Systemd\n        Threads::Threads\n        ${AKAOS_TOOLKIT_INTL_LIB}\n)\n\ninstall(TARGETS cutefish-toolkit-base EXPORT CutefishToolkitTargets\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-toolkit/src/base/event_loop.cpp",
+      "before_sha256": "4a9ac911f3baf53554fb257cabcb2315fd43438e00222dd7578fd12fbcbec8ec",
+      "after_sha256": "088cd0df7b755ed82652e3c3a6aec6b21a127bc412f9cb28d2bf27e0a866e4b0",
+      "hunks": [
+        {
+          "old": "\n#include <algorithm>\n#include <cerrno>\n#include <cstdio>\n#include <sys/epoll.h>\n#include <sys/eventfd.h>\n#include <sys/timerfd.h>\n#include <unistd.h>\n\n#include \"base/auto_reset.h\"\n",
+          "new": "\n#include <algorithm>\n#include <cerrno>\n#include <climits>\n#include <cstdio>\n#include <sys/epoll.h>\n#include <sys/eventfd.h>\n#include <unistd.h>\n\n#include \"base/auto_reset.h\"\n"
+        },
+        {
+          "old": "    m_timers.erase(id);\n}\n\nstatic void arm(int fd, std::chrono::steady_clock::time_point deadline)\n{\n    // steady_clock is CLOCK_MONOTONIC.\n    const auto sinceBoot = std::chrono::duration_cast<std::chrono::nanoseconds>(deadline.time_since_epoch());\n    const int64_t nanoseconds = std::max<int64_t>(sinceBoot.count(), 1);\n    itimerspec spec{};\n    spec.it_value.tv_sec = time_t(nanoseconds / 1000000000);\n    spec.it_value.tv_nsec = long(nanoseconds % 1000000000);\n    timerfd_settime(fd, TFD_TIMER_ABSTIME, &spec, nullptr);\n}\n\nint EventLoop::startTimer(std::chrono::nanoseconds interval, bool repeat, Task task)\n{\n    const int fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);\n    if (fd < 0) {\n        perror(\"timerfd_create\");\n        return 0;\n    }\n\n    auto timer = std::make_shared<TimerEntry>();\n    timer->fd = fd;\n    timer->interval = std::max(interval, std::chrono::nanoseconds(1));\n    timer->deadline = std::chrono::steady_clock::now() + timer->interval;\n    timer->repeat = repeat;\n    timer->task = std::move(task);\n    // Absolute and one-shot: repeats are rearmed from the deadline.\n    arm(fd, timer->deadline);\n    timer->armed = timer->deadline;\n\n    const int id = watch(fd, EPOLLIN, nullptr);\n    if (!id) {\n        close(fd);\n        return 0;\n    }\n    auto& watch = m_watches.at(id);\n    watch->ownsFd = true;\n    watch->callback = [this, id, fd](uint32_t) {\n        uint64_t expirations;\n        // Nothing when the due-timer pass rearmed it first.\n        if (read(fd, &expirations, sizeof(expirations)) <= 0)\n            return;\n        // A restart pushed the deadline past what the descriptor was set to.\n        const auto it = m_timers.find(id);\n        if (it != m_timers.end() && it->second->deadline > std::chrono::steady_clock::now()) {\n            arm(fd, it->second->deadline);\n            it->second->armed = it->second->deadline;\n            return;\n        }\n        fireTimer(id);\n    };\n    m_timers.emplace(id, std::move(timer));\n    return id;\n}\n\n",
+          "new": "    m_timers.erase(id);\n}\n\nint EventLoop::startTimer(std::chrono::nanoseconds interval, bool repeat, Task task)\n{\n    const int id = m_nextId++;\n    auto timer = std::make_shared<TimerEntry>();\n    timer->interval = std::max(interval, std::chrono::nanoseconds(1));\n    timer->deadline = std::chrono::steady_clock::now() + timer->interval;\n    timer->repeat = repeat;\n    timer->task = std::move(task);\n    m_timers.emplace(id, std::move(timer));\n    if (s_running != this) {\n        const uint64_t one = 1;\n        [[maybe_unused]] const auto written = write(m_wakeFd, &one, sizeof(one));\n    }\n    return id;\n}\n\n"
+        },
+        {
+          "old": "    TimerEntry& timer = *it->second;\n    timer.interval = std::max(interval, std::chrono::nanoseconds(1));\n    timer.deadline = std::chrono::steady_clock::now() + timer.interval;\n    if (timer.deadline < timer.armed) {\n        arm(timer.fd, timer.deadline);\n        timer.armed = timer.deadline;\n    }\n    return true;\n}\n\n",
+          "new": "    TimerEntry& timer = *it->second;\n    timer.interval = std::max(interval, std::chrono::nanoseconds(1));\n    timer.deadline = std::chrono::steady_clock::now() + timer.interval;\n    return true;\n}\n\n"
+        },
+        {
+          "old": "    // Kept alive while it runs: the task may stop its own timer.\n    const std::shared_ptr<TimerEntry> timer = it->second;\n    if (!timer->repeat) {\n        unwatch(id);\n    } else {\n        // Missed expiries are skipped, not run back to back.\n        const auto now = std::chrono::steady_clock::now();\n        timer->deadline += timer->interval;\n        if (timer->deadline <= now)\n            timer->deadline = now + timer->interval;\n        arm(timer->fd, timer->deadline);\n        timer->armed = timer->deadline;\n    }\n    timer->task();\n}\n\nvoid EventLoop::runDueTimers()\n{\n    if (m_timers.empty())\n",
+          "new": "    // Kept alive while it runs: the task may stop its own timer.\n    const std::shared_ptr<TimerEntry> timer = it->second;\n    if (!timer->repeat) {\n        m_timers.erase(it);\n    } else {\n        // Missed expiries are skipped, not run back to back.\n        const auto now = std::chrono::steady_clock::now();\n        timer->deadline += timer->interval;\n        if (timer->deadline <= now)\n            timer->deadline = now + timer->interval;\n    }\n    timer->task();\n}\nvoid EventLoop::runDueTimers()\n{\n    if (m_timers.empty())\n"
+        },
+        {
+          "old": "\nvoid EventLoop::stopTimer(int id)\n{\n    unwatch(id);\n}\n\nvoid EventLoop::post(Task task)\n",
+          "new": "\nvoid EventLoop::stopTimer(int id)\n{\n    m_timers.erase(id);\n}\n\nvoid EventLoop::post(Task task)\n"
+        },
+        {
+          "old": "\nbool EventLoop::dispatchEvents(int timeout)\n{\n    epoll_event events[32];\n    const int count = epoll_wait(m_epoll, events, 32, timeout);\n    if (count < 0) {\n        if (errno == EINTR)\n            return true;\n",
+          "new": "\nbool EventLoop::dispatchEvents(int timeout)\n{\n    int waitMs = timeout;\n    if (waitMs != 0 && !m_timers.empty()) {\n        const auto now = std::chrono::steady_clock::now();\n        auto earliest = m_timers.begin()->second->deadline;\n        for (const auto& [id, timer] : m_timers) {\n            if (timer->deadline < earliest)\n                earliest = timer->deadline;\n        }\n        int timerMs = 0;\n        if (earliest > now) {\n            const auto ms = std::chrono::ceil<std::chrono::milliseconds>(earliest - now).count();\n            timerMs = int(std::min<int64_t>(ms, int64_t(INT_MAX)));\n        }\n        waitMs = (waitMs < 0) ? timerMs : std::min(waitMs, timerMs);\n    }\n    epoll_event events[32];\n    const int count = epoll_wait(m_epoll, events, 32, waitMs);\n    if (count < 0) {\n        if (errno == EINTR)\n            return true;\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-toolkit/src/gpu/egl_context.cpp",
+      "before_sha256": "c4742739c7c3e767466a09f86456051cb4ec9d6e9b4eeb819df0035aaf8b48bf",
+      "after_sha256": "c133568e00c20772308d5d4fcd0ec7912f6b79f537e3868f7c1bbee99905879f",
+      "hunks": [
+        {
+          "old": "    self->m_initializer = std::thread([self, display] {\n        self->m_initialized = self->initialize(display);\n        // The context is made current again on the thread that draws.\n        if (self->m_initialized)\n            eglMakeCurrent(self->m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);\n        eglReleaseThread();\n    });\n    return context;\n}\n",
+          "new": "    self->m_initializer = std::thread([self, display] {\n        self->m_initialized = self->initialize(display);\n        // The context is made current again on the thread that draws.\n        if (self->m_initialized && !self->m_isSoftware && self->m_display != EGL_NO_DISPLAY) {\n            eglMakeCurrent(self->m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);\n            eglReleaseThread();\n        }\n    });\n    return context;\n}\n"
+        },
+        {
+          "old": "    m_initializer.join();\n    if (!m_initialized)\n        std::exit(1);\n    eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, m_context);\n}\n\nbool EglContext::initialize(wl_display* display)\n{\n    m_display = eglGetPlatformDisplay(EGL_PLATFORM_WAYLAND_KHR, display, nullptr);\n    if (m_display == EGL_NO_DISPLAY || !eglInitialize(m_display, nullptr, nullptr)) {\n        fprintf(stderr, \"cutefish-toolkit: cannot initialise EGL\\n\");\n",
+          "new": "    m_initializer.join();\n    if (!m_initialized)\n        std::exit(1);\n    if (!m_isSoftware && m_display != EGL_NO_DISPLAY)\n        eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, m_context);\n}\n\nbool EglContext::initialize(wl_display* display)\n{\n    if (!std::getenv(\"AKAOS_ALLOW_SOFTWARE_EGL\")\n        && ::access(\"/dev/dri/renderD128\", F_OK) != 0) {\n        m_isSoftware = true;\n        return true;\n    }\n    m_display = eglGetPlatformDisplay(EGL_PLATFORM_WAYLAND_KHR, display, nullptr);\n    if (m_display == EGL_NO_DISPLAY || !eglInitialize(m_display, nullptr, nullptr)) {\n        fprintf(stderr, \"cutefish-toolkit: cannot initialise EGL\\n\");\n"
+        },
+        {
+          "old": "        const GLubyte* value = glGetString(name);\n        return std::string(value ? reinterpret_cast<const char*>(value) : \"\");\n    };\n    m_programCache = std::make_unique<ProgramCache>(glString(GL_VENDOR) + \"\\n\" + glString(GL_RENDERER) + \"\\n\"\n                                                    + glString(GL_VERSION));\n    GrContextOptions options;\n    options.fPersistentCache = m_programCache.get();\n",
+          "new": "        const GLubyte* value = glGetString(name);\n        return std::string(value ? reinterpret_cast<const char*>(value) : \"\");\n    };\n    const std::string rendererStr = glString(GL_RENDERER);\n    m_isSoftware = rendererStr.find(\"softpipe\") != std::string::npos\n            || rendererStr.find(\"llvmpipe\") != std::string::npos\n            || rendererStr.find(\"swrast\") != std::string::npos;\n    if (m_isSoftware) {\n        eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);\n        eglDestroyContext(m_display, m_context);\n        m_context = EGL_NO_CONTEXT;\n        eglTerminate(m_display);\n        m_display = EGL_NO_DISPLAY;\n        return true;\n    }\n    m_programCache = std::make_unique<ProgramCache>(glString(GL_VENDOR) + \"\\n\" + rendererStr + \"\\n\"\n                                                    + glString(GL_VERSION));\n    GrContextOptions options;\n    options.fPersistentCache = m_programCache.get();\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-toolkit/src/gpu/egl_context.h",
+      "before_sha256": "ef59322f2f0726c19dfb4f737ab8008c40af5628ad876048e5b7684e0444dc93",
+      "after_sha256": "acb07c258498d3f4deceb59a468ffb693d490ac2a2c3382306d21d38205c9b45",
+      "hunks": [
+        {
+          "old": "        waitUntilReady();\n        return m_stencilBits;\n    }\n\n    // Swaps never wait for a frame callback: windows pace themselves.\n    EGLSurface createSurface(wl_egl_window* window);\n",
+          "new": "        waitUntilReady();\n        return m_stencilBits;\n    }\n    bool isSoftware() const\n    {\n        waitUntilReady();\n        return m_isSoftware;\n    }\n\n    // Swaps never wait for a frame callback: windows pace themselves.\n    EGLSurface createSurface(wl_egl_window* window);\n"
+        },
+        {
+          "old": "    sk_sp<GrDirectContext> m_skiaContext;\n    mutable std::thread m_initializer;\n    bool m_initialized = false;\n    // Armed by the first frame after a quiet spell, and checked when it\n    // fires: a timer moved on every frame would cost a clock read in each\n    // loop iteration.\n",
+          "new": "    sk_sp<GrDirectContext> m_skiaContext;\n    mutable std::thread m_initializer;\n    bool m_initialized = false;\n    bool m_isSoftware = false;\n    // Armed by the first frame after a quiet spell, and checked when it\n    // fires: a timer moved on every frame would cost a clock read in each\n    // loop iteration.\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-toolkit/src/ui/bitmap_painter.cpp",
+      "before_sha256": "9180e91d81ec8bdbe26788b13885b79d5ef411bc2bcb93dc03b26f49e68107e0",
+      "after_sha256": "42562ebfa40644d159dfd335047160103bfa2e9343a203f1fb62bf83a19ef27d",
+      "hunks": [
+        {
+          "old": "{\n    if (!m_canvas || bitmap.isNull() || target.isEmpty())\n        return;\n    const sk_sp<SkImage> image = SkImages::RasterFromPixmapCopy(skPixmap(bitmap));\n    if (!image)\n        return;\n    SkPaint paint;\n",
+          "new": "{\n    if (!m_canvas || bitmap.isNull() || target.isEmpty())\n        return;\n    const auto releaseBitmap = [](const void*, void* context) {\n        delete static_cast<Bitmap*>(context);\n    };\n    const sk_sp<SkImage> image = SkImages::RasterFromPixmap(skPixmap(bitmap), releaseBitmap, new Bitmap(bitmap));\n    if (!image)\n        return;\n    SkPaint paint;\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-toolkit/src/wayland/wayland_window.cpp",
+      "before_sha256": "956341b484cc0b96452d0e691fa081c30169802a2b9659beb896f04bea79c325",
+      "after_sha256": "2eec1ac372aa173bfbab1972f683c75d4b35b9d8e1f54be6e976071fd8cea7ae",
+      "hunks": [
+        {
+          "old": "#include <GLES3/gl3.h>\n#include <algorithm>\n#include <cmath>\n#include <wayland-egl.h>\n\n#include <cutefish-main-menu-v1-client-protocol.h>\n",
+          "new": "#include <GLES3/gl3.h>\n#include <algorithm>\n#include <cmath>\n#include <cstring>\n#include <fcntl.h>\n#include <sys/mman.h>\n#include <unistd.h>\n#include <wayland-client.h>\n#include <wayland-egl.h>\n\n#include <cutefish-main-menu-v1-client-protocol.h>\n"
+        },
+        {
+          "old": "{\n}\n\nWaylandWindow::~WaylandWindow()\n{\n    for (SubsurfaceClient* client : std::vector<SubsurfaceClient*>(m_subsurfaces))\n        client->parentGone();\n    auto& gpu = *m_gpu;\n    if (m_eglSurface != EGL_NO_SURFACE) {\n        gpu.makeCurrent(m_eglSurface);\n",
+          "new": "{\n}\n\nvoid WaylandWindow::onShmBufferRelease(void* data, wl_buffer*)\n{\n    auto* slot = static_cast<ShmSlot*>(data);\n    if (slot)\n        slot->busy = false;\n}\n\nconst wl_buffer_listener WaylandWindow::kShmBufferListener = {WaylandWindow::onShmBufferRelease};\n\nWaylandWindow::~WaylandWindow()\n{\n    for (SubsurfaceClient* client : std::vector<SubsurfaceClient*>(m_subsurfaces))\n        client->parentGone();\n    for (ShmSlot& slot : m_shmSlots) {\n        if (slot.buffer)\n            wl_buffer_destroy(slot.buffer);\n        if (slot.data && slot.data != MAP_FAILED)\n            munmap(slot.data, slot.size);\n    }\n    auto& gpu = *m_gpu;\n    if (m_eglSurface != EGL_NO_SURFACE) {\n        gpu.makeCurrent(m_eglSurface);\n"
+        },
+        {
+          "old": "    auto& gpu = *m_gpu;\n    const int width = int(std::lround(size.width * bufferScale(scale)));\n    const int height = int(std::lround(size.height * bufferScale(scale)));\n    if (!m_eglWindow) {\n        m_eglWindow = wl_egl_window_create(m_shell->surface(), width, height);\n        m_eglSurface = gpu.createSurface(m_eglWindow);\n",
+          "new": "    auto& gpu = *m_gpu;\n    const int width = int(std::lround(size.width * bufferScale(scale)));\n    const int height = int(std::lround(size.height * bufferScale(scale)));\n    if (width <= 0 || height <= 0)\n        return false;\n\n    if (gpu.isSoftware() && m_connection->shm()) {\n        if (width != m_bufferWidth || height != m_bufferHeight) {\n            m_bufferWidth = width;\n            m_bufferHeight = height;\n            m_shmDrawn = false;\n        }\n        const size_t stride = size_t(width) * 4;\n        const size_t byteSize = stride * size_t(height);\n        if (!m_shmDrawn || m_shmPixels.size() != byteSize)\n            m_shmPixels.assign(byteSize, 0);\n        const SkImageInfo info = SkImageInfo::Make(width, height, kBGRA_8888_SkColorType, kPremul_SkAlphaType);\n        const SkSurfaceProps properties = application->text().surfaceProps();\n        const sk_sp<SkSurface> surface = SkSurfaces::WrapPixels(info, m_shmPixels.data(), stride, &properties);\n        if (!surface)\n            return false;\n        const bool hadFrame = m_shmDrawn;\n        const std::vector<Rect> damage = paint(surface->getCanvas(), hadFrame ? 1 : 0);\n        m_shmDrawn = true;\n\n        ShmSlot* chosen = nullptr;\n        for (ShmSlot& slot : m_shmSlots) {\n            if (!slot.busy) {\n                chosen = &slot;\n                break;\n            }\n        }\n        if (!chosen)\n            chosen = &m_shmSlots[0];\n        if (!chosen->buffer || chosen->width != width || chosen->height != height || chosen->busy) {\n            if (chosen->buffer) {\n                wl_buffer_destroy(chosen->buffer);\n                chosen->buffer = nullptr;\n            }\n            if (chosen->data && chosen->data != MAP_FAILED) {\n                munmap(chosen->data, chosen->size);\n                chosen->data = nullptr;\n                chosen->size = 0;\n            }\n            const int fd = memfd_create(\"cutefish-window\", MFD_CLOEXEC);\n            if (fd < 0 || ftruncate(fd, off_t(byteSize)) < 0) {\n                if (fd >= 0) close(fd);\n                return false;\n            }\n            void* mapped = mmap(nullptr, byteSize, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);\n            if (mapped == MAP_FAILED) {\n                close(fd);\n                return false;\n            }\n            wl_shm_pool* pool = wl_shm_create_pool(m_connection->shm(), fd, int32_t(byteSize));\n            wl_buffer* buffer = wl_shm_pool_create_buffer(pool, 0, width, height, int32_t(stride),\n                                                          WL_SHM_FORMAT_ARGB8888);\n            wl_shm_pool_destroy(pool);\n            close(fd);\n            if (!buffer) {\n                munmap(mapped, byteSize);\n                return false;\n            }\n            wl_buffer_add_listener(buffer, &kShmBufferListener, chosen);\n            chosen->buffer = buffer;\n            chosen->data = mapped;\n            chosen->size = byteSize;\n            chosen->width = width;\n            chosen->height = height;\n            chosen->busy = false;\n        }\n        std::memcpy(chosen->data, m_shmPixels.data(), byteSize);\n        chosen->busy = true;\n        noteFrameDrawn(m_window, width, height, false);\n\n        for (SubsurfaceClient* client : std::vector<SubsurfaceClient*>(m_subsurfaces))\n            client->parentCommitting();\n        m_shell->prepareCommit(int(size.width), int(size.height), opaque);\n        wl_surface_attach(m_shell->surface(), chosen->buffer, 0, 0);\n        if (!hadFrame || damage.empty()) {\n            wl_surface_damage_buffer(m_shell->surface(), 0, 0, width, height);\n        } else {\n            for (const Rect& rect : damage)\n                wl_surface_damage_buffer(m_shell->surface(), rect.x, rect.y, rect.width, rect.height);\n        }\n        wl_surface_commit(m_shell->surface());\n        for (SubsurfaceClient* client : std::vector<SubsurfaceClient*>(m_subsurfaces))\n            client->parentCommitted();\n        return true;\n    }\n\n    if (!m_eglWindow) {\n        m_eglWindow = wl_egl_window_create(m_shell->surface(), width, height);\n        m_eglSurface = gpu.createSurface(m_eglWindow);\n"
+        },
+        {
+          "old": "\nbool WaylandWindow::presentUnchanged(SizeF size, double scale, bool opaque)\n{\n    if (!m_shell || !m_eglWindow || int(std::lround(size.width * bufferScale(scale))) != m_bufferWidth\n        || int(std::lround(size.height * bufferScale(scale))) != m_bufferHeight\n        || !m_shell->canCommitUnchanged(int(size.width), int(size.height), opaque))\n        return false;\n",
+          "new": "\nbool WaylandWindow::presentUnchanged(SizeF size, double scale, bool opaque)\n{\n    if (!m_shell || (!m_eglWindow && !m_shmDrawn) || int(std::lround(size.width * bufferScale(scale))) != m_bufferWidth\n        || int(std::lround(size.height * bufferScale(scale))) != m_bufferHeight\n        || !m_shell->canCommitUnchanged(int(size.width), int(size.height), opaque))\n        return false;\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-toolkit/src/wayland/wayland_window.h",
+      "before_sha256": "8a11b36988f8b9c11ca856aacd47b9c8dfc8b28871c87185bfd329706f6414e4",
+      "after_sha256": "4421987bc0df671db58ecb5240dd2ad45432c5bab62dba80612ce2a0eee9aa69",
+      "hunks": [
+        {
+          "old": "#include \"wayland/shell_surface.h\"\n\nclass SkSurface;\nstruct wl_egl_window;\n\nnamespace cutefish::ui::gpu {\n",
+          "new": "#include \"wayland/shell_surface.h\"\n\nclass SkSurface;\nstruct wl_buffer;\nstruct wl_buffer_listener;\nstruct wl_egl_window;\n\nnamespace cutefish::ui::gpu {\n"
+        },
+        {
+          "old": "    // What the last frames drew there, newest first: a buffer a few frames\n    // old takes only what changed since.\n    std::deque<std::vector<Rect>> m_offscreenDamage;\n    int m_bufferWidth = 0;\n    int m_bufferHeight = 0;\n};\n\n} // namespace cutefish::ui::wayland\n",
+          "new": "    // What the last frames drew there, newest first: a buffer a few frames\n    // old takes only what changed since.\n    std::deque<std::vector<Rect>> m_offscreenDamage;\n    struct ShmSlot {\n        wl_buffer* buffer = nullptr;\n        void* data = nullptr;\n        size_t size = 0;\n        int width = 0;\n        int height = 0;\n        bool busy = false;\n    };\n    static void onShmBufferRelease(void* data, wl_buffer* buffer);\n    static const wl_buffer_listener kShmBufferListener;\n\n    int m_bufferWidth = 0;\n    int m_bufferHeight = 0;\n    ShmSlot m_shmSlots[3];\n    std::vector<uint8_t> m_shmPixels;\n    bool m_shmDrawn = false;\n};\n\n} // namespace cutefish::ui::wayland\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-core/cutefish-services/schedule/scheduleutils.cpp",
+      "before_sha256": "b4313f016429839eacee809284ba9850aa9a2b8649c64f2045d26e5d578890cc",
+      "after_sha256": "ba1be2e7f01f6d55a8ab0fbc30f7332602d071929d3c31c630e24be38e5cd900",
+      "hunks": [
+        {
+          "old": "#include \"base/strings.h\"\n\n#include <cmath>\n\nusing namespace std::chrono;\n\n",
+          "new": "#include \"base/strings.h\"\n\n#include <cmath>\n#include <cstdlib>\n#include <ctime>\n#include <filesystem>\n#include <mutex>\n#include <unordered_map>\n\nusing namespace std::chrono;\n\n"
+        },
+        {
+          "old": "    return text[0] == '-' ? -value : value;\n}\n\nDate DateTime::date() const\n{\n    return Date(floor<days>(zone->to_local(time)));\n}\n\nMilliseconds DateTime::timeOfDay() const\n{\n    const local_time<Milliseconds> local = zone->to_local(time);\n    return local - floor<days>(local);\n}\n\nZone systemZone()\n{\n    try {\n        return current_zone();\n    } catch (const std::exception &) {\n        return locate_zone(\"UTC\");\n    }\n}\n\nZone zone(const std::string &id)\n{\n    try {\n        return locate_zone(id);\n    } catch (const std::exception &) {\n        return nullptr;\n    }\n}\n\nDateTime currentDateTime()\n",
+          "new": "    return text[0] == '-' ? -value : value;\n}\n\nstatic std::mutex &tzMutex()\n{\n    static std::mutex mutex;\n    return mutex;\n}\n\nstatic Zone internZone(const std::string &id)\n{\n    std::lock_guard<std::mutex> lock(tzMutex());\n    static std::unordered_map<std::string, TimeZone> zones;\n    auto [it, inserted] = zones.emplace(id, TimeZone {id});\n    return &it->second;\n}\n\nstatic bool hasZoneData(const std::string &id)\n{\n    if (id == \"UTC\" || id == \"Etc/UTC\" || id == \"GMT\")\n        return true;\n    std::error_code ec;\n    return std::filesystem::is_regular_file(\"/usr/share/zoneinfo/\" + id, ec);\n}\n\ntemplate<typename Fn>\nstatic auto withTz(const std::string &tz, Fn &&fn)\n{\n    std::lock_guard<std::mutex> lock(tzMutex());\n    const char *prev = std::getenv(\"TZ\");\n    std::string saved = prev ? prev : std::string();\n    const bool hadPrev = prev != nullptr;\n    if (tz.empty() || tz == \"UTC\")\n        setenv(\"TZ\", \"UTC0\", 1);\n    else\n        setenv(\"TZ\", tz.c_str(), 1);\n    tzset();\n    auto result = fn();\n    if (hadPrev)\n        setenv(\"TZ\", saved.c_str(), 1);\n    else\n        unsetenv(\"TZ\");\n    tzset();\n    return result;\n}\n\nstatic sys_time<Milliseconds> localToSys(Date date, Milliseconds timeOfDay, Zone z, bool later)\n{\n    const std::string id = z ? z->id : \"UTC\";\n    const auto wholeSecs = floor<seconds>(timeOfDay);\n    const Milliseconds sub = timeOfDay - wholeSecs;\n    if (id == \"UTC\" || id == \"Etc/UTC\" || id == \"GMT\")\n        return sys_days(date) + timeOfDay;\n\n    return withTz(id, [&] {\n        std::tm tm {};\n        tm.tm_year = int(date.year()) - 1900;\n        tm.tm_mon = unsigned(date.month()) - 1U;\n        tm.tm_mday = unsigned(date.day());\n        const auto hms = hh_mm_ss<seconds>(wholeSecs);\n        tm.tm_hour = hms.hours().count();\n        tm.tm_min = hms.minutes().count();\n        tm.tm_sec = hms.seconds().count();\n        tm.tm_isdst = later ? 0 : 1;\n        std::time_t t = std::mktime(&tm);\n        if (t == std::time_t(-1)) {\n            tm.tm_isdst = -1;\n            t = std::mktime(&tm);\n        }\n        return sys_time<Milliseconds>(seconds(t) + sub);\n    });\n}\n\nstatic local_time<Milliseconds> sysToLocal(sys_time<Milliseconds> tp, Zone z)\n{\n    const std::string id = z ? z->id : \"UTC\";\n    if (id == \"UTC\" || id == \"Etc/UTC\" || id == \"GMT\")\n        return local_time<Milliseconds>(tp.time_since_epoch());\n\n    const auto secs = floor<seconds>(tp);\n    const Milliseconds sub = tp - secs;\n    const std::time_t t = std::time_t(secs.time_since_epoch().count());\n    return withTz(id, [&] {\n        std::tm tm {};\n        localtime_r(&t, &tm);\n        const year_month_day ymd(year(tm.tm_year + 1900), month(unsigned(tm.tm_mon + 1)),\n                                 day(unsigned(tm.tm_mday)));\n        return local_days(ymd) + hours(tm.tm_hour) + minutes(tm.tm_min) + seconds(tm.tm_sec) + sub;\n    });\n}\n\nDate DateTime::date() const\n{\n    return Date(floor<days>(sysToLocal(time, zone)));\n}\n\nMilliseconds DateTime::timeOfDay() const\n{\n    const local_time<Milliseconds> local = sysToLocal(time, zone);\n    return local - floor<days>(local);\n}\n\nZone systemZone()\n{\n    if (const char *tz = std::getenv(\"TZ\"); tz && *tz && hasZoneData(tz))\n        return internZone(tz);\n    if (const auto etcTz = cutefish::base::file::read(\"/etc/timezone\")) {\n        const std::string trimmed(cutefish::base::strings::trimmed(*etcTz));\n        if (!trimmed.empty() && hasZoneData(trimmed))\n            return internZone(trimmed);\n    }\n    return internZone(\"UTC\");\n}\n\nZone zone(const std::string &id)\n{\n    if (id.empty() || !hasZoneData(id))\n        return nullptr;\n    return internZone(id);\n}\n\nDateTime currentDateTime()\n"
+        },
+        {
+          "old": "\nDateTime at(Date date, Milliseconds timeOfDay, Zone zone, bool later)\n{\n    const local_time<Milliseconds> local = local_days(date) + timeOfDay;\n    const local_info info = zone->get_info(floor<seconds>(local));\n    seconds offset = info.first.offset;\n    if (info.result == local_info::ambiguous && later)\n        offset = info.second.offset;\n    return {sys_time<Milliseconds>(local.time_since_epoch() - offset), zone};\n}\n\nMilliseconds timeOfDay(int hours, int minutes, int seconds)\n",
+          "new": "\nDateTime at(Date date, Milliseconds timeOfDay, Zone zone, bool later)\n{\n    return {localToSys(date, timeOfDay, zone, later), zone};\n}\n\nMilliseconds timeOfDay(int hours, int minutes, int seconds)\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-core/cutefish-services/schedule/scheduleutils.h",
+      "before_sha256": "f6e8b14b0582948464a1056d75f0f314e0a60c4838031bdcd970bbca10cf59ee",
+      "after_sha256": "019c731d0ed4e341d5fd2243a9dcf371c3c7b76f113c0eddce0b236865daf2c4",
+      "hunks": [
+        {
+          "old": "// GeolocationController, with the location taken from the time zone.\nnamespace ScheduleUtils {\n\nusing Milliseconds = std::chrono::milliseconds;\nusing Date = std::chrono::year_month_day;\nusing Zone = const std::chrono::time_zone *;\n\n// A moment, and the time zone its date and time of day are read in.\nstruct DateTime {\n",
+          "new": "// GeolocationController, with the location taken from the time zone.\nnamespace ScheduleUtils {\n\nstruct TimeZone {\n    std::string id;\n    std::string_view name() const { return id; }\n};\n\nusing Milliseconds = std::chrono::milliseconds;\nusing Date = std::chrono::year_month_day;\nusing Zone = const TimeZone *;\n\n// A moment, and the time zone its date and time of day are read in.\nstruct DateTime {\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-core/polkit-agent/polkitagentlistener.cpp",
+      "before_sha256": "f71655a12a77293994b0e808d0d25d01eae932816ef68376beca2487b30a736e",
+      "after_sha256": "6f829c2a4760fe978c0f5d95d022c7c013165aed75906fbb734cdf3cd9c29c6a",
+      "hunks": [
+        {
+          "old": "            onPolkitOwnerChanged(oldOwner, newOwner);\n    });\n\n    return sendRegistration();\n}\n\nbool PolKitAgentListener::sendRegistration()\n",
+          "new": "            onPolkitOwnerChanged(oldOwner, newOwner);\n    });\n\n    (void)sendRegistration();\n    return true;\n}\n\nbool PolKitAgentListener::sendRegistration()\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-core/session/xwaylandenvironment.cpp",
+      "before_sha256": "581668f0acb2572602295fb140bb3ea8033b1c30fc4da73261293210c057b724",
+      "after_sha256": "fcbbde4dd1aafb0d87797c1cc2beb147eb6ff9d415e5ef5cd0bb31f5b1db5cdd",
+      "hunks": [
+        {
+          "old": "{\n    unsetenv(\"DISPLAY\");\n    unsetenv(\"XAUTHORITY\");\n    m_waiting = true;\n    m_timeout.start(std::chrono::milliseconds(timeoutMs));\n    check();\n",
+          "new": "{\n    unsetenv(\"DISPLAY\");\n    unsetenv(\"XAUTHORITY\");\n    if (::access(\"/usr/bin/Xwayland\", X_OK) != 0 && ::access(\"/usr/local/bin/Xwayland\", X_OK) != 0) {\n        m_waiting = false;\n        CF_INFO(sessionLog()) << \"Xwayland unavailable; continuing with native Wayland\";\n        if (onResolved)\n            onResolved(false);\n        return;\n    }\n    m_waiting = true;\n    m_timeout.start(std::chrono::milliseconds(timeoutMs));\n    check();\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/backend/drm/drm_backend.cpp",
+      "before_sha256": "afd807259275e29e1462185b1365e75e0fea71725e40b649a972fce31c892e04",
+      "after_sha256": "30f33778e1bb8721326daa37e004e66a132773ef281953caee41c4be3bead7b6",
+      "hunks": [
+        {
+          "old": "\n#include \"backend/drm/drm_backend.h\"\n\n#include <algorithm>\n#include <cerrno>\n#include <cstring>\n#include <drm_fourcc.h>\n#include <filesystem>\n#include <gbm.h>\n#include <map>\n#include <set>\n#include <sys/epoll.h>\n#include <utility>\n#include <vector>\n#include <xf86drm.h>\n",
+          "new": "\n#include \"backend/drm/drm_backend.h\"\n\n#include <akaos/display.h>\n#include <akaos/syscall.h>\n#include <GLES3/gl3.h>\n#include <algorithm>\n#include <cerrno>\n#include <cstdio>\n#include <cstring>\n#include <ctime>\n#include <drm_fourcc.h>\n#include <fcntl.h>\n#include <filesystem>\n#include <gbm.h>\n#include <map>\n#include <set>\n#include <sys/epoll.h>\n#include <unistd.h>\n#include <utility>\n#include <vector>\n#include <xf86drm.h>\n"
+        },
+        {
+          "old": "#include \"base/event_loop.h\"\n#include \"base/file.h\"\n#include \"base/strings.h\"\n\n#include \"backend/drm/amdgpu_boost.h\"\n#include \"backend/drm/drm_configuration_planner.h\"\n",
+          "new": "#include \"base/event_loop.h\"\n#include \"base/file.h\"\n#include \"base/strings.h\"\n#include \"base/timer.h\"\n#include \"render/egl_render_target.h\"\n\n#include \"backend/drm/amdgpu_boost.h\"\n#include \"backend/drm/drm_configuration_planner.h\"\n"
+        },
+        {
+          "old": "}\n\n} // namespace\n\nDrmBackend::DrmBackend(Session *session)\n    : m_session(session)\n",
+          "new": "}\n\n} // namespace\n\nstruct DrmBackend::AkaosFbState {\n    struct Device final : public DrmDeviceApi {\n        explicit Device(AkaosFbState *owner)\n            : state(owner)\n        {\n        }\n\n        int fd() const override { return -1; }\n        gbm_device *gbmDevice() const override { return nullptr; }\n        bool addFramebuffer(const FramebufferParams &, uint32_t *framebufferId) override\n        {\n            if (framebufferId)\n                *framebufferId = ++nextId;\n            return true;\n        }\n        bool removeFramebuffer(uint32_t) override { return true; }\n        bool exportCrtcFramebuffer(uint32_t, render::DmaBufAttributes *) override { return false; }\n        bool primeFdToHandle(int, uint32_t *) override { return false; }\n        bool closeHandle(uint32_t) override { return true; }\n        bool createPropertyBlob(const void *, size_t, uint32_t *id) override\n        {\n            if (id)\n                *id = ++nextId;\n            return true;\n        }\n        void destroyPropertyBlob(uint32_t) override { }\n        bool atomicCommit(const AtomicRequest &, uint32_t flags, void *userData) override\n        {\n            if (flags & DRM_MODE_ATOMIC_TEST_ONLY)\n                return true;\n            if (state->pendingValid && state->fbFd >= 0 && !state->fbBuffer.empty()) {\n                if (::lseek(state->fbFd, 0, SEEK_SET) >= 0) {\n                    size_t written = 0;\n                    const size_t total = state->fbBuffer.size();\n                    while (written < total) {\n                        const size_t chunk = std::min<size_t>(total - written, AKAOS_SYSCALL_MAX_IO);\n                        const ssize_t n = ::write(state->fbFd, state->fbBuffer.data() + written, chunk);\n                        if (n <= 0)\n                            break;\n                        written += size_t(n);\n                    }\n                }\n                state->pendingValid = false;\n            }\n            if (userData) {\n                state->pendingFlips.push_back(*static_cast<DrmOutput::FlipEvent *>(userData));\n                if (!state->flipTimer.isActive())\n                    state->flipTimer.start();\n            }\n            return true;\n        }\n        bool setCursor(uint32_t, uint32_t, const base::Size &, const base::Point &) override\n        {\n            return false;\n        }\n        bool moveCursor(uint32_t, const base::Point &) override { return false; }\n        bool cursorWaitsForFlips() const override { return false; }\n        bool flipTimesMarkRefresh() const override { return false; }\n        base::Size maxCursorSize() const override { return base::Size(64, 64); }\n        bool createDumbBuffer(const base::Size &, DumbBufferInfo *) override { return false; }\n        bool destroyDumbBuffer(uint32_t) override { return true; }\n        void *mapDumbBuffer(uint32_t, uint64_t) override { return nullptr; }\n        void unmapDumbBuffer(void *, uint64_t) override { }\n\n        AkaosFbState *state = nullptr;\n        uint32_t nextId = 1;\n    };\n\n    int fbFd = -1;\n    struct akaos_display_info info = {};\n    std::unique_ptr<Device> device;\n    std::vector<uint8_t> rgbaBuffer;\n    std::vector<uint8_t> fbBuffer;\n    bool pendingValid = false;\n    uint32_t sequence = 0;\n    base::Timer flipTimer;\n    std::vector<DrmOutput::FlipEvent> pendingFlips;\n\n    ~AkaosFbState()\n    {\n        flipTimer.stop();\n        if (fbFd >= 0)\n            ::close(fbFd);\n    }\n};\n\nDrmBackend::DrmBackend(Session *session)\n    : m_session(session)\n"
+        },
+        {
+          "old": "        m_session->closeDevice(m_deviceId);\n        m_deviceId = -1;\n    }\n    m_fd = -1;\n}\n\nbool DrmBackend::open(const std::string &devicePath)\n",
+          "new": "        m_session->closeDevice(m_deviceId);\n        m_deviceId = -1;\n    }\n    m_akaos.reset();\n    m_fd = -1;\n}\n\nbool DrmBackend::openAkaosFramebuffer()\n{\n    const int infoFd = ::open(AKAOS_FRAMEBUFFER_PATH, O_RDONLY | O_CLOEXEC);\n    if (infoFd < 0)\n        return false;\n    struct akaos_display_info info = {};\n    const ssize_t bytes = ::read(infoFd, &info, sizeof(info));\n    ::close(infoFd);\n    if (bytes != ssize_t(sizeof(info)) || info.abi_version != AKAOS_DISPLAY_ABI_VERSION\n        || info.width == 0 || info.height == 0 || info.stride_pixels < info.width)\n        return false;\n\n    const int fbFd = ::open(AKAOS_FRAMEBUFFER_PATH, O_WRONLY | O_CLOEXEC);\n    if (fbFd < 0)\n        return false;\n\n    auto state = std::make_unique<AkaosFbState>();\n    state->fbFd = fbFd;\n    state->info = info;\n    state->device = std::make_unique<AkaosFbState::Device>(state.get());\n    state->rgbaBuffer.resize(size_t(info.width) * info.height * 4U);\n    state->fbBuffer.resize(size_t(info.stride_pixels) * info.height * 4U);\n    state->flipTimer.setSingleShot(true);\n    state->flipTimer.setInterval(std::chrono::milliseconds(16));\n    AkaosFbState *rawState = state.get();\n    state->flipTimer.onTimeout = [rawState] {\n        std::vector<DrmOutput::FlipEvent> flips;\n        flips.swap(rawState->pendingFlips);\n        struct timespec ts = {};\n        clock_gettime(CLOCK_MONOTONIC, &ts);\n        const uint32_t sec = uint32_t(ts.tv_sec);\n        const uint32_t usec = uint32_t(ts.tv_nsec / 1000L);\n        for (DrmOutput::FlipEvent &event : flips) {\n            if (event.output)\n                DrmOutput::dispatchPageFlip(event, sec, usec, ++rawState->sequence);\n            else\n                event.delivered = true;\n        }\n    };\n    m_akaos = std::move(state);\n    m_devicePath = AKAOS_FRAMEBUFFER_PATH;\n    m_driverName = \"akaos-fb\";\n    m_monotonicPresentationClock = true;\n    CF_INFO(cfDrm) << \"Using akaOS /dev/fb0 + Mesa surfaceless EGL:\"\n                   << info.width << \"x\" << info.height;\n    return true;\n}\n\nstd::unique_ptr<DrmOutput::CompositedBuffer> DrmBackend::acquireAkaosFrame(DrmOutput *output)\n{\n    if (!m_akaos || !output)\n        return nullptr;\n    const base::Size size = output->size();\n    const uint32_t width = std::min<uint32_t>(uint32_t(std::max(0, size.width())), m_akaos->info.width);\n    const uint32_t height = std::min<uint32_t>(uint32_t(std::max(0, size.height())), m_akaos->info.height);\n    if (width == 0 || height == 0)\n        return nullptr;\n\n    const bool rgbx = m_akaos->info.pixel_format == AKAOS_DISPLAY_PIXEL_RGBX8888;\n    const uint32_t stride = m_akaos->info.stride_pixels;\n    auto *dstWords = reinterpret_cast<uint32_t *>(m_akaos->fbBuffer.data());\n    if (m_renderer && m_renderer->isSoftware()) {\n        const ui::Bitmap *cpu = m_renderer->lastSoftwareBitmap();\n        if (!cpu || cpu->isNull())\n            return nullptr;\n        const uint32_t copyW = std::min<uint32_t>(width, uint32_t(cpu->width()));\n        const uint32_t copyH = std::min<uint32_t>(height, uint32_t(cpu->height()));\n        for (uint32_t y = 0; y < copyH; ++y) {\n            const uint8_t *srcRow = cpu->constScanLine(int(y));\n            uint32_t *dstRow = dstWords + size_t(y) * stride;\n            if (!rgbx) {\n                const auto *srcWords = reinterpret_cast<const uint32_t *>(srcRow);\n                for (uint32_t x = 0; x < copyW; ++x)\n                    dstRow[x] = srcWords[x] | 0xff000000U;\n            } else {\n                for (uint32_t x = 0; x < copyW; ++x) {\n                    const uint8_t b = srcRow[x * 4U + 0U];\n                    const uint8_t g = srcRow[x * 4U + 1U];\n                    const uint8_t r = srcRow[x * 4U + 2U];\n                    dstRow[x] = 0xff000000U | (uint32_t(b) << 16U) | (uint32_t(g) << 8U) | uint32_t(r);\n                }\n            }\n        }\n    } else {\n        glFinish();\n        glReadPixels(0, 0, GLsizei(width), GLsizei(height), GL_RGBA, GL_UNSIGNED_BYTE,\n                     m_akaos->rgbaBuffer.data());\n        const uint8_t *srcBytes = m_akaos->rgbaBuffer.data();\n        for (uint32_t y = 0; y < height; ++y) {\n            const uint8_t *srcRow = srcBytes + size_t(height - 1U - y) * width * 4U;\n            uint32_t *dstRow = dstWords + size_t(y) * stride;\n            for (uint32_t x = 0; x < width; ++x) {\n                const uint8_t r = srcRow[x * 4U + 0U];\n                const uint8_t g = srcRow[x * 4U + 1U];\n                const uint8_t b = srcRow[x * 4U + 2U];\n                dstRow[x] = rgbx\n                        ? (0xff000000U | (uint32_t(b) << 16U) | (uint32_t(g) << 8U) | uint32_t(r))\n                        : (0xff000000U | (uint32_t(r) << 16U) | (uint32_t(g) << 8U) | uint32_t(b));\n            }\n        }\n    }\n    m_akaos->pendingValid = true;\n\n    auto buffer = std::make_unique<DrmOutput::CompositedBuffer>();\n    buffer->primary = {1, 1, DRM_FORMAT_XRGB8888, 0,\n                       base::Rect(size), base::Rect(size)};\n    return buffer;\n}\n\nbool DrmBackend::open(const std::string &devicePath)\n"
+        },
+        {
+          "old": "        drmDevicePtr devices[16] = {};\n        const int count = drmGetDevices2(0, devices, 16);\n        if (count < 0) {\n            CF_CRITICAL(cfDrm) << \"drmGetDevices2 failed\";\n            return false;\n        }\n",
+          "new": "        drmDevicePtr devices[16] = {};\n        const int count = drmGetDevices2(0, devices, 16);\n        if (count < 0) {\n            if (openAkaosFramebuffer())\n                return true;\n            CF_CRITICAL(cfDrm) << \"drmGetDevices2 failed\";\n            return false;\n        }\n"
+        },
+        {
+          "old": "    }\n\n    if (candidates.empty()) {\n        CF_CRITICAL(cfDrm) << \"No DRM devices found\";\n        return false;\n    }\n",
+          "new": "    }\n\n    if (candidates.empty()) {\n        if ((devicePath.empty() || devicePath == AKAOS_FRAMEBUFFER_PATH) && openAkaosFramebuffer())\n            return true;\n        CF_CRITICAL(cfDrm) << \"No DRM devices found\";\n        return false;\n    }\n"
+        },
+        {
+          "old": "    }\n\n    if (m_fd < 0) {\n        CF_CRITICAL(cfDrm) << \"Failed to open a usable DRM device\";\n        return false;\n    }\n",
+          "new": "    }\n\n    if (m_fd < 0) {\n        if ((devicePath.empty() || devicePath == AKAOS_FRAMEBUFFER_PATH) && openAkaosFramebuffer())\n            return true;\n        CF_CRITICAL(cfDrm) << \"Failed to open a usable DRM device\";\n        return false;\n    }\n"
+        },
+        {
+          "old": "\nDrmDeviceApi *DrmBackend::device() const\n{\n    return m_device.get();\n}\n\n",
+          "new": "\nDrmDeviceApi *DrmBackend::device() const\n{\n    if (m_akaos)\n        return m_akaos->device.get();\n    return m_device.get();\n}\n\n"
+        },
+        {
+          "old": "\nbool DrmBackend::createOutputs()\n{\n    drmModeRes *resources = drmModeGetResources(m_fd);\n    if (!resources) {\n        CF_CRITICAL(cfDrm) << \"Failed to read DRM resources\";\n",
+          "new": "\nbool DrmBackend::createOutputs()\n{\n    if (m_akaos) {\n        DrmOutput::Config config;\n        config.connectorId = 1;\n        config.crtcId = 1;\n        config.crtcIndex = 0;\n        config.planeId = 1;\n        config.name = \"Onyx-1\";\n        config.mode.hdisplay = uint16_t(m_akaos->info.width);\n        config.mode.vdisplay = uint16_t(m_akaos->info.height);\n        config.mode.vrefresh = 60;\n        config.mode.clock = uint32_t(config.mode.hdisplay) * config.mode.vdisplay * 60U / 1000U;\n        config.mode.htotal = config.mode.hdisplay;\n        config.mode.vtotal = config.mode.vdisplay;\n        config.mode.type = DRM_MODE_TYPE_PREFERRED;\n        std::snprintf(config.mode.name, sizeof(config.mode.name), \"%ux%u\",\n                      config.mode.hdisplay, config.mode.vdisplay);\n        config.modes = {config.mode};\n        config.physicalSizeMm = base::Size(int(m_akaos->info.width) * 264 / 1000,\n                                           int(m_akaos->info.height) * 264 / 1000);\n        config.connectorProperties.insert(\"CRTC_ID\", 1, config.crtcId);\n        config.crtcProperties.insert(\"MODE_ID\", 2, 1);\n        config.crtcProperties.insert(\"ACTIVE\", 3, 1);\n        DrmPlane primary;\n        primary.id = 1;\n        primary.type = DRM_PLANE_TYPE_PRIMARY;\n        primary.possibleCrtcs = 1;\n        primary.properties.insert(\"type\", 4, DRM_PLANE_TYPE_PRIMARY);\n        primary.properties.insert(\"FB_ID\", 5, 0);\n        primary.properties.insert(\"CRTC_ID\", 6, config.crtcId);\n        primary.properties.insert(\"SRC_X\", 7, 0);\n        primary.properties.insert(\"SRC_Y\", 8, 0);\n        primary.properties.insert(\"SRC_W\", 9, uint64_t(config.mode.hdisplay) << 16);\n        primary.properties.insert(\"SRC_H\", 10, uint64_t(config.mode.vdisplay) << 16);\n        primary.properties.insert(\"CRTC_X\", 11, 0);\n        primary.properties.insert(\"CRTC_Y\", 12, 0);\n        primary.properties.insert(\"CRTC_W\", 13, config.mode.hdisplay);\n        primary.properties.insert(\"CRTC_H\", 14, config.mode.vdisplay);\n        primary.properties.insert(\"rotation\", 15, DRM_MODE_ROTATE_0);\n        primary.formats.emplace(DRM_FORMAT_XRGB8888, std::vector<uint64_t> {});\n        config.planeProperties = primary.properties;\n        config.planes.push_back(std::move(primary));\n        m_outputs.push_back(std::make_unique<DrmOutput>(this, std::move(config)));\n        return true;\n    }\n\n    drmModeRes *resources = drmModeGetResources(m_fd);\n    if (!resources) {\n        CF_CRITICAL(cfDrm) << \"Failed to read DRM resources\";\n"
+        },
+        {
+          "old": "{\n    if (!m_session->isActive())\n        return false;\n    m_routeAlternative = 0;\n    m_linearAttempt = false;\n    if (!m_renderBackend && !refreshDevices())\n",
+          "new": "{\n    if (!m_session->isActive())\n        return false;\n    if (m_akaos)\n        return true;\n    m_routeAlternative = 0;\n    m_linearAttempt = false;\n    if (!m_renderBackend && !refreshDevices())\n"
+        },
+        {
+          "old": "bool DrmBackend::initRenderer()\n{\n    if (!m_renderBackend)\n        m_renderer = render::EglRenderer::create(m_gbm, m_format);\n    if (!renderer())\n        return false;\n    for (const auto &output : m_outputs) {\n        if (!output->init(renderer()))\n            return false;\n    }\n    return true;\n}\n",
+          "new": "bool DrmBackend::initRenderer()\n{\n    if (!m_renderBackend)\n        m_renderer = render::EglRenderer::create(m_akaos ? nullptr : m_gbm, m_format);\n    if (!renderer()) {\n        CF_WARNING(cfDrm) << \"DrmBackend::initRenderer EglRenderer::create failed\";\n        return false;\n    }\n    for (const auto &output : m_outputs) {\n        if (m_akaos) {\n            DrmOutput *rawOutput = output.get();\n            auto target = renderer()->createTarget(nullptr, output->size());\n            if (!output->init(renderer(), std::move(target),\n                              [this, rawOutput] { return acquireAkaosFrame(rawOutput); },\n                              [this](const base::Size &size) {\n                                  return renderer()->createTarget(nullptr, size);\n                              }))\n                return false;\n        } else if (!output->init(renderer())) {\n            return false;\n        }\n    }\n    return true;\n}\n"
+        },
+        {
+          "old": "\nbool DrmBackend::refreshDevices()\n{\n    if (!m_autoDevices || m_renderBackend)\n        return true;\n    drmDevicePtr enumerated[16] = {};\n    const int count = drmGetDevices2(0, enumerated, 16);\n",
+          "new": "\nbool DrmBackend::refreshDevices()\n{\n    if (m_akaos || !m_autoDevices || m_renderBackend)\n        return true;\n    drmDevicePtr enumerated[16] = {};\n    const int count = drmGetDevices2(0, enumerated, 16);\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/backend/drm/drm_backend.h",
+      "before_sha256": "338558de961316d3e91ac785e903d2b5108afd60b4aff1a9d6a09e9f1c4026d9",
+      "after_sha256": "4dbb01f5197ca7404218eb3a9eef216db6aed461b8febe61dc0a2ddd94a1ef33",
+      "hunks": [
+        {
+          "old": "    void onSessionActiveChanged(bool active);\n    void closeDevice();\n    void retireDevice();\n\n    static void pageFlipHandler(int fd, unsigned int sequence, unsigned int tvSec,\n                                unsigned int tvUsec, unsigned int crtcId, void *userData);\n",
+          "new": "    void onSessionActiveChanged(bool active);\n    void closeDevice();\n    void retireDevice();\n    bool openAkaosFramebuffer();\n    std::unique_ptr<DrmOutput::CompositedBuffer> acquireAkaosFrame(DrmOutput *output);\n\n    static void pageFlipHandler(int fd, unsigned int sequence, unsigned int tvSec,\n                                unsigned int tvUsec, unsigned int crtcId, void *userData);\n"
+        },
+        {
+          "old": "    std::string m_devicePath;\n    std::string m_driverName;\n\n    std::unique_ptr<DrmDevice> m_device;\n    std::unique_ptr<AmdgpuBoost> m_boost;\n    gbm_device *m_gbm = nullptr;\n",
+          "new": "    std::string m_devicePath;\n    std::string m_driverName;\n\n    struct AkaosFbState;\n    std::unique_ptr<AkaosFbState> m_akaos;\n    std::unique_ptr<DrmDevice> m_device;\n    std::unique_ptr<AmdgpuBoost> m_boost;\n    gbm_device *m_gbm = nullptr;\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/backend/drm/drm_output.cpp",
+      "before_sha256": "03a0a44c335b0c9cab1c3a83254891fdc0e9cb207bdf7ca4dc7daf3d731204e0",
+      "after_sha256": "9cdff6fa0048497a20a142f4188422f9435459515b27ee14d983808a8d84f762",
+      "hunks": [
+        {
+          "old": "    // of the deadline, where rounding up would start the frame late.\n    const auto remaining = *deadline - m_now();\n    const auto ms = std::chrono::floor<std::chrono::milliseconds>(remaining).count();\n    m_wakeup.start(std::chrono::milliseconds(std::max<int64_t>(0, ms)));\n}\n\nuint64_t DrmOutput::aimedNs() const\n",
+          "new": "    // of the deadline, where rounding up would start the frame late.\n    const auto remaining = *deadline - m_now();\n    const auto ms = std::chrono::floor<std::chrono::milliseconds>(remaining).count();\n    m_wakeup.start(std::chrono::milliseconds(std::max<int64_t>(1, ms)));\n}\n\nuint64_t DrmOutput::aimedNs() const\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/backend/input/libinput_backend.cpp",
+      "before_sha256": "2cde06b109e55cbfb99af42d475f62f57dffed906c2ad6204f97f6346fea7ea0",
+      "after_sha256": "dd4a887873871fb14a1a613b1a293f1a29b8846771d1a1ee802ab1c1fe43b2e4",
+      "hunks": [
+        {
+          "old": "\n#include \"backend/input/libinput_backend.h\"\n\n#include <cerrno>\n#include <fcntl.h>\n#include <libinput.h>\n#include <libudev.h>\n#include <linux/input-event-codes.h>\n",
+          "new": "\n#include \"backend/input/libinput_backend.h\"\n\n#include <akaos/input.h>\n#include <cerrno>\n#include <fcntl.h>\n#include <poll.h>\n#include <libinput.h>\n#include <libudev.h>\n#include <linux/input-event-codes.h>\n"
+        },
+        {
+          "old": "        seat->removeObserver(this);\n    if (m_watch)\n        core::mainLoop()->unwatch(m_watch);\n    for (auto *device : m_mice)\n        libinput_device_unref(device);\n    for (auto *device : m_touchpads)\n",
+          "new": "        seat->removeObserver(this);\n    if (m_watch)\n        core::mainLoop()->unwatch(m_watch);\n    if (m_akaosInputWatch)\n        core::mainLoop()->unwatch(m_akaosInputWatch);\n    if (m_akaosInputFd >= 0)\n        close(m_akaosInputFd);\n    for (auto *device : m_mice)\n        libinput_device_unref(device);\n    for (auto *device : m_touchpads)\n"
+        },
+        {
+          "old": "                                                 &LibinputBackend::closeRestricted};\n\n    m_udev = udev_new();\n    if (!m_udev) {\n        CF_CRITICAL(cfInput) << \"Failed to create a udev context\";\n        return false;\n    }\n\n    m_libinput = libinput_udev_create_context(&interface, this, m_udev);\n    if (!m_libinput) {\n        CF_CRITICAL(cfInput) << \"Failed to create a libinput context\";\n        return false;\n    }\n\n    const std::string seatName = m_session->seatName();\n    if (libinput_udev_assign_seat(m_libinput, seatName.c_str()) != 0) {\n        CF_CRITICAL(cfInput) << \"Failed to assign libinput to seat\" << m_session->seatName();\n        return false;\n    }\n\n    m_watch = core::mainLoop()->watch(libinput_get_fd(m_libinput), EPOLLIN,\n                                      [this](uint32_t) { dispatch(); });\n\n    // Drained so the initial device set is known before the first frame.\n    dispatch();\n\n    CF_INFO(cfInput) << \"libinput opened on seat\" << m_session->seatName();\n    return true;\n}\n\nvoid LibinputBackend::onKeyboardModifierUpdated()\n",
+          "new": "                                                 &LibinputBackend::closeRestricted};\n\n    m_udev = udev_new();\n    if (m_udev) {\n        m_libinput = libinput_udev_create_context(&interface, this, m_udev);\n        const std::string seatName = m_session->seatName();\n        if (m_libinput && libinput_udev_assign_seat(m_libinput, seatName.c_str()) == 0) {\n            m_watch = core::mainLoop()->watch(libinput_get_fd(m_libinput), EPOLLIN,\n                                              [this](uint32_t) { dispatch(); });\n            dispatch();\n        } else if (m_libinput) {\n            libinput_unref(m_libinput);\n            m_libinput = nullptr;\n        }\n    }\n\n    if (m_mice.empty() && m_touchpads.empty() && m_touchscreens.empty()\n        && m_keyboardLayouts.empty()) {\n        const int fd = ::open(AKAOS_INPUT_EVENT_PATH, O_RDONLY | O_NONBLOCK | O_CLOEXEC);\n        if (fd >= 0) {\n            m_akaosInputFd = fd;\n            m_akaosInputWatch = core::mainLoop()->watch(fd, EPOLLIN,\n                                                        [this](uint32_t) { dispatchAkaosInput(); });\n            CF_INFO(cfInput) << \"Using akaOS direct input device:\" << AKAOS_INPUT_EVENT_PATH;\n            return true;\n        }\n    }\n\n    if (!m_libinput) {\n        CF_CRITICAL(cfInput) << \"Failed to open input devices\";\n        return false;\n    }\n\n    CF_INFO(cfInput) << \"libinput opened on seat\" << m_session->seatName();\n    return true;\n}\n\nvoid LibinputBackend::dispatchAkaosInput()\n{\n    if (m_akaosInputFd < 0 || !m_active)\n        return;\n    struct akaos_input_event events[32];\n    const auto now = std::chrono::duration_cast<std::chrono::microseconds>(\n            std::chrono::steady_clock::now().time_since_epoch());\n    const input::Timestamp ts(now);\n    while (true) {\n        struct pollfd pfd {m_akaosInputFd, POLLIN, 0};\n        if (::poll(&pfd, 1, 0) <= 0 || !(pfd.revents & POLLIN))\n            break;\n        const ssize_t n = ::read(m_akaosInputFd, events, sizeof(events));\n        if (n <= 0)\n            break;\n        const size_t count = size_t(n) / sizeof(events[0]);\n        for (size_t i = 0; i < count; ++i) {\n            const auto &ev = events[i];\n            if (ev.type == AKAOS_EV_KEY) {\n                if (ev.code >= AKAOS_BTN_LEFT && ev.code <= AKAOS_BTN_EXTRA) {\n                    m_inputManager->onPointerButton(ts, ev.code, ev.value != 0);\n                } else {\n                    m_inputManager->onKey(ts, ev.code, ev.value != 0,\n                                          input::KeyboardModifierLayout::Pc);\n                }\n            } else if (ev.type == AKAOS_EV_REL) {\n                if (ev.code == AKAOS_REL_X)\n                    m_akaosRelX += double(ev.value);\n                else if (ev.code == AKAOS_REL_Y)\n                    m_akaosRelY += double(ev.value);\n                else if (ev.code == AKAOS_REL_WHEEL)\n                    m_inputManager->onPointerAxis(ts, base::PointF(0.0, -double(ev.value) * 15.0), true);\n                else if (ev.code == AKAOS_REL_HWHEEL)\n                    m_inputManager->onPointerAxis(ts, base::PointF(double(ev.value) * 15.0, 0.0), true);\n            } else if (ev.type == AKAOS_EV_ABS) {\n                if (ev.code == AKAOS_ABS_X) {\n                    m_akaosAbsX = ev.value;\n                    m_akaosHasAbs = true;\n                } else if (ev.code == AKAOS_ABS_Y) {\n                    m_akaosAbsY = ev.value;\n                    m_akaosHasAbs = true;\n                }\n            } else if (ev.type == AKAOS_EV_SYN) {\n                if (m_akaosHasAbs) {\n                    m_akaosHasAbs = false;\n                    m_inputManager->onPointerMotionNormalized(\n                            ts, base::PointF(std::clamp(m_akaosAbsX / 32767.0, 0.0, 1.0),\n                                              std::clamp(m_akaosAbsY / 32767.0, 0.0, 1.0)));\n                }\n                if (m_akaosRelX != 0.0 || m_akaosRelY != 0.0) {\n                    m_inputManager->onPointerMotion(ts, base::PointF(m_akaosRelX, m_akaosRelY));\n                    m_akaosRelX = 0.0;\n                    m_akaosRelY = 0.0;\n                }\n            }\n        }\n    }\n}\n\nvoid LibinputBackend::onKeyboardModifierUpdated()\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/backend/input/libinput_backend.h",
+      "before_sha256": "531c27750d4b79dcaf946b38f3d92787b90a4f695317420ef34d0070f0db345e",
+      "after_sha256": "566d9d6e866cb8616362638ba91041e95382083feacc2549df3a63e160e03093",
+      "hunks": [
+        {
+          "old": "    void updateTouchscreenList();\n    void applyTouchscreenSettings(libinput_device *device);\n\n    static int openRestricted(const char *path, int flags, void *userData);\n    static void closeRestricted(int fd, void *userData);\n\n",
+          "new": "    void updateTouchscreenList();\n    void applyTouchscreenSettings(libinput_device *device);\n\n    void dispatchAkaosInput();\n\n    static int openRestricted(const char *path, int flags, void *userData);\n    static void closeRestricted(int fd, void *userData);\n\n"
+        },
+        {
+          "old": "    std::map<std::pair<libinput_device *, uint32_t>, uint32_t> m_touchpadButtons;\n    std::map<libinput_device *, input::KeyboardModifierLayout> m_keyboardLayouts;\n    uint32_t m_leds = 0;\n};\n\n} // namespace cutefish::backend\n",
+          "new": "    std::map<std::pair<libinput_device *, uint32_t>, uint32_t> m_touchpadButtons;\n    std::map<libinput_device *, input::KeyboardModifierLayout> m_keyboardLayouts;\n    uint32_t m_leds = 0;\n    int m_akaosInputFd = -1;\n    int m_akaosInputWatch = 0;\n    bool m_akaosHasAbs = false;\n    int32_t m_akaosAbsX = 0;\n    int32_t m_akaosAbsY = 0;\n    double m_akaosRelX = 0.0;\n    double m_akaosRelY = 0.0;\n};\n\n} // namespace cutefish::backend\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/backend/session/libseat_session.cpp",
+      "before_sha256": "81a3d8ed4bf8d9c5454a7a968818e6dc3aa3cb746a4ec45998cc5a95a1117f12",
+      "after_sha256": "bcf62b730f1032b44a3620465f32f0f4b8871252641693546534b104926840ca",
+      "hunks": [
+        {
+          "old": "#include \"backend/session/libseat_session.h\"\n\n\n#include <sys/epoll.h>\n#include <unistd.h>\n\n",
+          "new": "#include \"backend/session/libseat_session.h\"\n\n\n#include <fcntl.h>\n#include <sys/epoll.h>\n#include <unistd.h>\n\n"
+        },
+        {
+          "old": "\n    session->m_seat = libseat_open_seat(&listener, session.get());\n    if (!session->m_seat) {\n        CF_CRITICAL(cfSession) << \"Failed to open a seat; is seatd running or is \"\n                                 \"this a logind session?\";\n        return nullptr;\n",
+          "new": "\n    session->m_seat = libseat_open_seat(&listener, session.get());\n    if (!session->m_seat) {\n        if (::access(\"/dev/fb0\", F_OK) == 0) {\n            session->m_seatName = \"seat0\";\n            session->m_active = true;\n            CF_INFO(cfSession) << \"Using local akaOS seat fallback (seat0)\";\n            return session;\n        }\n        CF_CRITICAL(cfSession) << \"Failed to open a seat; is seatd running or is \"\n                                 \"this a logind session?\";\n        return nullptr;\n"
+        },
+        {
+          "old": "int LibseatSession::openDevice(const std::string& path, int* deviceId)\n{\n    int fd = -1;\n    const int id = libseat_open_device(m_seat, path.c_str(), &fd);\n    if (id < 0) {\n        CF_WARNING(cfSession) << \"Failed to open device\" << path << \"through the seat\";\n",
+          "new": "int LibseatSession::openDevice(const std::string& path, int* deviceId)\n{\n    int fd = -1;\n    if (!m_seat) {\n        fd = ::open(path.c_str(), O_RDWR | O_CLOEXEC);\n        if (fd < 0)\n            return -1;\n        const int id = m_nextLocalDeviceId++;\n        m_deviceFds.insert_or_assign(id, fd);\n        if (deviceId)\n            *deviceId = id;\n        return fd;\n    }\n    const int id = libseat_open_device(m_seat, path.c_str(), &fd);\n    if (id < 0) {\n        CF_WARNING(cfSession) << \"Failed to open device\" << path << \"through the seat\";\n"
+        },
+        {
+          "old": "{\n    if (deviceId < 0)\n        return;\n    if (libseat_close_device(m_seat, deviceId) < 0)\n        CF_WARNING(cfSession) << \"Failed to close device\" << deviceId;\n    // With logind the id is this descriptor, which libseat_close_device still\n",
+          "new": "{\n    if (deviceId < 0)\n        return;\n    if (!m_seat) {\n        const auto entry = m_deviceFds.find(deviceId);\n        if (entry != m_deviceFds.end()) {\n            ::close(entry->second);\n            m_deviceFds.erase(entry);\n        }\n        return;\n    }\n    if (libseat_close_device(m_seat, deviceId) < 0)\n        CF_WARNING(cfSession) << \"Failed to close device\" << deviceId;\n    // With logind the id is this descriptor, which libseat_close_device still\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/backend/session/libseat_session.h",
+      "before_sha256": "3404e656fb52274d42a465f2758b23370d6aa3a7b7b261b22bcb9204e7debae6",
+      "after_sha256": "6ad7a5ccc438f00dfecff9f610ba73b669f02b1d6622ce4cec7015ff552c6f18",
+      "hunks": [
+        {
+          "old": "    bool m_active = false;\n    // Device id -> the descriptor libseat handed out, which libseat never closes.\n    std::unordered_map<int, int> m_deviceFds;\n};\n\n} // namespace cutefish::backend\n",
+          "new": "    bool m_active = false;\n    // Device id -> the descriptor libseat handed out, which libseat never closes.\n    std::unordered_map<int, int> m_deviceFds;\n    int m_nextLocalDeviceId = 1;\n};\n\n} // namespace cutefish::backend\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/compositor/shm_pool.cpp",
+      "before_sha256": "d2f422e8f891aa19880cf6c2569bc3b4b81e00782d7991d3db14208d1d577b11",
+      "after_sha256": "0bea3447ac7aa1762d96631af47ecb00b080ae3848e3da6821338d76d238f49d",
+      "hunks": [
+        {
+          "old": "        return false;\n    }\n\n    void *data = mremap(m_data, m_size, static_cast<size_t>(newSize), MREMAP_MAYMOVE);\n    if (data == MAP_FAILED) {\n        CF_WARNING(cfCompositor).printf(\n                \"Failed to grow a shm pool to %d bytes: %s\", newSize, strerror(errno));\n        return false;\n    }\n\n    m_data = data;\n    m_size = static_cast<size_t>(newSize);\n",
+          "new": "        return false;\n    }\n\n#ifdef __AKAOS__\n    void *data = mmap(nullptr, static_cast<size_t>(newSize), PROT_READ, MAP_SHARED, m_fd, 0);\n    if (data == MAP_FAILED) {\n        CF_WARNING(cfCompositor).printf(\n                \"Failed to grow a shm pool to %d bytes: %s\", newSize, strerror(errno));\n        return false;\n    }\n    if (m_data)\n        munmap(m_data, m_size);\n#else\n    void *data = mremap(m_data, m_size, static_cast<size_t>(newSize), MREMAP_MAYMOVE);\n    if (data == MAP_FAILED) {\n        CF_WARNING(cfCompositor).printf(\n                \"Failed to grow a shm pool to %d bytes: %s\", newSize, strerror(errno));\n        return false;\n    }\n#endif\n\n    m_data = data;\n    m_size = static_cast<size_t>(newSize);\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/render/backdrop_filter.cpp",
+      "before_sha256": "be29c97c39c170c0d12a5e8e4472a9a8012bcc28189a1962fbf37017c4341b89",
+      "after_sha256": "4391adf86d8f56b9456011101e3529d0c050eeb8e831bf9ab81f42846cbf93c9",
+      "hunks": [
+        {
+          "old": "\nnamespace cutefish::render {\n\nbool BackdropFilter::initialize(const char *fragmentOverride)\n{\n    GlProgram blur =\n            GlProgram::create(shaders::texture_vertex_shader,\n                              (fragmentOverride ? std::string(fragmentOverride)\n                                                : fragmentPrecisionDefines() + shaders::blur_fragment_shader)\n                                      .c_str());\n    GlProgram mask = GlProgram::create(\n            shaders::texture_vertex_shader,\n",
+          "new": "\nnamespace cutefish::render {\n\nbool BackdropFilter::initialize(const char *fragmentOverride, bool software)\n{\n    m_software = software;\n    static constexpr const char kSoftBlur[] = R\"GLSL(\nprecision mediump float;\nvarying vec2 vTexCoord;\nuniform sampler2D uTexture;\nuniform vec2 uStep;\nuniform float uCenterWeight;\nuniform vec2 uTaps[15];\nuniform int uTapCount;\nuniform vec4 uClamp;\nvoid main() {\n    vec4 color = texture2D(uTexture, clamp(vTexCoord, uClamp.xy, uClamp.zw)) * uCenterWeight;\n    for (int i = 0; i < 3; ++i) {\n        if (i >= uTapCount) break;\n        vec2 d = uTaps[i].x * uStep;\n        color += (texture2D(uTexture, clamp(vTexCoord + d, uClamp.xy, uClamp.zw))\n                + texture2D(uTexture, clamp(vTexCoord - d, uClamp.xy, uClamp.zw))) * uTaps[i].y;\n    }\n    gl_FragColor = color;\n}\n)GLSL\";\n    GlProgram blur =\n            GlProgram::create(shaders::texture_vertex_shader,\n                              (fragmentOverride ? std::string(fragmentOverride)\n                                                : (software ? std::string(kSoftBlur)\n                                                            : fragmentPrecisionDefines() + shaders::blur_fragment_shader))\n                                      .c_str());\n    GlProgram mask = GlProgram::create(\n            shaders::texture_vertex_shader,\n"
+        },
+        {
+          "old": "        return;\n\n    // Sample beyond the mask; the sigma floor keeps the one-tap case finite.\n    const float sigma =\n            (glass.enabled ? std::max(glass.blurSigma, 0.05f) : std::max(glass.plainSigma, 0.05f))\n            * scale;\n    const float quality = backdropQuality(glass, scale);\n    const base::Rect output(sources.front().offset.toPoint(), sources.front().oriented());\n    const base::Rect visibleBounds = bounds.intersected(clip).intersected(output);\n    if (visibleBounds.isEmpty())\n",
+          "new": "        return;\n\n    // Sample beyond the mask; the sigma floor keeps the one-tap case finite.\n    float sigma =\n            (glass.enabled ? std::max(glass.blurSigma, 0.05f) : std::max(glass.plainSigma, 0.05f))\n            * scale;\n    float quality = backdropQuality(glass, scale);\n    if (m_software) {\n        quality = std::min(quality, 0.25f);\n        sigma = std::min(sigma, 2.5f);\n    }\n    const base::Rect output(sources.front().offset.toPoint(), sources.front().oriented());\n    const base::Rect visibleBounds = bounds.intersected(clip).intersected(output);\n    if (visibleBounds.isEmpty())\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/render/backdrop_filter.h",
+      "before_sha256": "f47dfeeeea66947fe56ef45a5af2389bdc04cdb0a96add83c5b2bf6eb1866426",
+      "after_sha256": "16bb0f475e672c388db99ecee5b178220e5c0ff85961c5b0bba9b45d676ec8ac",
+      "hunks": [
+        {
+          "old": "    {\n    }\n\n    bool initialize(const char *fragmentOverride = nullptr);\n    void resetTextures();\n    // Called with the context current.\n    void frameEnded();\n",
+          "new": "    {\n    }\n\n    bool initialize(const char *fragmentOverride = nullptr, bool software = false);\n    void resetTextures();\n    // Called with the context current.\n    void frameEnded();\n"
+        },
+        {
+          "old": "    std::list<Mask> m_masks;\n    std::list<Kept> m_kept;\n    bool m_mayHoldUnshown = false;\n    std::unique_ptr<Texture> m_opaque;\n    Color m_opaqueColor;\n};\n",
+          "new": "    std::list<Mask> m_masks;\n    std::list<Kept> m_kept;\n    bool m_mayHoldUnshown = false;\n    bool m_software = false;\n    std::unique_ptr<Texture> m_opaque;\n    Color m_opaqueColor;\n};\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/render/drop_shadow.cpp",
+      "before_sha256": "6810793b3b93e3fc215fd9b92708666a7a686d806053026bb657a719c6f03ebb",
+      "after_sha256": "78aa411305ad242489fe0039bc7125ace5dc0239b088c7a71c3df260a5bf8393",
+      "hunks": [
+        {
+          "old": "\n} // namespace\n\nbool DropShadow::initialize()\n{\n    m_program = GlProgram::create(shaders::texture_vertex_shader, shaders::blur_fragment_shader);\n    return m_program != 0;\n}\n",
+          "new": "\n} // namespace\n\nbool DropShadow::initialize(bool software)\n{\n    m_software = software;\n    if (software) {\n        static constexpr const char kSoftBlur[] = R\"GLSL(\nprecision mediump float;\nvarying vec2 vTexCoord;\nuniform sampler2D uTexture;\nuniform vec2 uStep;\nuniform float uCenterWeight;\nuniform vec2 uTaps[15];\nuniform int uTapCount;\nuniform vec4 uClamp;\nvoid main() {\n    vec4 color = texture2D(uTexture, clamp(vTexCoord, uClamp.xy, uClamp.zw)) * uCenterWeight;\n    for (int i = 0; i < 3; ++i) {\n        if (i >= uTapCount) break;\n        vec2 d = uTaps[i].x * uStep;\n        color += (texture2D(uTexture, clamp(vTexCoord + d, uClamp.xy, uClamp.zw))\n                + texture2D(uTexture, clamp(vTexCoord - d, uClamp.xy, uClamp.zw))) * uTaps[i].y;\n    }\n    gl_FragColor = color;\n}\n)GLSL\";\n        m_program = GlProgram::create(shaders::texture_vertex_shader, kSoftBlur);\n        if (m_program)\n            return true;\n    }\n    m_program = GlProgram::create(shaders::texture_vertex_shader, shaders::blur_fragment_shader);\n    return m_program != 0;\n}\n"
+        },
+        {
+          "old": "            sigma /= 2;\n            ++level;\n        }\n        while (levels.size() <= level) {\n            Texture *source = levels.back().get();\n            const base::Size half((source->size().width() + 1) / 2, (source->size().height() + 1) / 2);\n",
+          "new": "            sigma /= 2;\n            ++level;\n        }\n        if (m_software && size.width() >= 32 && size.height() >= 32) {\n            while (level < 2 && (size.width() >> (level + 1)) >= 8 && (size.height() >> (level + 1)) >= 8) {\n                sigma *= 0.5f;\n                ++level;\n            }\n            sigma = std::min(sigma, 2.0f);\n        }\n        while (levels.size() <= level) {\n            Texture *source = levels.back().get();\n            const base::Size half((source->size().width() + 1) / 2, (source->size().height() + 1) / 2);\n"
+        },
+        {
+          "old": "        Texture *source = levels[level].get();\n        const base::Size reduced = source->size();\n        // Truncated at three sigma, which is what the caller's margins allow for.\n        const int reach = int(std::ceil(3 * sigma));\n        const auto pass = [&](Texture *input, std::unique_ptr<Texture> &output, float stepX,\n                              float stepY) {\n            return renderer.renderToTexture(output, base::Rect(base::Point(), reduced), [&] {\n",
+          "new": "        Texture *source = levels[level].get();\n        const base::Size reduced = source->size();\n        // Truncated at three sigma, which is what the caller's margins allow for.\n        const int reach = m_software ? std::min(5, int(std::ceil(3 * sigma))) : int(std::ceil(3 * sigma));\n        const auto pass = [&](Texture *input, std::unique_ptr<Texture> &output, float stepX,\n                              float stepY) {\n            return renderer.renderToTexture(output, base::Rect(base::Point(), reduced), [&] {\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/render/drop_shadow.h",
+      "before_sha256": "4045c9463b0fcbeb9c54b14261a2755ef3f0889cc11e9f728b2b82d309598a6e",
+      "after_sha256": "e8b9c9f7e4d55ba4fe15c9d5b532b2eb7506fd782a90acb4b0ef13869eae7301",
+      "hunks": [
+        {
+          "old": "class DropShadow\n{\npublic:\n    bool initialize();\n\n    // Needs a raster scale of 1, so logical units are image pixels, and no\n    // rounded clip set.\n",
+          "new": "class DropShadow\n{\npublic:\n    bool initialize(bool software = false);\n\n    // Needs a raster scale of 1, so logical units are image pixels, and no\n    // rounded clip set.\n"
+        },
+        {
+          "old": "              const base::PointF &extent = {1, 1}) const;\n\n    GlProgram m_program;\n};\n\n} // namespace cutefish::render\n",
+          "new": "              const base::PointF &extent = {1, 1}) const;\n\n    GlProgram m_program;\n    bool m_software = false;\n};\n\n} // namespace cutefish::render\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/render/egl_context.cpp",
+      "before_sha256": "a9b51d026cc4017b56473f39f96e24ef285f7e16e0e288d5b5e3f8f7d711973f",
+      "after_sha256": "215c97657c2ba6ebc3096de3605a4b7ad469ce867ce2298a93aee9406aa6fd8f",
+      "hunks": [
+        {
+          "old": "// found in the LICENSE file.\n\n#include \"render/egl_context.h\"\n\n#include <EGL/eglext.h>\n#include <GLES3/gl3.h>\n",
+          "new": "// found in the LICENSE file.\n\n#include \"render/egl_context.h\"\n\n#include <cstdlib>\n#include <unistd.h>\n\n#include <EGL/eglext.h>\n#include <GLES3/gl3.h>\n"
+        },
+        {
+          "old": "\nstd::shared_ptr<EglContext> EglContext::createSurfaceless(int alphaSize)\n{\n    auto context = std::shared_ptr<EglContext>(new EglContext);\n    if (!context->initialize(\n                eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr),\n                0, alphaSize)\n        || !context->makeCurrent())\n        return nullptr;\n    return context;\n}\n\n",
+          "new": "\nstd::shared_ptr<EglContext> EglContext::createSurfaceless(int alphaSize)\n{\n    if (!std::getenv(\"AKAOS_ALLOW_SOFTWARE_EGL\")\n        && ::access(\"/dev/dri/renderD128\", F_OK) != 0) {\n        auto context = std::shared_ptr<EglContext>(new EglContext);\n        context->m_glesRenderer = \"softpipe\";\n        context->m_glesVersion = \"software\";\n        return context;\n    }\n    auto context = std::shared_ptr<EglContext>(new EglContext);\n    if (!context->initialize(\n                eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr),\n                0, alphaSize)) {\n        CF_WARNING(cfRender).printf(\"EglContext::createSurfaceless initialize failed (err=0x%x)\", eglGetError());\n        return nullptr;\n    }\n    if (!context->makeCurrent()) {\n        CF_WARNING(cfRender).printf(\"EglContext::createSurfaceless makeCurrent failed (err=0x%x)\", eglGetError());\n        return nullptr;\n    }\n    return context;\n}\n\n"
+        },
+        {
+          "old": "            break;\n        }\n    }\n    if (!m_config)\n        return false;\n    const EGLint contextAttributes[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};\n    m_context = eglCreateContext(m_display, m_config, EGL_NO_CONTEXT, contextAttributes);\n    if (m_context == EGL_NO_CONTEXT)\n        return false;\n    m_extensions = eglString(m_display, EGL_EXTENSIONS);\n    m_eglVendor = eglString(m_display, EGL_VENDOR);\n    m_eglVersion = eglString(m_display, EGL_VERSION);\n",
+          "new": "            break;\n        }\n    }\n    if (!m_config) {\n        CF_WARNING(cfRender).printf(\"EglContext::initialize no matching EGLConfig (count=%d alpha=%d)\", count, alphaSize);\n        return false;\n    }\n    const EGLint contextAttributes[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};\n    m_context = eglCreateContext(m_display, m_config, EGL_NO_CONTEXT, contextAttributes);\n    if (m_context == EGL_NO_CONTEXT) {\n        CF_WARNING(cfRender).printf(\"EglContext::initialize eglCreateContext failed (err=0x%x)\", eglGetError());\n        return false;\n    }\n    m_extensions = eglString(m_display, EGL_EXTENSIONS);\n    m_eglVendor = eglString(m_display, EGL_VENDOR);\n    m_eglVersion = eglString(m_display, EGL_VERSION);\n"
+        },
+        {
+          "old": "\nbool EglContext::makeCurrent(EGLSurface surface)\n{\n    if (surface == EGL_NO_SURFACE && !supports(\"EGL_KHR_surfaceless_context\")) {\n        if (!m_retirementTarget)\n            m_retirementTarget = EglRenderTarget::createPbuffer(m_display, m_config, {1, 1});\n",
+          "new": "\nbool EglContext::makeCurrent(EGLSurface surface)\n{\n    if (m_display == EGL_NO_DISPLAY)\n        return true;\n    if (surface == EGL_NO_SURFACE && !supports(\"EGL_KHR_surfaceless_context\")) {\n        if (!m_retirementTarget)\n            m_retirementTarget = EglRenderTarget::createPbuffer(m_display, m_config, {1, 1});\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/render/egl_render_target.cpp",
+      "before_sha256": "4d5b5f97e88d6c638d456a543d854875707c00167c77f08531700aebe6c9dec0",
+      "after_sha256": "5966bc12ea54d32d9f9206dbe694fa77693bcdc1d2a93add7ca557732e156e0e",
+      "hunks": [
+        {
+          "old": "    , m_gbmSurface(gbmSurface)\n    , m_size(size)\n{\n    const char *list = eglQueryString(display, EGL_EXTENSIONS);\n    const std::string_view names = list ? list : \"\";\n    const bool partialUpdate = hasExtension(names, \"EGL_KHR_partial_update\");\n",
+          "new": "    , m_gbmSurface(gbmSurface)\n    , m_size(size)\n{\n    if (display == EGL_NO_DISPLAY)\n        return;\n    const char *list = eglQueryString(display, EGL_EXTENSIONS);\n    const std::string_view names = list ? list : \"\";\n    const bool partialUpdate = hasExtension(names, \"EGL_KHR_partial_update\");\n"
+        },
+        {
+          "old": "{\n    if (m_surface != EGL_NO_SURFACE)\n        eglDestroySurface(m_display, m_surface);\n}\n\nstd::unique_ptr<EglRenderTarget> EglRenderTarget::createPbuffer(EGLDisplay display,\n",
+          "new": "{\n    if (m_surface != EGL_NO_SURFACE)\n        eglDestroySurface(m_display, m_surface);\n}\n\nstd::unique_ptr<EglRenderTarget> EglRenderTarget::createSoftware(const base::Size &size)\n{\n    if (size.isEmpty())\n        return nullptr;\n    auto target = std::make_unique<EglRenderTarget>(EGL_NO_DISPLAY, EGL_NO_SURFACE, nullptr, size);\n    target->m_cpuBitmap = ui::Bitmap(size, ui::Bitmap::Format::Argb32Premultiplied);\n    if (target->m_cpuBitmap.isNull())\n        return nullptr;\n    target->m_cpuBitmap.fill(0xff000000U);\n    return target;\n}\n\nstd::unique_ptr<EglRenderTarget> EglRenderTarget::createPbuffer(EGLDisplay display,\n"
+        },
+        {
+          "old": "    }\n    m_damageContext = context;\n    EGLint age = 0;\n    if (m_bufferAge && !eglQuerySurface(m_display, eglSurface(), EGL_BUFFER_AGE_EXT, &age))\n        age = 0;\n    m_frameDamage = physicalDamage(damage, context, size());\n    if (!m_damageValid) {\n",
+          "new": "    }\n    m_damageContext = context;\n    EGLint age = 0;\n    if (isSoftware())\n        age = m_damageValid ? 1 : 0;\n    else if (m_bufferAge && !eglQuerySurface(m_display, eglSurface(), EGL_BUFFER_AGE_EXT, &age))\n        age = 0;\n    m_frameDamage = physicalDamage(damage, context, size());\n    if (!m_damageValid) {\n"
+        },
+        {
+          "old": "\nbool EglRenderTarget::swap(EglSwapState &state)\n{\n    glFlush();\n    bool ok = false;\n    if (m_damagePrepared && m_swapBuffersWithDamage && state.damageEnabled()) {\n",
+          "new": "\nbool EglRenderTarget::swap(EglSwapState &state)\n{\n    if (isSoftware()) {\n        m_damageHistory.presented(m_damagePrepared ? m_frameDamage : base::Rect(base::Point(), size()));\n        m_damageValid = true;\n        return true;\n    }\n    glFlush();\n    bool ok = false;\n    if (m_damagePrepared && m_swapBuffersWithDamage && state.damageEnabled()) {\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/render/egl_render_target.h",
+      "before_sha256": "e97490eb7db49f8d9f88fb353a7db70cd25a7f6cd4b056286ede041f9da66abd",
+      "after_sha256": "2989068acc23f5d3bf71cccabd13e24d74a30c56475b02b85248c78fc1ea6e38",
+      "hunks": [
+        {
+          "old": "#include <EGL/egl.h>\n#include <EGL/eglext.h>\n#include \"base/region.h\"\nstruct gbm_surface;\n\nnamespace cutefish::render {\n",
+          "new": "#include <EGL/egl.h>\n#include <EGL/eglext.h>\n#include \"base/region.h\"\n#include \"ui/bitmap.h\"\nstruct gbm_surface;\n\nnamespace cutefish::render {\n"
+        },
+        {
+          "old": "                                                   gbm_surface *surface, const base::Size &size);\n    static std::unique_ptr<EglRenderTarget> createPbuffer(EGLDisplay display, EGLConfig config,\n                                                          const base::Size &size);\n\n    void beginFrame() { m_damagePrepared = false; }\n\n",
+          "new": "                                                   gbm_surface *surface, const base::Size &size);\n    static std::unique_ptr<EglRenderTarget> createPbuffer(EGLDisplay display, EGLConfig config,\n                                                          const base::Size &size);\n    static std::unique_ptr<EglRenderTarget> createSoftware(const base::Size &size);\n\n    bool isSoftware() const { return !m_cpuBitmap.isNull(); }\n    ui::Bitmap &cpuBitmap() { return m_cpuBitmap; }\n    const ui::Bitmap &cpuBitmap() const { return m_cpuBitmap; }\n\n    void beginFrame() { m_damagePrepared = false; }\n\n"
+        },
+        {
+          "old": "    EGLSurface m_surface = EGL_NO_SURFACE;\n    gbm_surface *m_gbmSurface = nullptr;\n    base::Size m_size;\n    // Resolved once: the extension string does not change for a display.\n    bool m_bufferAge = false;\n    PFNEGLSETDAMAGEREGIONKHRPROC m_setDamageRegion = nullptr;\n",
+          "new": "    EGLSurface m_surface = EGL_NO_SURFACE;\n    gbm_surface *m_gbmSurface = nullptr;\n    base::Size m_size;\n    ui::Bitmap m_cpuBitmap;\n    // Resolved once: the extension string does not change for a display.\n    bool m_bufferAge = false;\n    PFNEGLSETDAMAGEREGIONKHRPROC m_setDamageRegion = nullptr;\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/render/egl_renderer.cpp",
+      "before_sha256": "cf695bce4066bc402651ef1a4500f8e757f6a4f15a94a9fee3c1fbb9c2cfd300",
+      "after_sha256": "f08894e62cd4995a73feac3d902b796b881fd88e55c46a455ea97fbd26eba52d",
+      "hunks": [
+        {
+          "old": "// found in the LICENSE file.\n\n#include \"render/egl_renderer.h\"\n\n#include <GLES3/gl3.h>\n// Extension declarations require the core GL types first.\n",
+          "new": "// found in the LICENSE file.\n\n#include \"render/egl_renderer.h\"\n#include \"render/shape_mask.h\"\n#include <cstring>\n\n#include <GLES3/gl3.h>\n// Extension declarations require the core GL types first.\n"
+        },
+        {
+          "old": "\nnamespace cutefish::render {\n\nEglRenderer::EglRenderer(std::shared_ptr<EglContext> context, gbm_device *device)\n    : m_context(std::move(context))\n    , m_fences(*m_context)\n",
+          "new": "\nnamespace cutefish::render {\n\nnamespace {\n\nclass SoftwareTexture final : public Texture\n{\npublic:\n    SoftwareTexture(ui::Bitmap bmp, PixelFormat fmt)\n        : bitmap(std::move(bmp))\n        , m_format(fmt)\n    {\n    }\n\n    base::Size size() const override { return bitmap.size(); }\n    PixelFormat format() const override { return m_format; }\n\n    ui::Bitmap bitmap;\n\nprivate:\n    PixelFormat m_format;\n};\n\nclass SoftwarePendingImage final : public PendingImage\n{\npublic:\n    explicit SoftwarePendingImage(ui::Bitmap bmp)\n        : m_bitmap(std::move(bmp))\n    {\n    }\n\n    ui::Bitmap take() override { return std::move(m_bitmap); }\n\nprivate:\n    ui::Bitmap m_bitmap;\n};\n\nvoid forceBitmapOpaque(ui::Bitmap &bitmap)\n{\n    const int w = bitmap.width();\n    const int h = bitmap.height();\n    for (int y = 0; y < h; ++y) {\n        uint8_t *row = bitmap.scanLine(y);\n        for (int x = 0; x < w; ++x)\n            row[x * 4 + 3] = 0xff;\n    }\n}\n\nui::Bitmap bitmapFromPixels(const base::Size &size, const uint8_t *pixels,\n                            int stride, PixelFormat format)\n{\n    if (size.isEmpty() || !pixels || stride < size.width() * 4)\n        return {};\n    ui::Bitmap bmp = pixelFormatIsBgr(format)\n            ? ui::Bitmap::copyOf(pixels, size.width(), size.height(), stride,\n                                 ui::Bitmap::Format::Argb32Premultiplied)\n            : ui::Bitmap::wrap(const_cast<uint8_t *>(pixels), size.width(), size.height(),\n                               stride, ui::Bitmap::Format::Rgba8888Premultiplied)\n                      .converted(ui::Bitmap::Format::Argb32Premultiplied);\n    if (!bmp.isNull() && !pixelFormatHasAlpha(format))\n        forceBitmapOpaque(bmp);\n    return bmp;\n}\n\n} // namespace\n\nEglRenderer::EglRenderer(std::shared_ptr<EglContext> context, gbm_device *device)\n    : m_context(std::move(context))\n    , m_fences(*m_context)\n"
+        },
+        {
+          "old": "    , m_pass(m_context)\n    , m_device(device)\n{\n}\n\nEglRenderer::~EglRenderer()\n{\n    if (!m_colorProgram && !m_textureProgram && !m_externalProgram && !m_backdrop\n        && !m_dropShadow && !textureCacheSize())\n        return;\n",
+          "new": "    , m_pass(m_context)\n    , m_device(device)\n{\n    if (!m_device && m_context) {\n        const std::string &r = m_context->renderer();\n        if (r.find(\"softpipe\") != std::string::npos ||\n            r.find(\"llvmpipe\") != std::string::npos ||\n            r.find(\"swrast\") != std::string::npos) {\n            m_software = true;\n            CF_INFO(cfRender) << \"Using Skia CPU SoftwareRenderer for akaOS framebuffer\";\n        }\n    }\n}\n\nEglRenderer::~EglRenderer()\n{\n    if (m_software) {\n        m_swPasses.clear();\n        clearTextureCache();\n        return;\n    }\n    if (!m_colorProgram && !m_textureProgram && !m_externalProgram && !m_backdrop\n        && !m_dropShadow && !textureCacheSize())\n        return;\n"
+        },
+        {
+          "old": "    m_pass.releaseResources();\n    clearTextureCache();\n    m_colorProgram.reset();\n    m_textureProgram.reset();\n    m_externalProgram.reset();\n}\n\nstd::unique_ptr<EglRenderer> EglRenderer::create(gbm_device *device, uint32_t format)\n{\n    auto context = EglContext::create(device, format);\n    if (!context)\n        return nullptr;\n    return std::unique_ptr<EglRenderer>(new EglRenderer(std::move(context), device));\n",
+          "new": "    m_pass.releaseResources();\n    clearTextureCache();\n    m_colorProgram.reset();\n    m_plainColorProgram.reset();\n    m_textureProgram.reset();\n    m_plainTextureProgram.reset();\n    m_externalProgram.reset();\n}\n\nstd::unique_ptr<EglRenderer> EglRenderer::create(gbm_device *device, uint32_t format)\n{\n    auto context = device ? EglContext::create(device, format) : EglContext::createSurfaceless(8);\n    if (!context)\n        return nullptr;\n    return std::unique_ptr<EglRenderer>(new EglRenderer(std::move(context), device));\n"
+        },
+        {
+          "old": "\nstd::unique_ptr<EglRenderTarget> EglRenderer::createTarget(gbm_surface *surface, const base::Size &size)\n{\n    auto target = EglRenderTarget::create(m_context->display(), m_context->config(), surface, size);\n    if (!target || !m_context->makeCurrent(target->eglSurface()))\n        return nullptr;\n    if (!m_colorProgram && !initPrograms()) {\n        m_context->makeCurrent(m_lastTarget ? m_lastTarget->eglSurface() : EGL_NO_SURFACE);\n        return nullptr;\n    }\n    m_lastTarget = target.get();\n    eglSwapInterval(m_context->display(), 1);\n    return target;\n}\n\n",
+          "new": "\nstd::unique_ptr<EglRenderTarget> EglRenderer::createTarget(gbm_surface *surface, const base::Size &size)\n{\n    if (m_software) {\n        auto target = EglRenderTarget::createSoftware(size);\n        if (target)\n            m_lastTarget = target.get();\n        return target;\n    }\n    auto target = surface\n            ? EglRenderTarget::create(m_context->display(), m_context->config(), surface, size)\n            : EglRenderTarget::createPbuffer(m_context->display(), m_context->config(), size);\n    if (!target || !m_context->makeCurrent(target->eglSurface()))\n        return nullptr;\n    if (!m_colorProgram && !initPrograms()) {\n        CF_WARNING(cfRender) << \"EglRenderer::createTarget initPrograms failed\";\n        m_context->makeCurrent(m_lastTarget ? m_lastTarget->eglSurface() : EGL_NO_SURFACE);\n        return nullptr;\n    }\n    m_lastTarget = target.get();\n    if (surface)\n        eglSwapInterval(m_context->display(), 1);\n    return target;\n}\n\n"
+        },
+        {
+          "old": "                << \"GL_OES_EGL_image_external is unavailable; DMA-BUF buffers cannot be composited\";\n    // A driver that cannot build blur and glass still gets a desktop without\n    // them.\n    auto backdrop = std::make_unique<BackdropFilter>(m_context);\n    if (backdrop->initialize(backdropOverride))\n        m_backdrop = std::move(backdrop);\n    else\n        CF_WARNING(cfRender) << \"Blur and glass shaders are unavailable; drawing without them\";\n    auto dropShadow = std::make_unique<DropShadow>();\n    if (dropShadow->initialize())\n        m_dropShadow = std::move(dropShadow);\n    else\n        CF_WARNING(cfRender) << \"The shadow shader is unavailable; drawing without shadows\";\n    m_colorProgram = std::move(color);\n    m_textureProgram = std::move(texture);\n    m_externalProgram = std::move(external);\n    // A deleted program's name can come back on a new one.\n    m_clipUniforms.clear();\n    m_colorUniform = m_colorProgram.uniform(\"uColor\");\n    resolveTextureUniforms(m_textureUniforms, m_textureProgram);\n    if (m_externalProgram)\n        resolveTextureUniforms(m_externalUniforms, m_externalProgram);\n    return true;\n",
+          "new": "                << \"GL_OES_EGL_image_external is unavailable; DMA-BUF buffers cannot be composited\";\n    // A driver that cannot build blur and glass still gets a desktop without\n    // them.\n    const std::string &glRenderer = m_context->renderer();\n    const bool softwareGl = glRenderer.find(\"softpipe\") != std::string::npos\n            || glRenderer.find(\"llvmpipe\") != std::string::npos\n            || glRenderer.find(\"swrast\") != std::string::npos;\n    auto backdrop = std::make_unique<BackdropFilter>(m_context);\n    if (backdrop->initialize(backdropOverride, softwareGl))\n        m_backdrop = std::move(backdrop);\n    else\n        CF_WARNING(cfRender) << \"Blur and glass shaders are unavailable; drawing without them\";\n    auto dropShadow = std::make_unique<DropShadow>();\n    if (dropShadow->initialize(softwareGl))\n        m_dropShadow = std::move(dropShadow);\n    else\n        CF_WARNING(cfRender) << \"The shadow shader is unavailable; drawing without shadows\";\n    if (!fragmentOverride) {\n        const auto plainFragment = [](const char *body) {\n            return fragmentPrecisionDefines() + shaders::clipped_precision + body + \"\\nvoid main() { shade(); }\\n\";\n        };\n        m_plainColorProgram = GlProgram::create(shaders::color_vertex_shader,\n                                                plainFragment(shaders::color_fragment_shader).c_str());\n        m_plainTextureProgram = GlProgram::create(shaders::texture_vertex_shader,\n                                                  plainFragment(shaders::texture_fragment_shader).c_str());\n    }\n    m_colorProgram = std::move(color);\n    m_textureProgram = std::move(texture);\n    m_externalProgram = std::move(external);\n    // A deleted program's name can come back on a new one.\n    m_clipUniforms.clear();\n    m_colorUniform = m_colorProgram.uniform(\"uColor\");\n    m_plainColorUniform = m_plainColorProgram ? m_plainColorProgram.uniform(\"uColor\") : -1;\n    resolveTextureUniforms(m_textureUniforms, m_textureProgram);\n    if (m_plainTextureProgram)\n        resolveTextureUniforms(m_plainTextureUniforms, m_plainTextureProgram);\n    if (m_externalProgram)\n        resolveTextureUniforms(m_externalUniforms, m_externalProgram);\n    return true;\n"
+        },
+        {
+          "old": "    return m_clipUniforms.back();\n}\n\nbool EglRenderer::makeCurrent(EglRenderTarget *target)\n{\n    if (!target || !m_context->makeCurrent(target->eglSurface()))\n        return false;\n    m_lastTarget = target;\n",
+          "new": "    return m_clipUniforms.back();\n}\n\nvoid EglRenderer::applySoftwareClips(ui::BitmapPainter &painter, const SoftwarePass &pass,\n                                       const base::AffineTransform &extra) const\n{\n    painter.setAntialiasing(true);\n    const base::AffineTransform xform =\n            base::AffineTransform::fromTranslate(-pass.offset.x(), -pass.offset.y())\n            * base::AffineTransform::fromScale(pass.scale, pass.scale);\n    painter.setTransform(xform);\n    if (paintClip && !paintClip->isEmpty())\n        painter.clipRect(base::RectF(*paintClip));\n    for (const RoundedShape &shape : m_roundedClips) {\n        if (shape.radius <= 0) {\n            painter.clipRect(shape.bounds);\n        } else {\n            ui::Path p;\n            p.addRoundedRect({shape.bounds.x(), shape.bounds.y(), shape.bounds.width(), shape.bounds.height()},\n                             shape.radius * shape.radiusScale.width(),\n                             shape.radius * shape.radiusScale.height());\n            painter.clipPath(p);\n        }\n    }\n    if (!extra.isIdentity())\n        painter.setTransform(extra * xform);\n}\n\nbool EglRenderer::makeCurrent(EglRenderTarget *target)\n{\n    if (m_software) {\n        if (!target)\n            return false;\n        m_lastTarget = target;\n        return true;\n    }\n    if (!target || !m_context->makeCurrent(target->eglSurface()))\n        return false;\n    m_lastTarget = target;\n"
+        },
+        {
+          "old": "\nbool EglRenderer::makeContextCurrent()\n{\n    if (m_current)\n        return true;\n    if (m_lastTarget)\n",
+          "new": "\nbool EglRenderer::makeContextCurrent()\n{\n    if (m_software)\n        return true;\n    if (m_current)\n        return true;\n    if (m_lastTarget)\n"
+        },
+        {
+          "old": "\nvoid EglRenderer::releaseTarget(EglRenderTarget *target)\n{\n    if (!target || target != m_lastTarget)\n        return;\n    if (!makeCurrent(target))\n",
+          "new": "\nvoid EglRenderer::releaseTarget(EglRenderTarget *target)\n{\n    if (m_software) {\n        if (!target || target != m_lastTarget)\n            return;\n        m_swPasses.clear();\n        if (target == m_lastSoftwareTarget)\n            m_lastSoftwareTarget = nullptr;\n        clearTextureCache();\n        m_current = nullptr;\n        m_lastTarget = nullptr;\n        return;\n    }\n    if (!target || target != m_lastTarget)\n        return;\n    if (!makeCurrent(target))\n"
+        },
+        {
+          "old": "\nvoid EglRenderer::waitFence(const SyncFence &fence)\n{\n    m_fences.wait(fence, m_current != nullptr, kFenceWaitMs);\n}\n\nSyncFence EglRenderer::createReleaseFence()\n{\n    return m_fences.release(m_current != nullptr);\n}\n\nGpuTimer::Mark EglRenderer::markDrawn()\n{\n    return m_current ? m_timer.mark() : GpuTimer::Mark();\n}\n\nstd::optional<GpuTimer::Time> EglRenderer::drawnAt(const GpuTimer::Mark &mark)\n{\n    if (!mark.isValid() || !makeContextCurrent())\n        return std::nullopt;\n    return m_timer.reached(mark);\n}\n",
+          "new": "\nvoid EglRenderer::waitFence(const SyncFence &fence)\n{\n    if (m_software)\n        return;\n    m_fences.wait(fence, m_current != nullptr, kFenceWaitMs);\n}\n\nSyncFence EglRenderer::createReleaseFence()\n{\n    if (m_software)\n        return {};\n    return m_fences.release(m_current != nullptr);\n}\n\nGpuTimer::Mark EglRenderer::markDrawn()\n{\n    if (m_software)\n        return {};\n    return m_current ? m_timer.mark() : GpuTimer::Mark();\n}\n\nstd::optional<GpuTimer::Time> EglRenderer::drawnAt(const GpuTimer::Mark &mark)\n{\n    if (m_software || !mark.isValid() || !makeContextCurrent())\n        return std::nullopt;\n    return m_timer.reached(mark);\n}\n"
+        },
+        {
+          "old": "std::unique_ptr<Texture> EglRenderer::createTexture(const base::Size &size, const uint8_t *pixels,\n                                                    int stride, PixelFormat format)\n{\n    if (!makeContextCurrent())\n        return nullptr;\n    return m_upload.create(size, pixels, stride, format);\n",
+          "new": "std::unique_ptr<Texture> EglRenderer::createTexture(const base::Size &size, const uint8_t *pixels,\n                                                    int stride, PixelFormat format)\n{\n    if (m_software) {\n        ui::Bitmap bmp = bitmapFromPixels(size, pixels, stride, format);\n        if (bmp.isNull())\n            return nullptr;\n        return std::make_unique<SoftwareTexture>(std::move(bmp), format);\n    }\n    if (!makeContextCurrent())\n        return nullptr;\n    return m_upload.create(size, pixels, stride, format);\n"
+        },
+        {
+          "old": "bool EglRenderer::updateTexture(Texture *texture, const uint8_t *pixels, int stride,\n                                PixelFormat format)\n{\n    if (!makeContextCurrent())\n        return false;\n    return m_upload.update(texture, pixels, stride, format);\n",
+          "new": "bool EglRenderer::updateTexture(Texture *texture, const uint8_t *pixels, int stride,\n                                PixelFormat format)\n{\n    if (m_software) {\n        return updateTexture(texture, pixels, stride, format,\n                             texture ? base::Rect(base::Point(), texture->size()) : base::Rect());\n    }\n    if (!makeContextCurrent())\n        return false;\n    return m_upload.update(texture, pixels, stride, format);\n"
+        },
+        {
+          "old": "bool EglRenderer::updateTexture(Texture *texture, const uint8_t *pixels, int stride,\n                                PixelFormat format, const base::Region &damage)\n{\n    if (!makeContextCurrent())\n        return false;\n    return m_upload.update(texture, pixels, stride, format, damage);\n",
+          "new": "bool EglRenderer::updateTexture(Texture *texture, const uint8_t *pixels, int stride,\n                                PixelFormat format, const base::Region &damage)\n{\n    if (m_software) {\n        auto *sw = dynamic_cast<SoftwareTexture *>(texture);\n        if (!sw || !pixels || sw->format() != format || stride < sw->size().width() * 4)\n            return false;\n        const base::Region changed = damage.intersected(base::Rect(base::Point(), sw->size()));\n        if (changed.isEmpty())\n            return true;\n        const base::Rect box = changed.boundingRect();\n        const uint8_t *srcBase = pixels + size_t(box.y()) * stride + size_t(box.x()) * 4U;\n        ui::Bitmap patch = bitmapFromPixels(box.size(), srcBase, stride, format);\n        if (patch.isNull())\n            return false;\n        const size_t rowBytes = size_t(box.width()) * 4U;\n        for (int y = 0; y < box.height(); ++y) {\n            std::memcpy(sw->bitmap.scanLine(box.y() + y) + size_t(box.x()) * 4U,\n                        patch.constScanLine(y), rowBytes);\n        }\n        return true;\n    }\n    if (!makeContextCurrent())\n        return false;\n    return m_upload.update(texture, pixels, stride, format, damage);\n"
+        },
+        {
+          "old": "\nstd::shared_ptr<Texture> EglRenderer::importDmaBuf(const DmaBufAttributes &attributes)\n{\n    if (!makeContextCurrent() || !m_externalProgram)\n        return nullptr;\n    return m_importer.import(attributes);\n}\n",
+          "new": "\nstd::shared_ptr<Texture> EglRenderer::importDmaBuf(const DmaBufAttributes &attributes)\n{\n    if (m_software || !makeContextCurrent() || !m_externalProgram)\n        return nullptr;\n    return m_importer.import(attributes);\n}\n"
+        },
+        {
+          "old": "{\n    if (!m_current || m_pass.viewport().isEmpty())\n        return {};\n    return m_pass.capture(*this, m_current->size(), paint);\n}\n\n",
+          "new": "{\n    if (!m_current || m_pass.viewport().isEmpty())\n        return {};\n    if (m_software)\n        return renderToImage(m_current->size(), paint);\n    return m_pass.capture(*this, m_current->size(), paint);\n}\n\n"
+        },
+        {
+          "old": "        return {};\n    ScopedValue clips(m_roundedClips);\n    m_roundedClips.clear();\n    return m_pass.captureImage(*this, context, size, paint);\n}\n\n",
+          "new": "        return {};\n    ScopedValue clips(m_roundedClips);\n    m_roundedClips.clear();\n    if (m_software) {\n        const OutputRenderContext savedCtx = outputContext();\n        Renderer::setOutputContext(context);\n        ui::Bitmap out = renderToImage(size, paint);\n        Renderer::setOutputContext(savedCtx);\n        return out;\n    }\n    return m_pass.captureImage(*this, context, size, paint);\n}\n\n"
+        },
+        {
+          "old": "{\n    if (!m_current || m_pass.viewport().isEmpty())\n        return nullptr;\n    return m_pass.readBack(*this, outputContext(), m_current->size(), paint);\n}\n\n",
+          "new": "{\n    if (!m_current || m_pass.viewport().isEmpty())\n        return nullptr;\n    if (m_software)\n        return std::make_shared<SoftwarePendingImage>(captureFrame(paint));\n    return m_pass.readBack(*this, outputContext(), m_current->size(), paint);\n}\n\n"
+        },
+        {
+          "old": "{\n    if (!m_current)\n        return nullptr;\n    ScopedValue clips(m_roundedClips);\n    m_roundedClips.clear();\n    return m_pass.readBack(*this, context, size, paint);\n",
+          "new": "{\n    if (!m_current)\n        return nullptr;\n    if (m_software)\n        return std::make_shared<SoftwarePendingImage>(captureImage(context, size, paint));\n    ScopedValue clips(m_roundedClips);\n    m_roundedClips.clear();\n    return m_pass.readBack(*this, context, size, paint);\n"
+        },
+        {
+          "old": "\nbool EglRenderer::copyOutputFrame(const base::Size &size)\n{\n    if (!m_current || !capturing || size != m_current->size()\n        || !m_context->glVersion().starts_with(\"OpenGL ES 3\"))\n        return false;\n    GLint destination = 0;\n",
+          "new": "\nbool EglRenderer::copyOutputFrame(const base::Size &size)\n{\n    if (m_software || !m_current || !capturing || size != m_current->size()\n        || !m_context->glVersion().starts_with(\"OpenGL ES 3\"))\n        return false;\n    GLint destination = 0;\n"
+        },
+        {
+          "old": "        return {};\n    ScopedValue clips(m_roundedClips);\n    m_roundedClips.clear();\n    return m_pass.renderToImage(*this, size, paint);\n}\n\n",
+          "new": "        return {};\n    ScopedValue clips(m_roundedClips);\n    m_roundedClips.clear();\n    if (m_software) {\n        if (size.isEmpty())\n            return {};\n        ui::Bitmap out(size, ui::Bitmap::Format::Argb32Premultiplied);\n        if (out.isNull())\n            return {};\n        out.fill(0);\n        const auto savedClip = std::exchange(paintClip, std::nullopt);\n        const auto savedSub = std::exchange(presentationSubmission, nullptr);\n        const auto savedScope = std::exchange(backdropScope, 0);\n        auto pass = std::make_unique<SoftwarePass>();\n        pass->bitmap = &out;\n        pass->painter = std::make_unique<ui::BitmapPainter>(out);\n        pass->offset = m_pass.offset();\n        pass->scale = rasterScale();\n        m_swPasses.push_back(std::move(pass));\n        paint();\n        m_swPasses.pop_back();\n        paintClip = savedClip;\n        presentationSubmission = savedSub;\n        backdropScope = savedScope;\n        return out;\n    }\n    return m_pass.renderToImage(*this, size, paint);\n}\n\n"
+        },
+        {
+          "old": "{\n    if (!m_current)\n        return false;\n    return m_pass.render(*this, texture, bounds, paint, repaint);\n}\n\n",
+          "new": "{\n    if (!m_current)\n        return false;\n    if (m_software) {\n        if (bounds.isEmpty())\n            return false;\n        const base::Size pxSize(std::max(1, base::roundToInt(bounds.width() * rasterScale())),\n                                std::max(1, base::roundToInt(bounds.height() * rasterScale())));\n        auto *sw = dynamic_cast<SoftwareTexture *>(texture.get());\n        const bool fresh = !sw || sw->size() != pxSize;\n        if (fresh) {\n            ui::Bitmap bmp(pxSize, ui::Bitmap::Format::Argb32Premultiplied);\n            if (bmp.isNull())\n                return false;\n            bmp.fill(0);\n            texture = std::make_unique<SoftwareTexture>(std::move(bmp), PixelFormat::Bgra8888);\n            sw = static_cast<SoftwareTexture *>(texture.get());\n        }\n        const base::Size prevViewport = m_pass.viewport();\n        const base::PointF prevOffset = m_pass.offset();\n        const auto savedSub = std::exchange(presentationSubmission, nullptr);\n        const auto savedScope = std::exchange(backdropScope, 0);\n        const auto savedClip = std::exchange(\n                paintClip,\n                (!fresh && !repaint.isEmpty())\n                        ? bounds.intersected(repaint.adjusted(-1, -1, 1, 1))\n                        : bounds);\n        m_pass.setGeometry(pxSize, bounds.topLeft());\n        auto pass = std::make_unique<SoftwarePass>();\n        pass->bitmap = &sw->bitmap;\n        pass->painter = std::make_unique<ui::BitmapPainter>(sw->bitmap);\n        pass->offset = bounds.topLeft();\n        pass->scale = rasterScale();\n        m_swPasses.push_back(std::move(pass));\n        if (!fresh)\n            clear({0, 0, 0, 0});\n        paint();\n        m_swPasses.pop_back();\n        m_pass.setGeometry(prevViewport, prevOffset);\n        paintClip = savedClip;\n        presentationSubmission = savedSub;\n        backdropScope = savedScope;\n        return true;\n    }\n    return m_pass.render(*this, texture, bounds, paint, repaint);\n}\n\n"
+        },
+        {
+          "old": "                                                   const std::vector<ShadowLobe> &lobes,\n                                                   const std::function<void()> &paintCaster)\n{\n    if (!m_current || !m_dropShadow)\n        return nullptr;\n    // A clip of the node being painted would cut into the caster.\n",
+          "new": "                                                   const std::vector<ShadowLobe> &lobes,\n                                                   const std::function<void()> &paintCaster)\n{\n    if (m_software) {\n        if (!m_current || size.isEmpty())\n            return nullptr;\n        ScopedValue clips(m_roundedClips);\n        m_roundedClips.clear();\n        const double scale = rasterScale();\n        setRasterScale(1);\n        std::unique_ptr<Texture> caster;\n        if (!renderToTexture(caster, base::Rect(base::Point(), size), paintCaster)) {\n            setRasterScale(scale);\n            return nullptr;\n        }\n        setRasterScale(scale);\n        auto *casterSw = static_cast<SoftwareTexture *>(caster.get());\n        ui::Bitmap out(size, ui::Bitmap::Format::Argb32Premultiplied);\n        if (out.isNull())\n            return nullptr;\n        out.fill(0);\n        const int dw = std::max(1, size.width() / 8);\n        const int dh = std::max(1, size.height() / 8);\n        const ui::Bitmap soft = casterSw->bitmap.scaled({dw, dh}, false);\n        ui::BitmapPainter p(out);\n        p.setAntialiasing(false);\n        for (const ShadowLobe &lobe : lobes) {\n            if (lobe.opacity <= 0)\n                continue;\n            p.save();\n            p.setOpacity(std::clamp(double(lobe.opacity), 0.0, 1.0));\n            p.drawBitmap(base::RectF(base::PointF(lobe.offset), base::SizeF(size)), soft, true);\n            p.restore();\n        }\n        return std::make_unique<SoftwareTexture>(std::move(out), PixelFormat::Bgra8888);\n    }\n    if (!m_current || !m_dropShadow)\n        return nullptr;\n    // A clip of the node being painted would cut into the caster.\n"
+        },
+        {
+          "old": "\nvoid EglRenderer::enableTrilinearFiltering(Texture *texture)\n{\n    if (m_current)\n        m_pass.generateMipmaps(texture);\n}\n\nvoid EglRenderer::limitMipmapLevel(Texture *texture, int level)\n{\n    if (m_current)\n        m_pass.limitMipmapLevel(texture, level);\n}\n\n",
+          "new": "\nvoid EglRenderer::enableTrilinearFiltering(Texture *texture)\n{\n    if (!m_software && m_current)\n        m_pass.generateMipmaps(texture);\n}\n\nvoid EglRenderer::limitMipmapLevel(Texture *texture, int level)\n{\n    if (!m_software && m_current)\n        m_pass.limitMipmapLevel(texture, level);\n}\n\n"
+        },
+        {
+          "old": "{\n    if (!m_current)\n        return false;\n    const bool ok = m_current->swap(m_swapState);\n    ++m_framesEnded;\n    if (m_backdrop) {\n",
+          "new": "{\n    if (!m_current)\n        return false;\n    if (m_software) {\n        m_swPasses.clear();\n        const bool ok = m_current->swap(m_swapState);\n        m_lastSoftwareTarget = m_current;\n        ++m_framesEnded;\n        m_repaint.reset();\n        paintClip.reset();\n        m_current = nullptr;\n        return ok;\n    }\n    const bool ok = m_current->swap(m_swapState);\n    ++m_framesEnded;\n    if (m_backdrop) {\n"
+        },
+        {
+          "old": "{\n    if (!m_current || transform.isIdentity())\n        return;\n    GLint viewport[4];\n    glGetIntegerv(GL_VIEWPORT, viewport);\n    glViewport(0, 0, m_current->size().width(), m_current->size().height());\n",
+          "new": "{\n    if (!m_current || transform.isIdentity())\n        return;\n    if (m_software) {\n        if (m_swPasses.empty() || !m_swPasses.back()->bitmap)\n            return;\n        ui::Bitmap &bmp = *m_swPasses.back()->bitmap;\n        const int w = bmp.width();\n        const int h = bmp.height();\n        const float rGain = std::clamp(transform.red, 0.0f, 1.0f);\n        const float gGain = std::clamp(transform.green, 0.0f, 1.0f);\n        const float bGain = std::clamp(transform.blue, 0.0f, 1.0f);\n        for (int y = 0; y < h; ++y) {\n            uint8_t *row = bmp.scanLine(y);\n            for (int x = 0; x < w; ++x) {\n                row[x * 4 + 0] = uint8_t(row[x * 4 + 0] * bGain);\n                row[x * 4 + 1] = uint8_t(row[x * 4 + 1] * gGain);\n                row[x * 4 + 2] = uint8_t(row[x * 4 + 2] * rGain);\n            }\n        }\n        return;\n    }\n    GLint viewport[4];\n    glGetIntegerv(GL_VIEWPORT, viewport);\n    glViewport(0, 0, m_current->size().width(), m_current->size().height());\n"
+        },
+        {
+          "old": "\nvoid EglRenderer::cancelFrame()\n{\n    glDisable(GL_SCISSOR_TEST);\n    m_repaint.reset();\n    paintClip.reset();\n",
+          "new": "\nvoid EglRenderer::cancelFrame()\n{\n    if (m_software) {\n        m_swPasses.clear();\n        m_repaint.reset();\n        paintClip.reset();\n        if (m_current)\n            m_current->invalidate();\n        m_current = nullptr;\n        return;\n    }\n    glDisable(GL_SCISSOR_TEST);\n    m_repaint.reset();\n    paintClip.reset();\n"
+        },
+        {
+          "old": "            ? base::Rect(base::Point(), eglTarget->size())\n            : outputContext().nativeContentRect;\n    m_current->beginFrame();\n    GLint framebuffer = 0;\n    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);\n    m_frameFramebuffer = static_cast<unsigned int>(framebuffer);\n",
+          "new": "            ? base::Rect(base::Point(), eglTarget->size())\n            : outputContext().nativeContentRect;\n    m_current->beginFrame();\n    if (m_software) {\n        m_swPasses.clear();\n        m_pass.setGeometry(content.size(), outputContext().logicalViewport.topLeft());\n        auto pass = std::make_unique<SoftwarePass>();\n        pass->bitmap = &eglTarget->cpuBitmap();\n        pass->painter = std::make_unique<ui::BitmapPainter>(eglTarget->cpuBitmap());\n        pass->offset = outputContext().logicalViewport.topLeft();\n        pass->scale = rasterScale();\n        m_swPasses.push_back(std::move(pass));\n        m_repaint.reset();\n        paintClip.reset();\n        return true;\n    }\n    GLint framebuffer = 0;\n    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);\n    m_frameFramebuffer = static_cast<unsigned int>(framebuffer);\n"
+        },
+        {
+          "old": "{\n    m_repaint = repaint;\n    paintClip = logicalRepaint(repaint, outputContext(), m_current->size());\n    glEnable(GL_SCISSOR_TEST);\n    glScissor(repaint.x(), m_current->size().height() - repaint.y() - repaint.height(),\n              repaint.width(), repaint.height());\n",
+          "new": "{\n    m_repaint = repaint;\n    paintClip = logicalRepaint(repaint, outputContext(), m_current->size());\n    if (m_software)\n        return;\n    glEnable(GL_SCISSOR_TEST);\n    glScissor(repaint.x(), m_current->size().height() - repaint.y() - repaint.height(),\n              repaint.width(), repaint.height());\n"
+        },
+        {
+          "old": "\nvoid EglRenderer::clear(const Color &color)\n{\n    glClearColor(color.r, color.g, color.b, color.a);\n    glClear(GL_COLOR_BUFFER_BIT);\n}\n",
+          "new": "\nvoid EglRenderer::clear(const Color &color)\n{\n    if (m_software) {\n        if (m_swPasses.empty() || !m_swPasses.back()->painter)\n            return;\n        const auto &pass = *m_swPasses.back();\n        auto &painter = *pass.painter;\n        painter.save();\n        applySoftwareClips(painter, pass);\n        painter.setCompositionMode(ui::BitmapPainter::CompositionMode::Source);\n        painter.fill(toUiColor(color));\n        painter.restore();\n        return;\n    }\n    glClearColor(color.r, color.g, color.b, color.a);\n    glClear(GL_COLOR_BUFFER_BIT);\n}\n"
+        },
+        {
+          "old": "{\n    if (widthPx <= 0)\n        return;\n    m_outlineShape = shape;\n    m_outlineWidth = widthPx;\n    const double fringe = 0.5 / rasterScale();\n",
+          "new": "{\n    if (widthPx <= 0)\n        return;\n    if (m_software) {\n        if (m_swPasses.empty() || !m_swPasses.back()->painter || shape.bounds.isEmpty())\n            return;\n        const auto &pass = *m_swPasses.back();\n        auto &painter = *pass.painter;\n        const double w = widthPx / std::max(0.1, pass.scale);\n        const base::RectF r = shape.bounds.adjusted(w * 0.5, w * 0.5, -w * 0.5, -w * 0.5);\n        if (r.isEmpty())\n            return;\n        painter.save();\n        applySoftwareClips(painter, pass);\n        ui::Path p;\n        const double rx = std::max(0.0, shape.radius * shape.radiusScale.width() - w * 0.5);\n        const double ry = std::max(0.0, shape.radius * shape.radiusScale.height() - w * 0.5);\n        p.addRoundedRect({r.x(), r.y(), r.width(), r.height()}, rx, ry);\n        painter.strokePath(p, toUiColor(color), w);\n        painter.restore();\n        return;\n    }\n    m_outlineShape = shape;\n    m_outlineWidth = widthPx;\n    const double fringe = 0.5 / rasterScale();\n"
+        },
+        {
+          "old": "{\n    if (!m_current)\n        return;\n    assert(rects.size() <= 4);\n    float vertices[48] = {};\n    int count = 0;\n",
+          "new": "{\n    if (!m_current)\n        return;\n    if (m_software) {\n        if (m_swPasses.empty() || !m_swPasses.back()->painter)\n            return;\n        const auto &pass = *m_swPasses.back();\n        auto &painter = *pass.painter;\n        painter.save();\n        applySoftwareClips(painter, pass);\n        if (overwriteOpaque && color.a >= 1.0f && m_roundedClips.empty())\n            painter.setCompositionMode(ui::BitmapPainter::CompositionMode::Source);\n        const ui::Color uiColor = toUiColor(color);\n        for (const auto &rect : rects) {\n            if (!rect.isEmpty())\n                painter.fillRect(rect, uiColor);\n        }\n        painter.restore();\n        return;\n    }\n    assert(rects.size() <= 4);\n    float vertices[48] = {};\n    int count = 0;\n"
+        },
+        {
+          "old": "    if (!count)\n        return;\n\n    glUseProgram(m_colorProgram);\n    applyRoundedClip(m_colorProgram);\n    glUniform4f(m_colorUniform, color.r * color.a, color.g * color.a, color.b * color.a, color.a);\n    glVertexAttribPointer(GlProgram::kPositionAttribute, 2, GL_FLOAT, GL_FALSE, 0, vertices);\n    glEnableVertexAttribArray(GlProgram::kPositionAttribute);\n\n",
+          "new": "    if (!count)\n        return;\n\n    const bool plain = m_roundedClips.empty() && m_outlineWidth <= 0 && m_plainColorProgram;\n    const GlProgram &colorProg = plain ? m_plainColorProgram : m_colorProgram;\n    glUseProgram(colorProg);\n    if (!plain)\n        applyRoundedClip(colorProg);\n    glUniform4f(plain ? m_plainColorUniform : m_colorUniform,\n                color.r * color.a, color.g * color.a, color.b * color.a, color.a);\n    glVertexAttribPointer(GlProgram::kPositionAttribute, 2, GL_FLOAT, GL_FALSE, 0, vertices);\n    glEnableVertexAttribArray(GlProgram::kPositionAttribute);\n\n"
+        },
+        {
+          "old": "void EglRenderer::drawTextureMappedRects(Texture *texture, const std::vector<MappedRect> &rects,\n                                         float alpha)\n{\n    auto *glTexture = dynamic_cast<GlTexture *>(texture);\n    if (!m_current || !glTexture)\n        return;\n",
+          "new": "void EglRenderer::drawTextureMappedRects(Texture *texture, const std::vector<MappedRect> &rects,\n                                         float alpha)\n{\n    if (m_software) {\n        for (const MappedRect &rect : rects) {\n            if (!rect.target.isEmpty())\n                drawTextureMappedF(texture, rect.target, alpha, rect.mapping);\n        }\n        return;\n    }\n    auto *glTexture = dynamic_cast<GlTexture *>(texture);\n    if (!m_current || !glTexture)\n        return;\n"
+        },
+        {
+          "old": "void EglRenderer::drawTextureMappedF(Texture *texture, const base::RectF &target, float alpha,\n                                     const base::AffineTransform &mapping, const base::AffineTransform &geometry)\n{\n    auto *glTexture = dynamic_cast<GlTexture *>(texture);\n    if (!m_current || !glTexture || target.isEmpty())\n        return;\n",
+          "new": "void EglRenderer::drawTextureMappedF(Texture *texture, const base::RectF &target, float alpha,\n                                     const base::AffineTransform &mapping, const base::AffineTransform &geometry)\n{\n    if (m_software) {\n        auto *sw = dynamic_cast<SoftwareTexture *>(texture);\n        if (!m_current || !sw || sw->bitmap.isNull() || target.isEmpty()\n            || m_swPasses.empty() || !m_swPasses.back()->painter)\n            return;\n        const auto &pass = *m_swPasses.back();\n        auto &painter = *pass.painter;\n        painter.save();\n        applySoftwareClips(painter, pass, geometry);\n        if (overwriteOpaque && !pixelFormatHasAlpha(sw->format()) && alpha >= 1.0f && m_roundedClips.empty())\n            painter.setCompositionMode(ui::BitmapPainter::CompositionMode::Source);\n        painter.setOpacity(std::clamp(double(alpha), 0.0, 1.0));\n        ui::Bitmap src = sw->bitmap;\n        if (!mapping.isIdentity() && mapping.m12() == 0 && mapping.m21() == 0) {\n            const double u0 = mapping.dx();\n            const double v0 = mapping.dy();\n            const double u1 = u0 + mapping.m11();\n            const double v1 = v0 + mapping.m22();\n            const int w = src.width();\n            const int h = src.height();\n            const int sx = std::clamp(int(std::floor(std::min(u0, u1) * w)), 0, std::max(0, w - 1));\n            const int sy = std::clamp(int(std::floor(std::min(v0, v1) * h)), 0, std::max(0, h - 1));\n            const int swPx = std::clamp(int(std::ceil(std::abs(u1 - u0) * w)), 1, std::max(1, w - sx));\n            const int shPx = std::clamp(int(std::ceil(std::abs(v1 - v0) * h)), 1, std::max(1, h - sy));\n            if (sx != 0 || sy != 0 || swPx != w || shPx != h)\n                src = src.copy(base::Rect(sx, sy, swPx, shPx));\n            if (u1 < u0 || v1 < v0)\n                src = src.mirrored(u1 < u0, v1 < v0);\n        }\n        if (!src.isNull()) {\n            const bool exact1to1 = geometry.isIdentity()\n                    && std::abs(target.width() - src.width()) < 0.01\n                    && std::abs(target.height() - src.height()) < 0.01\n                    && std::abs(target.x() - std::round(target.x())) < 0.01\n                    && std::abs(target.y() - std::round(target.y())) < 0.01;\n            painter.drawBitmap({target.x(), target.y(), target.width(), target.height()}, src, !exact1to1);\n        }\n        painter.restore();\n        return;\n    }\n    auto *glTexture = dynamic_cast<GlTexture *>(texture);\n    if (!m_current || !glTexture || target.isEmpty())\n        return;\n"
+        },
+        {
+          "old": "        }\n    }\n\n    const GlProgram &program = external ? m_externalProgram : m_textureProgram;\n    TextureUniforms &uniforms = external ? m_externalUniforms : m_textureUniforms;\n    glUseProgram(program);\n    applyRoundedClip(program);\n    glActiveTexture(GL_TEXTURE0);\n    glBindTexture(glTexture->target(), glTexture->name());\n    const bool hasAlpha = pixelFormatHasAlpha(glTexture->format()) && !glTexture->contentOpaque;\n",
+          "new": "        }\n    }\n\n    const bool plain = !external && m_roundedClips.empty() && m_outlineWidth <= 0 && m_plainTextureProgram;\n    const GlProgram &program = external ? m_externalProgram : (plain ? m_plainTextureProgram : m_textureProgram);\n    TextureUniforms &uniforms = external ? m_externalUniforms : (plain ? m_plainTextureUniforms : m_textureUniforms);\n    glUseProgram(program);\n    if (!plain)\n        applyRoundedClip(program);\n    glActiveTexture(GL_TEXTURE0);\n    glBindTexture(glTexture->target(), glTexture->name());\n    const bool hasAlpha = pixelFormatHasAlpha(glTexture->format()) && !glTexture->contentOpaque;\n"
+        },
+        {
+          "old": "\nvoid EglRenderer::beginBackdropPass(uint64_t scope, const std::vector<KeptBackdrop> &fresh)\n{\n    if (m_backdrop)\n        m_backdrop->beginPass(scope, fresh);\n}\n",
+          "new": "\nvoid EglRenderer::beginBackdropPass(uint64_t scope, const std::vector<KeptBackdrop> &fresh)\n{\n    if (m_software)\n        return;\n    if (m_backdrop)\n        m_backdrop->beginPass(scope, fresh);\n}\n"
+        },
+        {
+          "old": "                                     const GlassParams &glass, const ui::Path &shape,\n                                     uint64_t owner)\n{\n    if (!m_current || !m_backdrop)\n        return;\n    const double scale = rasterScale();\n",
+          "new": "                                     const GlassParams &glass, const ui::Path &shape,\n                                     uint64_t owner)\n{\n    if (m_software) {\n        if (!m_current || bounds.isEmpty() || clip.isEmpty()\n            || m_swPasses.empty() || !m_swPasses.back()->painter)\n            return;\n        const auto &pass = *m_swPasses.back();\n        if (!pass.bitmap)\n            return;\n        const base::Rect vis = bounds.intersected(clip);\n        if (vis.isEmpty())\n            return;\n        ui::Bitmap &srcBmp = *pass.bitmap;\n        const int bx = std::clamp(int(std::floor((vis.x() - pass.offset.x()) * pass.scale)),\n                                  0, std::max(0, srcBmp.width() - 1));\n        const int by = std::clamp(int(std::floor((vis.y() - pass.offset.y()) * pass.scale)),\n                                  0, std::max(0, srcBmp.height() - 1));\n        const int bw = std::clamp(int(std::ceil(vis.width() * pass.scale)), 1, srcBmp.width() - bx);\n        const int bh = std::clamp(int(std::ceil(vis.height() * pass.scale)), 1, srcBmp.height() - by);\n        const int dw = std::max(1, bw / 8);\n        const int dh = std::max(1, bh / 8);\n        ui::Bitmap blurred = srcBmp.copy(base::Rect(bx, by, bw, bh)).scaled({dw, dh}, false);\n        auto &painter = *pass.painter;\n        painter.save();\n        applySoftwareClips(painter, pass);\n        if (!shape.isEmpty()) {\n            painter.clipPath(shape);\n        } else if (radius > 0) {\n            ui::Path rp;\n            rp.addRoundedRect({double(bounds.x()), double(bounds.y()),\n                               double(bounds.width()), double(bounds.height())},\n                              double(radius), double(radius));\n            painter.clipPath(rp);\n        } else {\n            painter.clipRect(base::RectF(bounds));\n        }\n        if (!blurred.isNull())\n            painter.drawBitmap(base::RectF(vis), blurred, true);\n        if (auto op = opaqueBackdrop()) {\n            painter.fillRect(base::RectF(bounds), toUiColor(*op));\n        } else if (glass.enabled) {\n            const float a = std::clamp(glass.tintAlpha * glass.opacity, 0.0f, 1.0f);\n            if (a > 0.0f) {\n                painter.fillRect(base::RectF(bounds),\n                                 toUiColor({glass.tintRed, glass.tintGreen, glass.tintBlue, a}));\n            }\n            if (glass.rim > 0.0f) {\n                ui::Path rimPath;\n                if (!shape.isEmpty()) {\n                    rimPath = shape;\n                } else {\n                    rimPath.addRoundedRect({double(bounds.x()) + 0.5, double(bounds.y()) + 0.5,\n                                            std::max(1.0, double(bounds.width()) - 1.0),\n                                            std::max(1.0, double(bounds.height()) - 1.0)},\n                                           double(radius), double(radius));\n                }\n                painter.strokePath(rimPath, ui::Color{255, 255, 255, uint8_t(std::clamp(glass.rim, 0.0f, 1.0f) * 90)}, 1.0);\n            }\n        }\n        painter.restore();\n        return;\n    }\n    if (!m_current || !m_backdrop)\n        return;\n    const double scale = rasterScale();\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/render/egl_renderer.h",
+      "before_sha256": "0b1608c504c66e836285e5ce4b38d76a27e23f22bf64976681e71f6a392d5ac0",
+      "after_sha256": "29a3fc8ceb8bc5593b1965e8aac642dde8440cb5a43099bd88c0efaa186d0076",
+      "hunks": [
+        {
+          "old": "#include \"render/gpu_timer.h\"\n#include \"render/renderer.h\"\n#include \"base/region.h\"\n#include \"base/timer.h\"\n#include \"base/transform.h\"\n\n",
+          "new": "#include \"render/gpu_timer.h\"\n#include \"render/renderer.h\"\n#include \"base/region.h\"\n#include \"ui/bitmap.h\"\n#include \"ui/bitmap_painter.h\"\n#include \"base/timer.h\"\n#include \"base/transform.h\"\n\n"
+        },
+        {
+          "old": "    void tintFrame(const ColorTransform &transform);\n\n    // Otherwise the drawn frame takes a release fence.\n    bool marksDrawn() const { return m_timer.available(); }\n\n    // Without the submission a fence forces.\n    GpuTimer::Mark markDrawn();\n",
+          "new": "    void tintFrame(const ColorTransform &transform);\n\n    // Otherwise the drawn frame takes a release fence.\n    bool isSoftware() const { return m_software; }\n    const ui::Bitmap *lastSoftwareBitmap() const\n    {\n        return m_lastSoftwareTarget ? &m_lastSoftwareTarget->cpuBitmap() : nullptr;\n    }\n\n    bool marksDrawn() const { return !m_software && m_timer.available(); }\n\n    // Without the submission a fence forces.\n    GpuTimer::Mark markDrawn();\n"
+        },
+        {
+          "old": "    std::unique_ptr<BackdropFilter> m_backdrop;\n    std::unique_ptr<DropShadow> m_dropShadow;\n    GlProgram m_colorProgram;\n    GlProgram m_textureProgram;\n    GlProgram m_externalProgram;\n    std::vector<ClipUniforms> m_clipUniforms;\n    GLint m_colorUniform = -1;\n    TextureUniforms m_textureUniforms;\n    TextureUniforms m_externalUniforms;\n    RoundedShape m_outlineShape;\n    double m_outlineWidth = 0;\n",
+          "new": "    std::unique_ptr<BackdropFilter> m_backdrop;\n    std::unique_ptr<DropShadow> m_dropShadow;\n    GlProgram m_colorProgram;\n    GlProgram m_plainColorProgram;\n    GlProgram m_textureProgram;\n    GlProgram m_plainTextureProgram;\n    GlProgram m_externalProgram;\n    std::vector<ClipUniforms> m_clipUniforms;\n    GLint m_colorUniform = -1;\n    GLint m_plainColorUniform = -1;\n    TextureUniforms m_textureUniforms;\n    TextureUniforms m_plainTextureUniforms;\n    TextureUniforms m_externalUniforms;\n    RoundedShape m_outlineShape;\n    double m_outlineWidth = 0;\n"
+        },
+        {
+          "old": "    // Made on the loop of the thread that draws.\n    std::unique_ptr<base::Timer> m_backdropRelease;\n    std::chrono::milliseconds m_backdropReleaseDelay = kBackdropReleaseDelay;\n    uint64_t m_framesEnded = 0;\n    uint64_t m_framesAtRelease = 0;\n};\n",
+          "new": "    // Made on the loop of the thread that draws.\n    std::unique_ptr<base::Timer> m_backdropRelease;\n    std::chrono::milliseconds m_backdropReleaseDelay = kBackdropReleaseDelay;\n    struct SoftwarePass {\n        ui::Bitmap *bitmap = nullptr;\n        std::unique_ptr<ui::BitmapPainter> painter;\n        base::PointF offset;\n        double scale = 1.0;\n    };\n    void applySoftwareClips(ui::BitmapPainter &painter, const SoftwarePass &pass,\n                            const base::AffineTransform &extra = {}) const;\n\n    bool m_software = false;\n    std::vector<std::unique_ptr<SoftwarePass>> m_swPasses;\n    EglRenderTarget *m_lastSoftwareTarget = nullptr;\n    uint64_t m_framesEnded = 0;\n    uint64_t m_framesAtRelease = 0;\n};\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/render/shaders/rounded_clip.glsl",
+      "before_sha256": "01c3353efd7813f13c994a9958f8e8f1745b7a930f9eeaf9557b70711981e112",
+      "after_sha256": "5672fb56b1ecf8ea4731f080b414f69655749dd9ccf8ba77cc8e699c112e7639",
+      "hunks": [
+        {
+          "old": "}\n\nfloat windowCoverage() {\n    vec2 p = vec2(gl_FragCoord.x - uViewportRect.x,\n                  uViewportRect.y + uViewportRect.w - gl_FragCoord.y);\n    if (uOutputTransform == 1) p = vec2(uViewportRect.w - p.y, p.x);\n",
+          "new": "}\n\nfloat windowCoverage() {\n    if (uClipCount <= 0 && uOutlineWidth <= 0.0)\n        return 1.0;\n    vec2 p = vec2(gl_FragCoord.x - uViewportRect.x,\n                  uViewportRect.y + uViewportRect.w - gl_FragCoord.y);\n    if (uOutputTransform == 1) p = vec2(uViewportRect.w - p.y, p.x);\n"
+        }
+      ]
+    },
+    {
+      "path": "cutefish-compositor/src/wayland/server.cpp",
+      "before_sha256": "78475e4283dd278646bb4210b53c2c98097846ed53be6c9a3820b6fe6ffa4432",
+      "after_sha256": "9175c47681f7f59c447a3e655413ad8fbbf3720993ac2447d35e36288f52a0f7",
+      "hunks": [
+        {
+          "old": "\nvoid Server::onSocketActivated()\n{\n    dispatch(std::chrono::milliseconds(0));\n    flush();\n}\n\n} // namespace cutefish::wayland\n",
+          "new": "\nvoid Server::onSocketActivated()\n{\n    const int efd = fileDescriptor();\n    for (int pass = 0; pass < 16; ++pass) {\n        dispatch(std::chrono::milliseconds(0));\n        flush();\n        if (efd < 0)\n            break;\n        epoll_event ev {};\n        if (::epoll_wait(efd, &ev, 1, 0) <= 0)\n            break;\n    }\n}\n\n} // namespace cutefish::wayland\n"
+        }
+      ]
+    },
+    {
+      "path": "settings/src/pages/datetime/timezonemap.cpp",
+      "before_sha256": "06c4b0fad300d1ba93e0579e85417e5cce23e73ca83590629f64e668e18a69ed",
+      "after_sha256": "d689c979c02e3f5caa8375348464fa0c3e4e6dfa42c0b128e82073dc9d340c6d",
+      "hunks": [
+        {
+          "old": "#include <sstream>\n#include <unistd.h>\n\n#include <unicode/unistr.h>\n\n#include \"base/file.h\"\n",
+          "new": "#include <sstream>\n#include <unistd.h>\n\n#include <unicode/ucal.h>\n#include <unicode/unistr.h>\n\n#include \"base/file.h\"\n"
+        },
+        {
+          "old": "    return text[0] == '-' ? -degrees : degrees;\n}\n\nstatic const std::chrono::time_zone* locate(const std::string& id)\n{\n    try {\n        return std::chrono::locate_zone(id);\n    } catch (const std::runtime_error&) {\n        return nullptr;\n    }\n}\n\nstatic int offsetAt(const std::string& id, std::chrono::sys_seconds time)\n{\n    const std::chrono::time_zone* zone = locate(id);\n    return zone ? int(zone->get_info(time).offset.count()) : 0;\n}\n\nstatic std::chrono::sys_seconds now()\n",
+          "new": "    return text[0] == '-' ? -degrees : degrees;\n}\n\nstatic bool locate(const std::string& id)\n{\n    if (id.empty())\n        return false;\n    const icu::UnicodeString input = icu::UnicodeString::fromUTF8(id);\n    UChar canonical[128];\n    UErrorCode status = U_ZERO_ERROR;\n    const int32_t length = ucal_getCanonicalTimeZoneID(\n            reinterpret_cast<const UChar*>(input.getBuffer()), input.length(), canonical, 128, nullptr, &status);\n    if (U_FAILURE(status) || length <= 0)\n        return false;\n    const icu::UnicodeString resolved(canonical, length);\n    return resolved != UNICODE_STRING_SIMPLE(\"Etc/Unknown\");\n}\n\nstatic int offsetAt(const std::string& id, std::chrono::sys_seconds time)\n{\n    if (!locate(id))\n        return 0;\n    const icu::UnicodeString zoneId = icu::UnicodeString::fromUTF8(id);\n    UErrorCode status = U_ZERO_ERROR;\n    UCalendar* cal = ucal_open(reinterpret_cast<const UChar*>(zoneId.getBuffer()), zoneId.length(),\n                               nullptr, UCAL_DEFAULT, &status);\n    if (U_FAILURE(status) || !cal) {\n        if (cal)\n            ucal_close(cal);\n        return 0;\n    }\n    ucal_setMillis(cal, double(time.time_since_epoch().count()) * 1000.0, &status);\n    const int32_t zoneOffsetMs = ucal_get(cal, UCAL_ZONE_OFFSET, &status);\n    const int32_t dstOffsetMs = ucal_get(cal, UCAL_DST_OFFSET, &status);\n    ucal_close(cal);\n    return U_SUCCESS(status) ? int((zoneOffsetMs + dstOffsetMs) / 1000) : 0;\n}\n\nstatic std::chrono::sys_seconds now()\n"
+        }
+      ]
+    },
+    {
+      "path": "settings/src/pages/keyboard/page.cmake",
+      "before_sha256": "375852affeba50eb1023fbad60a7d88f09f08f536970e4f7c4c6c9a4c4167841",
+      "after_sha256": "cea1659d9784ad4642e202a2898492bd5608611e5cd71769bf086216189dcf31",
+      "hunks": [
+        {
+          "old": "find_package(PkgConfig REQUIRED)\npkg_check_modules(SettingsKeyboard REQUIRED IMPORTED_TARGET expat icu-i18n icu-uc)\ntarget_link_libraries(settings-core PUBLIC PkgConfig::SettingsKeyboard)\n",
+          "new": "find_package(PkgConfig REQUIRED)\npkg_check_modules(SettingsKeyboard REQUIRED IMPORTED_TARGET expat icu-i18n icu-uc)\nfind_library(SETTINGS_INTL_LIBRARY NAMES libintl.a intl)\nif(SETTINGS_INTL_LIBRARY)\n    target_link_libraries(settings-core PUBLIC PkgConfig::SettingsKeyboard \"${SETTINGS_INTL_LIBRARY}\")\nelse()\n    target_link_libraries(settings-core PUBLIC PkgConfig::SettingsKeyboard)\nendif()\n"
+        }
+      ]
+    },
+    {
+      "path": "calendar/src/datetime.cpp",
+      "before_sha256": "889b676d1c5db2eebfe75c22189836b97c30c809533d7268de7d27de845dc72b",
+      "after_sha256": "8cef72075e8e3cb67544adf0635888092c5aaf11791460ba5f0fb577f37dc20e",
+      "hunks": [
+        {
+          "old": "#include \"datetime.h\"\n\n#include <cstdio>\n#include <stdexcept>\n\nnamespace chrono = std::chrono;\n\n",
+          "new": "#include \"datetime.h\"\n\n#include <cstdio>\n#include <cstdlib>\n#include <fstream>\n#include <mutex>\n#include <stdexcept>\n#include <unordered_set>\n#include <unicode/ucal.h>\n#include <unicode/ustring.h>\n\nnamespace chrono = std::chrono;\n\n"
+        },
+        {
+          "old": "    return zone;\n}\n\nTimeZone TimeZone::fromId(std::string_view id)\n{\n    TimeZone zone;\n    zone.m_kind = Kind::Invalid;\n    if (id.empty())\n        return zone;\n    try {\n        zone.m_zone = chrono::locate_zone(id);\n        zone.m_kind = Kind::Named;\n    } catch (const std::runtime_error&) {\n    }\n    return zone;\n}\n\nconst chrono::time_zone* TimeZone::zone() const\n{\n    if (m_kind == Kind::Named)\n        return m_zone;\n    if (m_kind != Kind::Local)\n        return nullptr;\n    try {\n        return chrono::current_zone();\n    } catch (const std::runtime_error&) {\n        return nullptr;\n    }\n}\n\nstd::string TimeZone::id() const\n{\n    const chrono::time_zone* named = zone();\n    if (named)\n        return std::string(named->name());\n    return m_kind == Kind::Utc ? \"UTC\" : std::string();\n}\n\n",
+          "new": "    return zone;\n}\n\nstatic const char* internZoneId(std::string_view id)\n{\n    static std::mutex mutex;\n    static std::unordered_set<std::string> zones;\n    std::lock_guard<std::mutex> lock(mutex);\n    auto [it, inserted] = zones.emplace(id);\n    return it->c_str();\n}\n\nstatic bool resolveCanonicalZone(std::string_view id, std::string* out)\n{\n    if (id.empty())\n        return false;\n    UErrorCode status = U_ZERO_ERROR;\n    UChar input[128];\n    int32_t inputLen = 0;\n    u_strFromUTF8(input, 128, &inputLen, id.data(), int32_t(id.size()), &status);\n    if (U_FAILURE(status) || inputLen <= 0)\n        return false;\n    UChar canonical[128];\n    const int32_t canonicalLen = ucal_getCanonicalTimeZoneID(input, inputLen, canonical, 128, nullptr, &status);\n    if (U_FAILURE(status) || canonicalLen <= 0)\n        return false;\n    char utf8[256];\n    int32_t utf8Len = 0;\n    u_strToUTF8(utf8, sizeof(utf8), &utf8Len, canonical, canonicalLen, &status);\n    if (U_FAILURE(status) || utf8Len <= 0)\n        return false;\n    const std::string_view result(utf8, size_t(utf8Len));\n    if (result == \"Etc/Unknown\")\n        return false;\n    if (out)\n        *out = std::string(result);\n    return true;\n}\n\nstatic int icuZoneOffsetAt(const char* zoneId, int64_t secondsSinceEpoch)\n{\n    if (!zoneId || !*zoneId)\n        return 0;\n    UErrorCode status = U_ZERO_ERROR;\n    UChar utf16[128];\n    int32_t utf16Len = 0;\n    u_strFromUTF8(utf16, 128, &utf16Len, zoneId, -1, &status);\n    if (U_FAILURE(status) || utf16Len <= 0)\n        return 0;\n    UCalendar* cal = ucal_open(utf16, utf16Len, nullptr, UCAL_DEFAULT, &status);\n    if (U_FAILURE(status) || !cal) {\n        if (cal)\n            ucal_close(cal);\n        return 0;\n    }\n    ucal_setMillis(cal, double(secondsSinceEpoch) * 1000.0, &status);\n    const int32_t zoneOffsetMs = ucal_get(cal, UCAL_ZONE_OFFSET, &status);\n    const int32_t dstOffsetMs = ucal_get(cal, UCAL_DST_OFFSET, &status);\n    ucal_close(cal);\n    return U_SUCCESS(status) ? int((zoneOffsetMs + dstOffsetMs) / 1000) : 0;\n}\n\nTimeZone TimeZone::fromId(std::string_view id)\n{\n    TimeZone zone;\n    zone.m_kind = Kind::Invalid;\n    std::string canonical;\n    if (!resolveCanonicalZone(id, &canonical))\n        return zone;\n    zone.m_zoneId = internZoneId(canonical);\n    zone.m_kind = Kind::Named;\n    return zone;\n}\n\nconst char* TimeZone::zoneId() const\n{\n    if (m_kind == Kind::Named)\n        return m_zoneId;\n    if (m_kind != Kind::Local)\n        return nullptr;\n    if (const char* tz = std::getenv(\"TZ\"); tz && *tz) {\n        std::string canonical;\n        if (resolveCanonicalZone(tz, &canonical))\n            return internZoneId(canonical);\n    }\n    std::ifstream file(\"/etc/timezone\");\n    std::string line;\n    if (std::getline(file, line)) {\n        while (!line.empty() && (line.back() == '\\r' || line.back() == ' ' || line.back() == '\\t'))\n            line.pop_back();\n        std::string canonical;\n        if (resolveCanonicalZone(line, &canonical))\n            return internZoneId(canonical);\n    }\n    return internZoneId(\"UTC\");\n}\n\nstd::string TimeZone::id() const\n{\n    const char* named = zoneId();\n    if (named)\n        return std::string(named);\n    return m_kind == Kind::Utc ? \"UTC\" : std::string();\n}\n\n"
+        },
+        {
+          "old": "{\n    if (m_kind == Kind::Fixed)\n        return m_offset;\n    const chrono::time_zone* named = zone();\n    if (!named)\n        return 0;\n    return int(named->get_info(chrono::sys_seconds(chrono::seconds(secondsSinceEpoch))).offset.count());\n}\n\nint64_t TimeZone::toEpoch(int64_t localSeconds) const\n{\n    if (m_kind == Kind::Fixed)\n        return localSeconds - m_offset;\n    const chrono::time_zone* named = zone();\n    if (!named)\n        return localSeconds;\n    const chrono::local_info info = named->get_info(chrono::local_seconds(chrono::seconds(localSeconds)));\n    return localSeconds - info.first.offset.count();\n}\n\nDateTime::DateTime(Date date, Time time, TimeZone zone)\n",
+          "new": "{\n    if (m_kind == Kind::Fixed)\n        return m_offset;\n    const char* named = zoneId();\n    if (!named)\n        return 0;\n    return icuZoneOffsetAt(named, secondsSinceEpoch);\n}\n\nint64_t TimeZone::toEpoch(int64_t localSeconds) const\n{\n    if (m_kind == Kind::Fixed)\n        return localSeconds - m_offset;\n    const char* named = zoneId();\n    if (!named)\n        return localSeconds;\n    const int offset0 = icuZoneOffsetAt(named, localSeconds);\n    const int64_t guess = localSeconds - offset0;\n    const int offset1 = icuZoneOffsetAt(named, guess);\n    if (offset1 == offset0)\n        return guess;\n    const int64_t candidate = localSeconds - offset1;\n    // In a gap or fold, prefer the offset in effect just before the transition.\n    return icuZoneOffsetAt(named, candidate - 1) == offset1 ? candidate : guess;\n}\n\nDateTime::DateTime(Date date, Time time, TimeZone zone)\n"
+        }
+      ]
+    },
+    {
+      "path": "calendar/src/datetime.h",
+      "before_sha256": "392ce26a56acfbdbb4008bfae25d99e145b3892636695e98d462eeee105dc987",
+      "after_sha256": "7c65d016ef4ed8809c2cefb115f370213b1e8fb10c03e3e5e5557691943501ab",
+      "hunks": [
+        {
+          "old": "#include <string>\n#include <string_view>\n\nnamespace std::chrono {\nclass time_zone;\n}\n\n// A day of the proleptic Gregorian calendar; invalid when default-made.\nclass Date\n",
+          "new": "#include <string>\n#include <string_view>\n\n\n\n// A day of the proleptic Gregorian calendar; invalid when default-made.\nclass Date\n"
+        },
+        {
+          "old": "        Fixed,\n    };\n\n    const std::chrono::time_zone* zone() const;\n\n    Kind m_kind = Kind::Local;\n    const std::chrono::time_zone* m_zone = nullptr;\n    int m_offset = 0;\n};\n\n",
+          "new": "        Fixed,\n    };\n\n    const char* zoneId() const;\n\n    Kind m_kind = Kind::Local;\n    const char* m_zoneId = nullptr;\n    int m_offset = 0;\n};\n\n"
+        }
+      ]
+    },
+    {
+      "path": "qt-plugins/platformtheme/platformtheme.cpp",
+      "before_sha256": "aa6866279a46149feb075e2a3448486d6ff97dbded4ed4b6be3a21734a33c401",
+      "after_sha256": "11750d3f045b481f088d20b514b5549625edaa2a9f395734b4f51452c6d45787",
+      "hunks": [
+        {
+          "old": "            &PlatformTheme::onFontChanged);\n    connect(m_hints, &HintsSettings::iconThemeChanged, this, &PlatformTheme::onIconThemeChanged);\n    connect(m_hints, &HintsSettings::cursorThemeChanged, this, [] {\n        for (auto *window : qGuiApp->allWindows()) {\n            QWindowSystemInterface::handleThemeChange(window);\n        }\n    });\n    connect(m_hints, &HintsSettings::darkModeChanged, this, [] {\n        QWindowSystemInterface::handleThemeChange();\n",
+          "new": "            &PlatformTheme::onFontChanged);\n    connect(m_hints, &HintsSettings::iconThemeChanged, this, &PlatformTheme::onIconThemeChanged);\n    connect(m_hints, &HintsSettings::cursorThemeChanged, this, [] {\n        QWindowSystemInterface::handleThemeChange();\n    });\n    connect(m_hints, &HintsSettings::darkModeChanged, this, [] {\n        QWindowSystemInterface::handleThemeChange();\n"
+        }
+      ]
+    }
+  ]
+}

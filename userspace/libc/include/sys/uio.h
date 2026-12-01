@@ -20,6 +20,8 @@ extern "C" {
 
 ssize_t readv(int descriptor, const struct iovec *vectors, int vector_count);
 ssize_t writev(int descriptor, const struct iovec *vectors, int vector_count);
+ssize_t preadv(int descriptor, const struct iovec *vectors, int vector_count, off_t offset);
+ssize_t pwritev(int descriptor, const struct iovec *vectors, int vector_count, off_t offset);
 
 #ifdef __cplusplus
 }

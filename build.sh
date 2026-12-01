@@ -135,6 +135,7 @@ Target Architecture & Firmware:
 Desktop & Session Configuration:
   --desktop, --desktop-env NAME
                                Upstream desktop selection:
+                                 onyx         : Hardened native Onyx desktop and application suite
                                  hellodesktop : Official helloDesktop (Menu, Dock, Filer, Openbox)
                                  none    : No upstream desktop (headless/console)
   --session-mode NAME          Default boot session mode:
@@ -361,8 +362,9 @@ configure_build_interactively() {
             desktop)
                 if selection="$(akaos_ui_menu \
                     "Select Desktop Environment" "Choose desktop environment to bundle:" "$menu_desktop" \
+                    "onyx" "Onyx (Hardened native desktop and full application suite) [Recommended]" \
                     "none" "None (Pure Console / No GUI desktop installed) [Default]" \
-                    "hellodesktop" "helloDesktop (Menu, Dock, Filer, Openbox) [Recommended]")"; then
+                    "hellodesktop" "helloDesktop (Menu, Dock, Filer, Openbox)")"; then
                     menu_desktop="$selection"
                     if [[ "$menu_desktop" == "none" && "$menu_session" == "desktop" ]]; then
                         menu_session="console"
@@ -523,14 +525,15 @@ while [[ $# -gt 0 ]]; do
             ;;
         --desktop|--desktop-env)
             if [[ $# -lt 2 ]]; then
-                echo "$1 requires hellodesktop or none" >&2
+                echo "$1 requires onyx, hellodesktop, or none" >&2
                 exit 2
             fi
             target_desktop="$2"
             case "$target_desktop" in
                 none) target_desktop="none" ;;
+                onyx) target_desktop="onyx" ;;
                 hellodesktop|default) target_desktop="hellodesktop" ;;
-                *) echo "Unsupported desktop '$target_desktop'; supported: hellodesktop, none" >&2; exit 2 ;;
+                *) echo "Unsupported desktop '$target_desktop'; supported: onyx, hellodesktop, none" >&2; exit 2 ;;
             esac
             if [[ "$target_desktop" != "none" ]]; then
                 session_mode="desktop"
@@ -649,10 +652,10 @@ if [[ "$target_desktop" != "none" && "$target_desktop" != "hellodesktop" && "$ar
     echo "Official upstream desktop '$target_desktop' is currently supported only for x86_64; rejecting $arch rather than packaging incompatible binaries." >&2
     exit 2
 fi
-if [[ "$target_desktop" == "none" || "$target_desktop" == "hellodesktop" || "$target_desktop" == "default" ]]; then
+if [[ "$target_desktop" == "none" || "$target_desktop" == "hellodesktop" || "$target_desktop" == "onyx" || "$target_desktop" == "default" ]]; then
     :
 else
-    echo "[ERROR] Unsupported desktop '$target_desktop'; supported: hellodesktop, none" >&2
+    echo "[ERROR] Unsupported desktop '$target_desktop'; supported: onyx, hellodesktop, none" >&2
     exit 2
 fi
 case "$disk_type" in
@@ -700,7 +703,7 @@ if [[ "$arch" == "x86_32" ]]; then
             bios|both) disk_type=iso ;;
         esac
     fi
-    build_args=(--firmware "$firmware" --disk-type "$disk_type" --software "$menu_software" --desktop "$target_desktop" --boot-mode "$boot_mode")
+    build_args=(--firmware "$firmware" --disk-type "$disk_type" --software "$menu_software" --desktop "$target_desktop" --session-mode "$session_mode" --boot-mode "$boot_mode")
     if [[ "$low_memory_profile" -eq 1 ]]; then
         build_args+=(--low-memory-profile)
         export AKAOS_LOW_MEMORY_PROFILE=1 XSCORE_LOW_MEMORY=1
@@ -797,6 +800,13 @@ echo "[BUILD] akaOS userspace"
 BUILD_TIMESTAMP="${BUILD_TIMESTAMP:-$(date +%m%d%Y%H%M%S)}"
 export BUILD_TIMESTAMP
 USER_INCLUDE_DIR="$ROOT_DIR/userspace/libc/include"
+USER_HARDENING_VERSION=1
+USER_HARDENING_STAMP="$BUILD_DIR/.userspace-hardening-v$USER_HARDENING_VERSION"
+USER_HARDENING_CURRENT=0
+if [[ -f "$USER_HARDENING_STAMP" &&
+      "$(<"$USER_HARDENING_STAMP")" == "$USER_HARDENING_VERSION" ]]; then
+    USER_HARDENING_CURRENT=1
+fi
 USER_LIBC_SOURCES=(
     "$ROOT_DIR/userspace/libc/src/syscall.c"
     "$ROOT_DIR/userspace/libc/src/string.c"
@@ -818,6 +828,8 @@ USER_LIBC_SOURCES=(
     "$ROOT_DIR/userspace/libc/src/epoll.c"
     "$ROOT_DIR/userspace/libc/src/eventfd.c"
     "$ROOT_DIR/userspace/libc/src/timerfd.c"
+    "$ROOT_DIR/userspace/libc/src/inotify.c"
+    "$ROOT_DIR/userspace/libc/src/pidfd.c"
     "$ROOT_DIR/userspace/libc/src/semaphore.c"
     "$ROOT_DIR/userspace/libc/src/cxxabi.c"
     "$ROOT_DIR/userspace/libc/src/crt_init.c"
@@ -828,13 +840,14 @@ USER_LIBC_SOURCES=(
 USER_LIBC_OBJECTS=()
 for source in "${USER_LIBC_SOURCES[@]}"; do
     object="$BUILD_DIR/user-libc-$(basename "${source%.c}").o"
-    if [[ "${AKAOS_REBUILD_LIBC:-0}" != "1" && -f "$object" && "$object" -nt "$source" ]]; then
+    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_LIBC:-0}" != "1" && -f "$object" && "$object" -nt "$source" ]]; then
         USER_LIBC_OBJECTS+=("$object")
         continue
     fi
     clang --target=x86_64-unknown-none-elf \
         -std=c17 -Os -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
+        -DAKAOS_LIBC_NO_FORTIFY=1 \
         -ffunction-sections -fdata-sections \
         -mno-red-zone -mcmodel=small \
         -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
@@ -854,13 +867,13 @@ if [[ "$needs_libc_ar" -eq 1 ]]; then
 fi
 if [[ ! -f "$BUILD_DIR/user-crt0.o" || "$ROOT_DIR/userspace/libc/crt/x86_64/crt0.S" -nt "$BUILD_DIR/user-crt0.o" ]]; then
     clang --target=x86_64-unknown-none-elf \
-        -ffreestanding -fpie -mno-red-zone -mcmodel=small \
+        -ffreestanding -fstack-protector-strong -fPIE -mno-red-zone -mcmodel=small \
         -c "$ROOT_DIR/userspace/libc/crt/x86_64/crt0.S" \
         -o "$BUILD_DIR/user-crt0.o"
 fi
 if [[ ! -f "$BUILD_DIR/user-dynamic-crt0.o" || "$ROOT_DIR/userspace/libc/crt/x86_64/crt0.S" -nt "$BUILD_DIR/user-dynamic-crt0.o" ]]; then
     clang --target=x86_64-unknown-none-elf \
-        -ffreestanding -fpie -mno-red-zone -mcmodel=small \
+        -ffreestanding -fstack-protector-strong -fPIE -mno-red-zone -mcmodel=small \
         -c "$ROOT_DIR/userspace/libc/crt/x86_64/crt0.S" \
         -o "$BUILD_DIR/user-dynamic-crt0.o"
 fi
@@ -870,18 +883,18 @@ build_user_program() {
     local source="$2"
     local output="$3"
     local main_object="$BUILD_DIR/user-$name-main.o"
-    if [[ "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" && "$BUILD_DIR/$output" -nt "$BUILD_DIR/libc.a" ]]; then
+    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" && "$BUILD_DIR/$output" -nt "$BUILD_DIR/libc.a" ]]; then
         return 0
     fi
     clang --target=x86_64-unknown-none-elf \
         -std=c17 -Os -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -ffunction-sections -fdata-sections \
         -mno-red-zone -mcmodel=small \
         -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$main_object"
-    ld.lld -nostdlib -pie -static --gc-sections -s -z max-page-size=0x1000 \
+    ld.lld -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         -T "$ROOT_DIR/userspace/linker/user.ld" \
         "$BUILD_DIR/user-crt0.o" "$main_object" \
         --whole-archive "$BUILD_DIR/user-libc-crt_init.o" --no-whole-archive \
@@ -903,7 +916,7 @@ build_xserver() {
             \( -name '*.c' -o -name '*.inc' -o -name '*.h' \) \
             -newer "$BUILD_DIR/$output" -print -quit 2>/dev/null)"
     fi
-    if [[ "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" &&
+    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" &&
           -z "$newer_source" && "$BUILD_DIR/$output" -nt "$BUILD_DIR/libc.a" ]]; then
         return 0
     fi
@@ -912,7 +925,7 @@ build_xserver() {
         local object="$BUILD_DIR/user-$name-$unit.o"
         clang --target=x86_64-unknown-none-elf \
             -std=c17 -Os -Wall -Wextra -Werror \
-            -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+            -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
             -ffunction-sections -fdata-sections \
             -mno-red-zone -mcmodel=small \
             -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
@@ -920,7 +933,7 @@ build_xserver() {
             -c "$source_dir/$unit.c" -o "$object"
         objects+=("$object")
     done
-    ld.lld -nostdlib -pie -static --gc-sections -s -z max-page-size=0x1000 \
+    ld.lld -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         -T "$ROOT_DIR/userspace/linker/user.ld" \
         "$BUILD_DIR/user-crt0.o" "${objects[@]}" \
         --whole-archive "$BUILD_DIR/user-libc-crt_init.o" --no-whole-archive \
@@ -930,7 +943,7 @@ build_xserver() {
 
 build_bzip2() {
     local source_dir="$ROOT_DIR/userspace/bin/bzip2"
-    if [[ "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/BZIP2.ELF" && "$BUILD_DIR/BZIP2.ELF" -nt "$source_dir/bzip2.c" && "$BUILD_DIR/BZIP2.ELF" -nt "$BUILD_DIR/libc.a" ]]; then
+    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/BZIP2.ELF" && "$BUILD_DIR/BZIP2.ELF" -nt "$source_dir/bzip2.c" && "$BUILD_DIR/BZIP2.ELF" -nt "$BUILD_DIR/libc.a" ]]; then
         return 0
     fi
     local objects=()
@@ -938,7 +951,7 @@ build_bzip2() {
         local object="$BUILD_DIR/bzip2-$unit.o"
         clang --target=x86_64-unknown-none-elf \
             -std=c17 -Os -Wall -Wextra \
-            -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+            -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
             -ffunction-sections -fdata-sections \
             -mno-red-zone -mcmodel=small \
             -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" -I"$source_dir" -I"./xscore/include" \
@@ -946,7 +959,7 @@ build_bzip2() {
             -c "$source_dir/$unit.c" -o "$object"
         objects+=("$object")
     done
-    ld.lld -nostdlib -pie -static --gc-sections -s -z max-page-size=0x1000 \
+    ld.lld -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         -T "$ROOT_DIR/userspace/linker/user.ld" \
         "$BUILD_DIR/user-crt0.o" "${objects[@]}" \
         --whole-archive "$BUILD_DIR/user-libc-crt_init.o" --no-whole-archive \
@@ -959,7 +972,7 @@ build_user_cpp_program() {
     local source="$2"
     local output="$3"
     local main_object="$BUILD_DIR/user-$name-main.o"
-    if [[ "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" ]]; then
+    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" ]]; then
         return 0
     fi
     local cxx_runtime_dir="$ROOT_DIR/build/cxx-runtime/llvm-21.1.8/x86_64"
@@ -977,13 +990,13 @@ build_user_cpp_program() {
     clang++ --target=x86_64-unknown-none-elf \
         -nostdlibinc \
         -std=c++17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fstack-protector-strong -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -fexceptions -frtti \
         -D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE \
         -mno-red-zone -mcmodel=small \
         -I"$cxx_runtime_dir/include/c++/v1" -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$main_object"
-    ld.lld -nostdlib -pie -static --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -nostdlib -pie -s -static --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --undefined=__register_frame \
         -T "$ROOT_DIR/userspace/linker/user.ld" \
         "$BUILD_DIR/user-crt0.o" "${USER_LIBC_OBJECTS[@]}" "$main_object" \
@@ -996,18 +1009,18 @@ build_user_pie_program() {
     local source="$2"
     local output="$3"
     local main_object="$BUILD_DIR/user-$name-main.o"
-    if [[ "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" && "$BUILD_DIR/$output" -nt "$BUILD_DIR/libc.a" ]]; then
+    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" && "$BUILD_DIR/$output" -nt "$BUILD_DIR/libc.a" ]]; then
         return 0
     fi
     clang --target=x86_64-unknown-none-elf \
         -std=c17 -Os \
         -ffunction-sections -fdata-sections -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$main_object"
-    ld.lld -nostdlib -pie -static --gc-sections -s -z max-page-size=0x1000 \
+    ld.lld -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         -T "$ROOT_DIR/userspace/linker/user.ld" \
         "$BUILD_DIR/user-crt0.o" "$main_object" \
         --whole-archive "$BUILD_DIR/user-libc-crt_init.o" --no-whole-archive \
@@ -1020,18 +1033,18 @@ build_account_program() {
     local source="$2"
     local output="$3"
     local main_object="$BUILD_DIR/user-$name-main.o"
-    if [[ "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" && "$BUILD_DIR/$output" -nt "$BUILD_DIR/libc.a" ]]; then
+    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" && "$BUILD_DIR/$output" -nt "$BUILD_DIR/libc.a" ]]; then
         return 0
     fi
     clang --target=x86_64-unknown-none-elf \
         -std=c17 -Os -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -ffunction-sections -fdata-sections \
         -mno-red-zone -mcmodel=small \
         -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$main_object"
-    ld.lld -nostdlib -pie -static --gc-sections -s -z max-page-size=0x1000 \
+    ld.lld -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         -T "$ROOT_DIR/userspace/linker/user.ld" \
         "$BUILD_DIR/user-crt0.o" "$main_object" \
         --whole-archive "$BUILD_DIR/user-libc-crt_init.o" --no-whole-archive \
@@ -1044,9 +1057,9 @@ build_shared_object() {
     local object="$BUILD_DIR/shared-answer.o"
     clang --target=x86_64-unknown-none-elf \
         -std=c17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
         -c "$ROOT_DIR/userspace/libc/tests/shared_answer.c" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -shared -soname libakaos-demo.so --hash-style=gnu -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -shared -s -soname libakaos-demo.so --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         "$object" -o "$BUILD_DIR/$output"
 }
 
@@ -1056,13 +1069,14 @@ build_shared_libc() {
     for source in "${USER_LIBC_SOURCES[@]}"; do
         local base="$(basename "$source" .c)"
         local object="$BUILD_DIR/shared-libc-$base.o"
-        if [[ "${AKAOS_REBUILD_LIBC:-0}" != "1" && -f "$object" && "$object" -nt "$source" ]]; then
+        if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_LIBC:-0}" != "1" && -f "$object" && "$object" -nt "$source" ]]; then
             shared_objects+=("$object")
             continue
         fi
         clang --target=x86_64-unknown-none-elf \
             -std=c17 -O2 -Wall -Wextra -Werror \
-            -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+            -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
+            -DAKAOS_LIBC_NO_FORTIFY=1 \
             -mno-red-zone -mcmodel=small \
             -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
             -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
@@ -1074,8 +1088,8 @@ build_shared_libc() {
         -ffreestanding -fPIC -mno-red-zone -mcmodel=small \
         -c "$ROOT_DIR/userspace/libc/tests/shared_signal.S" \
         -o "$signal_object"
-    ld.lld -m elf_x86_64 -nostdlib -shared -soname "$output" \
-        --hash-style=gnu -z max-page-size=0x1000 --no-undefined \
+    ld.lld -m elf_x86_64 -nostdlib -shared -s -soname "$output" \
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all --no-undefined \
         -Bsymbolic-functions \
         "${shared_objects[@]}" "$signal_object" -o "$BUILD_DIR/$output"
 }
@@ -1083,8 +1097,8 @@ build_shared_libc() {
 build_shared_libm() {
     local output="$1"
     local runtime_dir="$ROOT_DIR/build/cxx-runtime/llvm-21.1.8/x86_64"
-    ld.lld -m elf_x86_64 -nostdlib -shared -soname "$output" \
-        --hash-style=gnu -z max-page-size=0x1000 --no-undefined \
+    ld.lld -m elf_x86_64 -nostdlib -shared -s -soname "$output" \
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all --no-undefined \
         "$BUILD_DIR/shared-libc-math.o" \
         "$runtime_dir/libakaos-compiler-builtins.a" \
         "$BUILD_DIR/libc.so.6" -o "$BUILD_DIR/$output"
@@ -1098,18 +1112,18 @@ build_cxx_shared_object() {
     clang++ --target=x86_64-unknown-none-elf \
         -nostdlibinc \
         -std=c++17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
         -fno-exceptions -fno-rtti \
         -mno-red-zone -mcmodel=small \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$ROOT_DIR/userspace/libc/tests/shared_cxx.cpp" -o "$object"
     clang --target=x86_64-unknown-none-elf -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$ROOT_DIR/userspace/libc/crt/cxx-dso-fini.c" -o "$fini_object"
-    ld.lld -m elf_x86_64 -nostdlib -shared -soname "$output" \
-        --hash-style=gnu -z max-page-size=0x1000 --no-undefined \
+    ld.lld -m elf_x86_64 -nostdlib -shared -s -soname "$output" \
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all --no-undefined \
         "$object" "$fini_object" --no-as-needed "$BUILD_DIR/libc.so.6" \
         -o "$BUILD_DIR/$output"
 }
@@ -1121,18 +1135,18 @@ build_shared_cxx_runtime() {
         bash "$ROOT_DIR/tools/build-compiler-builtins.sh" --arch x86_64
     fi
     local compiler_builtins="$runtime_dir/libakaos-compiler-builtins.a"
-    ld.lld -m elf_x86_64 -nostdlib -shared --eh-frame-hdr -soname libunwind.so.1 \
-        --hash-style=gnu -z max-page-size=0x1000 --no-undefined \
+    ld.lld -m elf_x86_64 -nostdlib -shared -s --eh-frame-hdr -soname libunwind.so.1 \
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all --no-undefined \
         --whole-archive "$runtime_dir/libunwind.a" --no-whole-archive \
         "$compiler_builtins" \
         "$BUILD_DIR/libc.so.6" -o "$BUILD_DIR/libunwind.so.1"
-    ld.lld -m elf_x86_64 -nostdlib -shared --eh-frame-hdr -soname libc++abi.so.1 \
-        --hash-style=gnu -z max-page-size=0x1000 --no-undefined \
+    ld.lld -m elf_x86_64 -nostdlib -shared -s --eh-frame-hdr -soname libc++abi.so.1 \
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all --no-undefined \
         --whole-archive "$runtime_dir/libc++abi.a" --no-whole-archive \
         "$BUILD_DIR/libunwind.so.1" "$BUILD_DIR/libc.so.6" \
         -o "$BUILD_DIR/libc++abi.so.1"
-    ld.lld -m elf_x86_64 -nostdlib -shared --eh-frame-hdr -soname libc++.so.1 \
-        --hash-style=gnu -z max-page-size=0x1000 --no-undefined \
+    ld.lld -m elf_x86_64 -nostdlib -shared -s --eh-frame-hdr -soname libc++.so.1 \
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all --no-undefined \
         --whole-archive "$runtime_dir/libc++.a" --no-whole-archive \
         "$compiler_builtins" "$BUILD_DIR/libc++abi.so.1" \
         "$BUILD_DIR/libunwind.so.1" "$BUILD_DIR/libc.so.6" \
@@ -1147,12 +1161,12 @@ build_dynamic_cpp_program() {
     clang++ --target=x86_64-unknown-none-elf \
         -nostdlibinc \
         -std=c++17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fstack-protector-strong -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -fexceptions -frtti -D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE \
         -mno-red-zone -mcmodel=small \
         -I"$runtime_dir/include/c++/v1" -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" --no-as-needed \
@@ -1166,12 +1180,12 @@ build_static_shared_object() {
     local object="$BUILD_DIR/shared-static.o"
     clang --target=x86_64-unknown-none-elf \
         -std=c17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
         -ftls-model=initial-exec \
         -mno-red-zone -mcmodel=small \
         -c "$ROOT_DIR/userspace/libc/tests/shared_static.c" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -shared -soname libakaos-static.so \
-        --hash-style=gnu -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -shared -s -soname libakaos-static.so \
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         "$object" -o "$BUILD_DIR/$output"
 }
 
@@ -1180,10 +1194,10 @@ build_versioned_shared_object() {
     local object="$BUILD_DIR/shared-versioned.o"
     clang --target=x86_64-unknown-none-elf \
         -std=c17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
         -c "$ROOT_DIR/userspace/libc/tests/shared_versioned.c" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -shared -soname libakaos-versioned.so \
-        --hash-style=gnu -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -shared -s -soname libakaos-versioned.so \
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --version-script "$ROOT_DIR/userspace/libc/tests/shared_versioned.map" \
         "$object" -o "$BUILD_DIR/$output"
 }
@@ -1193,10 +1207,10 @@ build_dependent_shared_object() {
     local object="$BUILD_DIR/shared-dependent.o"
     clang --target=x86_64-unknown-none-elf \
         -std=c17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         -c "$ROOT_DIR/userspace/libc/tests/shared_dependent.c" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -shared -soname libakaos-dependent.so -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -shared -s -soname libakaos-dependent.so -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         "$object" "$BUILD_DIR/libakaos-demo.so" "$BUILD_DIR/libakaos-versioned.so" \
         -o "$BUILD_DIR/$output"
 }
@@ -1208,26 +1222,26 @@ build_loader_fanout_objects() {
         local provider_output="$BUILD_DIR/libakaos-loader-dep-$index.so"
         clang --target=x86_64-unknown-none-elf \
             -std=c17 -O2 -Wall -Wextra -Werror \
-            -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+            -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
             -mno-red-zone -mcmodel=small \
             -DAKAOS_LOADER_DEPENDENCY_INDEX=$index \
             -c "$ROOT_DIR/userspace/libc/tests/shared_loader_leaf.c" \
             -o "$provider_object"
-        ld.lld -m elf_x86_64 -nostdlib -shared \
+        ld.lld -m elf_x86_64 -nostdlib -shared -s \
             -soname "libakaos-loader-dep-$index.so" \
-            -z max-page-size=0x1000 "$provider_object" \
+            -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all "$provider_object" \
             -o "$provider_output"
         provider_objects+=("$provider_output")
     done
     local fanout_object="$BUILD_DIR/shared-loader-fanout.o"
     clang --target=x86_64-unknown-none-elf \
         -std=c17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         -c "$ROOT_DIR/userspace/libc/tests/shared_loader_fanout.c" \
         -o "$fanout_object"
-    ld.lld -m elf_x86_64 -nostdlib -shared \
-        -soname libakaos-loader-fanout.so -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -shared -s \
+        -soname libakaos-loader-fanout.so -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --no-undefined "$fanout_object" --no-as-needed \
         "${provider_objects[@]}" -o "$BUILD_DIR/libakaos-loader-fanout.so"
 }
@@ -1236,18 +1250,18 @@ build_runtime_library() {
     local output="$1"
     local runtime_id="$2"
     local source="${3:-$ROOT_DIR/userspace/libc/tests/desktop_runtime.c}"
-    if [[ "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" ]]; then
+    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" ]]; then
         return 0
     fi
     local object="$BUILD_DIR/runtime-${runtime_id}.o"
     clang --target=x86_64-unknown-none-elf \
         -std=c17 -Os -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         -DAKAOS_RUNTIME_ID="$runtime_id" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -shared -soname "$output" -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -shared -s -soname "$output" -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         "$object" "$BUILD_DIR/runtime-io.o" -o "$BUILD_DIR/$output"
 }
 
@@ -1258,12 +1272,12 @@ build_dynamic_program() {
     local main_object="$BUILD_DIR/user-$name-main.o"
     clang --target=x86_64-unknown-none-elf \
         -std=c17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$main_object"
-    ld.lld -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-crt0.o" "$main_object" \
@@ -1287,13 +1301,13 @@ build_upstream_glib_program() {
 
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         "${upstream_cflags[@]}" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$object"
 
-    ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" \
@@ -1341,7 +1355,7 @@ build_upstream_cairo_program() {
     fi
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         "${font_flags[@]}" \
         "${gobject_flags[@]}" \
@@ -1357,7 +1371,7 @@ build_upstream_cairo_program() {
     [[ -n "$g_lib" ]] && cairo_glib_libs+=("$g_lib")
     local cairo_lib="$(akaos_find_lib 'libcairo.so.2.*' "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/lib" "$UPSTREAM_CAIRO_BUILD/src")"
     local pixman_lib="$(akaos_find_lib 'libpixman-1.so.0.*' "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/lib" "$UPSTREAM_PIXMAN_BUILD/pixman")"
-    ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" \
@@ -1377,12 +1391,12 @@ build_upstream_freetype_program() {
     local freetype_lib="$(akaos_find_lib 'libfreetype.so.6.*' "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/lib" "$UPSTREAM_FREETYPE_BUILD")"
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         -I"$UPSTREAM_GRAPHICS_SYSROOT/usr/local/include/freetype2" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" \
@@ -1399,13 +1413,13 @@ build_upstream_harfbuzz_program() {
     local freetype_lib="$(akaos_find_lib 'libfreetype.so.6.*' "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/lib" "$UPSTREAM_FREETYPE_BUILD")"
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         -I"$UPSTREAM_GRAPHICS_SYSROOT/usr/local/include/freetype2" \
         -I"$UPSTREAM_GRAPHICS_SYSROOT/usr/local/include/harfbuzz" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" \
@@ -1425,12 +1439,12 @@ build_upstream_fontconfig_program() {
     local freetype_lib="$(akaos_find_lib 'libfreetype.so.6.*' "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/lib" "$UPSTREAM_FREETYPE_BUILD")"
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         -I"$UPSTREAM_GRAPHICS_SYSROOT/usr/local/include" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" \
@@ -1448,12 +1462,12 @@ build_upstream_fribidi_program() {
     local fribidi_lib="$(find "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/lib" "$UPSTREAM_FRIBIDI_BUILD/lib" -name 'libfribidi.so.0.*' 2>/dev/null | sort -V | tail -n 1)"
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         -I"$UPSTREAM_GRAPHICS_SYSROOT/usr/local/include" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" \
@@ -1476,11 +1490,11 @@ build_upstream_pango_program() {
     read -r -a pkg_libs <<< "$(env "${pkg_env[@]}" pkg-config --libs pangocairo pangoft2 fontconfig)"
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small "${pkg_cflags[@]}" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" \
@@ -1502,11 +1516,11 @@ build_upstream_graphene_program() {
     read -r -a pkg_libs <<< "$(env "${pkg_env[@]}" pkg-config --libs graphene-gobject-1.0)"
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small "${pkg_cflags[@]}" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" \
@@ -1539,7 +1553,7 @@ build_upstream_gtk_program() {
     done
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small "${pkg_cflags[@]}" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$object"
@@ -1551,7 +1565,7 @@ build_upstream_gtk_program() {
         "$protocol_xml" "$protocol_source"
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small "${pkg_cflags[@]}" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -I"$UPSTREAM_GRAPHICS_SYSROOT/usr/local/include" \
@@ -1559,13 +1573,13 @@ build_upstream_gtk_program() {
         -c "$wayland_source" -o "$wayland_object"
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small "${pkg_cflags[@]}" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -I"$UPSTREAM_GRAPHICS_SYSROOT/usr/local/include" \
         -I"$BUILD_DIR/gtk-wayland-test" \
         -c "$protocol_source" -o "$protocol_object"
-    ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" "$wayland_object" \
@@ -1592,11 +1606,11 @@ build_upstream_gtk3_program() {
     done
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small "${pkg_cflags[@]}" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" \
@@ -1622,11 +1636,11 @@ build_upstream_gtk3_x11_program() {
     done
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small "${pkg_cflags[@]}" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" \
@@ -1653,11 +1667,11 @@ build_upstream_x11_program() {
     done
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small "${pkg_cflags[@]}" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" \
@@ -1683,11 +1697,11 @@ build_upstream_x11_wm_program() {
     done
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small "${pkg_cflags[@]}" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" \
@@ -1741,33 +1755,33 @@ build_upstream_wayland_bridge_program() {
         "$foreign_toplevel_protocol_xml" "$foreign_toplevel_protocol_source"
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -I"$include_dir" -I"$protocol_dir" \
         -c "$protocol_source" -o "$protocol_object"
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -I"$include_dir" -I"$protocol_dir" \
         -c "$layer_protocol_source" -o "$layer_protocol_object"
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -I"$include_dir" -I"$protocol_dir" \
         -c "$foreign_toplevel_protocol_source" -o "$foreign_toplevel_protocol_object"
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -I"$include_dir" -I"$protocol_dir" \
         -c "$source" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" "$protocol_object" \
@@ -1796,11 +1810,11 @@ build_upstream_xkbcommon_program() {
     done
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small "${pkg_cflags[@]}" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$object"
-    ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" \
@@ -1834,26 +1848,26 @@ build_upstream_wayland_program() {
         "$foreign_protocol_xml" "$foreign_protocol_source"
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" -I"$include_dir" \
         -I"$protocol_dir" \
         -c "$source" -o "$object"
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -I"$include_dir" -I"$protocol_dir" \
         -c "$protocol_source" -o "$protocol_object"
     clang --target=x86_64-unknown-none-elf \
         -std=gnu17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -mno-red-zone -mcmodel=small \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -I"$include_dir" -I"$protocol_dir" \
         -c "$foreign_protocol_source" -o "$foreign_protocol_object"
-    ld.lld -m elf_x86_64 -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m elf_x86_64 -nostdlib -pie -s --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/user-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" "$protocol_object" \
@@ -1866,7 +1880,7 @@ build_upstream_wayland_program() {
 
 clang --target=x86_64-unknown-none-elf \
     -std=c17 -O2 -Wall -Wextra -Werror \
-    -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+    -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
     -mno-red-zone -mcmodel=small \
     -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
     -c "$ROOT_DIR/userspace/libc/tests/desktop_io.c" \
@@ -2118,10 +2132,8 @@ if [[ "$menu_software" == "apps" ]]; then
     need_upstream_gui=0
     echo "[INFO] 'apps' software bundle selected (all applications without heavy upstream GUI libraries). Skipping heavy upstream GUI toolkits (Wayland, GTK, Qt, Cairo)."
 elif [[ "$target_desktop" == "none" ]]; then
-    if [[ "$menu_software" == "dev" || "$menu_software" == "net" || "$menu_software" == "minimal" || "$menu_software" == "none" ]]; then
-        need_upstream_gui=0
-        echo "[INFO] Headless/console profile selected ($menu_software bundle with no desktop). Skipping heavy upstream GUI toolkits (Wayland, GTK, Qt, Cairo)."
-    fi
+    need_upstream_gui=0
+    echo "[INFO] Headless/console profile selected ($menu_software bundle with no desktop). Skipping heavy upstream GUI toolkits (Wayland, GTK, Qt, Cairo)."
 fi
 
 if [[ "$need_upstream_gui" -eq 1 ]]; then
@@ -2483,6 +2495,11 @@ build_runtime_library libgtk-4.so 5
 build_runtime_library libQt6Core.so 6
 build_runtime_library libQt6Gui.so 7
 build_runtime_library libQt6Widgets.so 8
+printf '%s\n' "$USER_HARDENING_VERSION" > "$USER_HARDENING_STAMP"
+if [[ "$target_desktop" == "onyx" ]]; then
+    echo "[BUILD] Hardened Onyx desktop and native application suite"
+    bash "$ROOT_DIR/tools/build-onyx.sh" --stage all
+fi
 for image in HELLO.ELF HELLO_PIE.ELF CAT.ELF LS.ELF DIR.ELF DIRCOLORS.ELF DIRNAME.ELF GREP.ELF HEAD.ELF TAIL.ELF WC.ELF UNAME.ELF AKAFETCH.ELF WHOAMI.ELF TOUCH.ELF MKDIR.ELF RM.ELF CP.ELF MV.ELF PWD.ELF ECHO.ELF CLEAR.ELF SYNC.ELF CHMOD.ELF CHOWN.ELF TED.ELF INIT.ELF LOGIN.ELF SU.ELF PASSWD.ELF REBOOT.ELF POWEROFF.ELF LUMEN.ELF PALETTE.ELF TERMINAL.ELF BEEP.ELF PING.ELF NETSTAT.ELF TTY.ELF STTY.ELF PS.ELF AKASH.ELF NSLOOKUP.ELF CURL.ELF PKG.ELF WGET.ELF HTTPD.ELF AKAOS_CONFIG.ELF SYSMON.ELF IP.ELF MOUNT.ELF UMOUNT.ELF TELNETD.ELF TFTPD.ELF TFTP.ELF STARTLXQT.ELF NOTEPAD.ELF TASKMGR.ELF WEBVIEWER.ELF STATUS_CGI.ELF LESS.ELF MORE.ELF FIND.ELF SORT.ELF UNIQ.ELF XARGS.ELF TEST.ELF SSHD.ELF SSH.ELF SLEEP.ELF WHICH.ELF ENV.ELF CUT.ELF TR.ELF DF.ELF DU.ELF KILL.ELF PKILL.ELF UPTIME.ELF FREE.ELF VMSTAT.ELF WATCH.ELF SED.ELF DIFF.ELF DIFF3.ELF CMP.ELF PATCH.ELF TAR.ELF CPIO.ELF CRON.ELF CROND.ELF CRONTAB.ELF CSPLIT.ELF DATE.ELF DC.ELF DECLARE.ELF DD.ELF DDRESCUE.ELF DDRESCUELOG.ELF GZIP.ELF GUNZIP.ELF HISTORY.ELF HOSTNAME.ELF ROUTE.ELF TRACEROUTE.ELF DIG.ELF ARP.ELF LSCPU.ELF LSPCI.ELF GPUINFO.ELF SNDINFO.ELF ACPI.ELF DLTEST.ELF DISPLAY_PROTOCOLS.ELF; do
     # ET_DYN hello-pie legitimately carries relative relocations; the kernel
     # applies those at its fixed native load base. Reject only relocation
@@ -3724,7 +3741,7 @@ fi
 UPSTREAM_X11_INITRAMFS_ARGS=()
 # The console profile packages no desktop files, and the client libraries of
 # the X Window System belong to the desktop.
-if [[ "$target_desktop" != "none" &&
+if [[ "$target_desktop" == "hellodesktop" &&
       -f "$UPSTREAM_GRAPHICS_SYSROOT/usr/local/lib/libX11.so.6" ]]; then
     echo "[BUILD] Staging the upstream X11 client libraries"
     for x11_library in \
@@ -3767,9 +3784,7 @@ echo "[BUILD] akaOS initramfs archive (Desktop: $target_desktop, Session: $sessi
 # Synthesize /etc/akaos.conf based on user selection
 autostart_val=0
 conf_desktop="$target_desktop"
-if [[ "$conf_desktop" == "none" ]]; then
-    conf_desktop="hellodesktop"
-elif [[ "$session_mode" == "desktop" || "$target_desktop" != "none" ]]; then
+if [[ "$session_mode" == "desktop" && "$target_desktop" != "none" ]]; then
     autostart_val=1
 fi
 cat > "$BUILD_DIR/akaos.conf" <<EOF
@@ -3801,6 +3816,9 @@ if [[ "$target_desktop" == "hellodesktop" ]]; then
     desktop_files=(
         --file "/bin/lumen:$BUILD_DIR/LUMEN.ELF:exec"
         --file "/bin/xserver:$BUILD_DIR/XSERVER.ELF:exec"
+        --file "/bin/x11-server:$BUILD_DIR/DISPLAY_PROTOCOLS.ELF:exec"
+        --file "/bin/display-protocols:$BUILD_DIR/DISPLAY_PROTOCOLS.ELF:exec"
+        --file "/bin/wayland-compositor:$BUILD_DIR/DISPLAY_PROTOCOLS.ELF:exec"
         --file "/bin/hellodesktop-session:$BUILD_DIR/HELLODESKTOP_SESSION.ELF:exec"
         --file "/bin/terminal:$BUILD_DIR/TERMINAL.ELF:exec"
     )
@@ -4001,10 +4019,6 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$BUILD_DIR/initramfs.img" $(get_initra
     --file "/bin/xsdisplay:$BUILD_DIR/XSDISPLAY.ELF:exec" \
     --file "/bin/dbus-daemon:$BUILD_DIR/DBUS_DAEMON.ELF:exec" \
     --file "/bin/dltest:$BUILD_DIR/DLTEST.ELF:exec" \
-    --file "/bin/display-protocols:$BUILD_DIR/DISPLAY_PROTOCOLS.ELF:exec" \
-    --file "/bin/xserver:$BUILD_DIR/XSERVER.ELF:exec" \
-    --file "/bin/x11-server:$BUILD_DIR/DISPLAY_PROTOCOLS.ELF:exec" \
-    --file "/bin/wayland-compositor:$BUILD_DIR/DISPLAY_PROTOCOLS.ELF:exec" \
     --dir "/lib" \
     --file "/lib/ld-akaos.so:$BUILD_DIR/LD_AKAOS.ELF:exec" \
     --file "/lib/libc.so.6:$BUILD_DIR/libc.so.6:0444" \
@@ -4065,7 +4079,7 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$BUILD_DIR/initramfs.img" $(get_initra
     --file "/lib/libakaos-capacity-11.so:$BUILD_DIR/libakaos-versioned.so:0444" \
     --file "/lib/libpthread.so:$BUILD_DIR/libpthread.so:0444" \
     --file "/lib/libpthread.so.0:$BUILD_DIR/libpthread.so:0444" \
-    $([[ "$target_desktop" == "none" && "$menu_software" != "minimal" ]] && echo "
+    $([[ "$target_desktop" == "hellodesktop" && "$menu_software" != "minimal" ]] && echo "
     --file /lib/libglib.so:$BUILD_DIR/libglib.so:0444
     --file /lib/libglib-2.0.so.0:$BUILD_DIR/libglib.so:0444
     --file /lib/libgobject-2.0.so.0:$BUILD_DIR/libglib.so:0444
@@ -4110,6 +4124,11 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$BUILD_DIR/initramfs.img" $(get_initra
     --dir "/usr/share/aspell" \
     --file "/usr/share/aspell/en.dict:$ROOT_DIR/userspace/share/aspell/en.dict:0644" \
     --file "/usr/share/aspell/en_US.dict:$ROOT_DIR/userspace/share/aspell/en_US.dict:0644"
+if [[ "$target_desktop" == "onyx" ]]; then
+    python3 "$ROOT_DIR/tools/stage-onyx-initramfs.py" "$BUILD_DIR/initramfs.img" \
+        --sysroot "$UPSTREAM_GRAPHICS_SYSROOT" --runtime "$BUILD_DIR" \
+        --mkinitramfs "$ROOT_DIR/tools/mkinitramfs.py"
+fi
 (cd "$BUILD_DIR" && objcopy -I binary -O elf64-x86-64 -B i386:x86-64 \
     initramfs.img initramfs_archive.o)
 
@@ -4182,12 +4201,18 @@ if [[ "$low_memory_profile" -eq 1 ]]; then
     low_memory_cflags=(-DXSCORE_LOW_MEMORY=1)
     export AKAOS_LOW_MEMORY_PROFILE=1
 fi
+XSCORE_NEWEST_HEADER=""
+while IFS= read -r hdr; do
+    if [[ -z "$XSCORE_NEWEST_HEADER" || "$hdr" -nt "$XSCORE_NEWEST_HEADER" ]]; then
+        XSCORE_NEWEST_HEADER="$hdr"
+    fi
+done < <(find "$INCLUDE_DIR" "$ROOT_DIR/xscore/include" "$GENERATED_DIR" -type f -name '*.h' 2>/dev/null)
 XSCORE_OBJECTS=()
 for source in "${XSCORE_C_SOURCES[@]}"; do
     rel_source="${source#$ROOT_DIR/}"
     obj_name="${rel_source//\//_}"
     object="$BUILD_DIR/${obj_name%.c}.o"
-    if [[ "${AKAOS_REBUILD_KERNEL:-0}" != "1" && -f "$object" && "$object" -nt "$source" ]]; then
+    if [[ "${AKAOS_REBUILD_KERNEL:-0}" != "1" && -f "$object" && "$object" -nt "$source" && ( -z "$XSCORE_NEWEST_HEADER" || "$object" -nt "$XSCORE_NEWEST_HEADER" ) ]]; then
         XSCORE_OBJECTS+=("$object")
         continue
     fi
@@ -4313,7 +4338,7 @@ log_artifact_sizes() {
 
 # POST-BUILD STRIPPING (akaOS Minimization Directive)
 strip_artifacts() {
-    find build/ -name "*.ELF" -exec strip --strip-all {} +
+    find build/ -name "*.ELF" -exec llvm-strip -s --strip-all {} +
 }
 
 if [[ "$need_iso_image" -eq 1 ]]; then

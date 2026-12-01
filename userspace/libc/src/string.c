@@ -668,6 +668,58 @@ size_t wcsspn(const wchar_t *wide, const wchar_t *accept) {
     return count;
 }
 
+void *mempcpy(void *destination, const void *source, size_t length) {
+    if (!destination || !source || length == 0U) return destination;
+    memcpy(destination, source, length);
+    return (unsigned char *)destination + length;
+}
+
+char *stpcpy(char *destination, const char *source) {
+    if (!destination || !source) return destination;
+    while ((*destination = *source) != '\0') {
+        ++destination;
+        ++source;
+    }
+    return destination;
+}
+
+char *stpncpy(char *destination, const char *source, size_t count) {
+    if (!destination || !source) return destination;
+    while (count > 0U && *source != '\0') {
+        *destination++ = *source++;
+        --count;
+    }
+    char *end = destination;
+    while (count > 0U) {
+        *destination++ = '\0';
+        --count;
+    }
+    return end;
+}
+
+char *index(const char *text, int character) {
+    return strchr(text, character);
+}
+
+char *rindex(const char *text, int character) {
+    return strrchr(text, character);
+}
+
+char *strchrnul(const char *text, int character) {
+    if (!text) return NULL;
+    char target = (char)character;
+    while (*text && *text != target) ++text;
+    return (char *)text;
+}
+
+void explicit_bzero(void *destination, size_t length) {
+    if (!destination || length == 0U) return;
+    volatile unsigned char *bytes = (volatile unsigned char *)destination;
+    for (size_t i = 0U; i < length; ++i) {
+        bytes[i] = 0U;
+    }
+}
+
 wchar_t *wmemchr(const wchar_t *wide, wchar_t character, size_t count) {
     if (!wide) return NULL;
     for (size_t index = 0U; index < count; ++index) {
@@ -1325,6 +1377,7 @@ char *strerror(int errnum) {
         case ENFILE: return "Too many open files in system";
         case EMFILE: return "Too many open files";
         case 25: return "Inappropriate ioctl for device";
+        case 27: return "File too large";
         case 28: return "No space left on device";
         case ESPIPE: return "Illegal seek";
         case 30: return "Read-only file system";

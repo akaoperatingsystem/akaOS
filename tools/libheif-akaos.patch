@@ -1,0 +1,18 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -481,8 +481,13 @@ list(JOIN REQUIRES_PRIVATE " " REQUIRES_PRIVATE)
+ 
+ include(CheckCXXSymbolExists)
+ check_cxx_symbol_exists(_LIBCPP_VERSION cstdlib HAVE_LIBCPP)
+-if(HAVE_LIBCPP)
++if(AKAOS_CROSS_BUILD)
++  # akaOS ships the LLVM C++ runtime under versioned SONAMEs.  Do not emit
++  # -lc++ or -lstdc++ in libheif.pc: the former has no target linker symlink
++  # and the latter would select the Ubuntu host runtime.
++  set(LIBS_PRIVATE "-l:libc++.so.1 -l:libc++abi.so.1 -l:libunwind.so.1")
++elseif(HAVE_LIBCPP)
+   set(LIBS_PRIVATE "-lc++")
+ else()
+   set(LIBS_PRIVATE "-lstdc++")
+ endif()

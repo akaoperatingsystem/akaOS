@@ -15,6 +15,8 @@ extern "C" {
 #define RTLD_NOLOAD 0x0004
 #define RTLD_LOCAL 0x0000
 #define RTLD_GLOBAL 0x0100
+#define RTLD_NODELETE 0x1000
+#define RTLD_DEEPBIND 0x0008
 
 /* Standard lookup scopes.  RTLD_DEFAULT is the process-wide global scope
  * (represented by a null handle); RTLD_NEXT starts after the DSO containing

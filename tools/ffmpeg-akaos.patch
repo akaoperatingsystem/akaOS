@@ -1,0 +1,16 @@
+diff --git a/libavutil/libm.h b/libavutil/libm.h
+--- a/libavutil/libm.h
++++ b/libavutil/libm.h
+@@ -118,7 +118,12 @@
+ ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ DEALINGS IN THE SOFTWARE.
+  */
++#if defined(__AKAOS__)
++#define erf ff_erf
++static inline double ff_erf(double z)
++#else
+ static inline double erf(double z)
++#endif
+ {
+ #ifndef FF_ARRAY_ELEMS
+ #define FF_ARRAY_ELEMS(a) (sizeof(a) / sizeof((a)[0]))

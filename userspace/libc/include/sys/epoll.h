@@ -30,6 +30,10 @@ struct epoll_event {
     epoll_data_t data;
 };
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 int epoll_create(int size);
 int epoll_create1(int flags);
 int epoll_ctl(int epoll_fd, int operation, int descriptor,
@@ -38,5 +42,9 @@ int epoll_wait(int epoll_fd, struct epoll_event *events,
                int maxevents, int timeout);
 int epoll_pwait(int epoll_fd, struct epoll_event *events,
                 int maxevents, int timeout, const void *sigmask);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

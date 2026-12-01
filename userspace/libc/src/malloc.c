@@ -1,9 +1,12 @@
 #include <errno.h>
+#include <fcntl.h>
 #include <float.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <inttypes.h>
+#include <malloc.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -26,9 +29,12 @@ struct block_header {
 _Static_assert(BLOCK_HEADER_SIZE >= sizeof(struct block_header) + sizeof(struct block_header *),
                "heap header must reserve a user-pointer back-reference");
 
+#define AKAOS_HEAP_BINS 16U
 static struct block_header *heap_head = NULL;
 static struct block_header *heap_tail = NULL;
-static struct block_header *heap_free_head = NULL;
+static struct block_header *heap_free_bins[AKAOS_HEAP_BINS];
+static uintptr_t heap_min_address = UINTPTR_MAX;
+static uintptr_t heap_max_address = 0;
 static uint32_t heap_lock_state;
 static pthread_once_t heap_atfork_once = PTHREAD_ONCE_INIT;
 
@@ -76,11 +82,24 @@ static int align_allocation_size(size_t size, size_t *aligned_size) {
     return 0;
 }
 
+static size_t free_bin_index(size_t size) {
+    if (size <= 128U) return size > 16U ? (size - 1U) / 16U : 0U;
+    if (size <= 192U) return 8U;
+    if (size <= 256U) return 9U;
+    if (size <= 384U) return 10U;
+    if (size <= 512U) return 11U;
+    if (size <= 1024U) return 12U;
+    if (size <= 2048U) return 13U;
+    if (size <= 4096U) return 14U;
+    return 15U;
+}
+
 static void free_list_remove(struct block_header *block) {
+    size_t bin = free_bin_index(block->size);
     if (block->free_prev) {
         block->free_prev->free_next = block->free_next;
-    } else if (heap_free_head == block) {
-        heap_free_head = block->free_next;
+    } else if (heap_free_bins[bin] == block) {
+        heap_free_bins[bin] = block->free_next;
     }
     if (block->free_next) {
         block->free_next->free_prev = block->free_prev;
@@ -90,12 +109,13 @@ static void free_list_remove(struct block_header *block) {
 }
 
 static void free_list_insert(struct block_header *block) {
+    size_t bin = free_bin_index(block->size);
     block->free_prev = NULL;
-    block->free_next = heap_free_head;
-    if (heap_free_head) {
-        heap_free_head->free_prev = block;
+    block->free_next = heap_free_bins[bin];
+    if (heap_free_bins[bin]) {
+        heap_free_bins[bin]->free_prev = block;
     }
-    heap_free_head = block;
+    heap_free_bins[bin] = block;
 }
 
 static void set_user_pointer(struct block_header *block, void *user_ptr) {
@@ -108,11 +128,38 @@ static void set_user_pointer(struct block_header *block, void *user_ptr) {
 /* Caller holds heap_lock_state.  Keeping the list mutation in one locked
  * region makes malloc/free/realloc safe when desktop libraries use pthreads. */
 static void *allocate_locked(size_t aligned_size) {
-    /* Search only free blocks, not every allocation in the heap. */
-    struct block_header *curr = heap_free_head;
-
-    while (curr && curr->size < aligned_size) {
-        curr = curr->free_next;
+    /* Search segregated size-class bins so normal allocations finish in O(1). */
+    size_t start_bin = free_bin_index(aligned_size);
+    struct block_header *curr = NULL;
+    for (size_t bin = start_bin; bin < AKAOS_HEAP_BINS; ++bin) {
+        struct block_header *candidate = heap_free_bins[bin];
+        if (!candidate) continue;
+        if (bin == start_bin && bin >= 8U) {
+            size_t probes = 0U;
+            while (candidate && candidate->size < aligned_size && probes < 32U) {
+                candidate = candidate->free_next;
+                ++probes;
+            }
+            if (candidate && candidate->size >= aligned_size) {
+                curr = candidate;
+                break;
+            }
+            continue;
+        }
+        if (bin == AKAOS_HEAP_BINS - 1U) {
+            while (candidate && candidate->size < aligned_size) {
+                candidate = candidate->free_next;
+            }
+            if (candidate) {
+                curr = candidate;
+                break;
+            }
+            continue;
+        }
+        if (candidate->size >= aligned_size) {
+            curr = candidate;
+            break;
+        }
     }
 
     if (curr) {
@@ -160,16 +207,26 @@ static void *allocate_locked(size_t aligned_size) {
 
     void *mem = sbrk((intptr_t)request_size);
     if (mem == (void *)-1) {
-        size_t mmap_size = (request_size + 4095) & ~(size_t)4095;
-        mem = mmap(NULL, mmap_size, PROT_READ | PROT_WRITE,
+        size_t min_mmap_size = (request_size + 4095U) & ~(size_t)4095U;
+        size_t chunk_size = min_mmap_size < 65536U ? 65536U : min_mmap_size;
+        mem = mmap(NULL, chunk_size, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (mem == MAP_FAILED && chunk_size > min_mmap_size) {
+            chunk_size = min_mmap_size;
+            mem = mmap(NULL, chunk_size, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        }
         if (mem == MAP_FAILED) {
             errno = ENOMEM;
             return NULL;
         }
-        request_size = mmap_size;
+        request_size = chunk_size;
     }
 
+    uintptr_t mem_start = (uintptr_t)mem;
+    uintptr_t mem_end = mem_start + request_size;
+    if (mem_start < heap_min_address) heap_min_address = mem_start;
+    if (mem_end > heap_max_address) heap_max_address = mem_end;
     struct block_header *new_block = (struct block_header *)mem;
     new_block->size = request_size - BLOCK_HEADER_SIZE;
     new_block->is_free = 0;
@@ -211,10 +268,11 @@ static void *allocate_locked(size_t aligned_size) {
 static struct block_header *find_allocated_header_locked(const void *ptr) {
     if (!ptr || !heap_head || !heap_tail) return NULL;
 
-    uintptr_t heap_begin = (uintptr_t)heap_head;
-    uintptr_t heap_end = (uintptr_t)heap_tail + BLOCK_HEADER_SIZE + heap_tail->size;
+    uintptr_t heap_begin = heap_min_address;
+    uintptr_t heap_end = heap_max_address;
     uintptr_t user_address = (uintptr_t)ptr;
-    if (user_address < heap_begin + BLOCK_HEADER_SIZE || user_address >= heap_end)
+    if (heap_begin >= heap_end ||
+        user_address < heap_begin + BLOCK_HEADER_SIZE || user_address >= heap_end)
         return NULL;
 
     uintptr_t back_reference_address = user_address - sizeof(struct block_header *);
@@ -240,8 +298,10 @@ static void free_locked(void *ptr) {
     header->user_ptr = NULL;
     *(struct block_header **)((uint8_t *)ptr - sizeof(struct block_header *)) = NULL;
 
-    /* Coalesce with next if free */
-    if (header->next && header->next->is_free) {
+    /* Coalesce with next only if physically contiguous and free */
+    if (header->next && header->next->is_free &&
+        (uint8_t *)header + BLOCK_HEADER_SIZE + header->size ==
+            (uint8_t *)header->next) {
         struct block_header *next = header->next;
         free_list_remove(next);
         header->size += BLOCK_HEADER_SIZE + header->next->size;
@@ -253,8 +313,10 @@ static void free_locked(void *ptr) {
         }
     }
 
-    /* Coalesce with prev if free */
-    if (header->prev && header->prev->is_free) {
+    /* Coalesce with prev only if physically contiguous and free */
+    if (header->prev && header->prev->is_free &&
+        (uint8_t *)header->prev + BLOCK_HEADER_SIZE + header->prev->size ==
+            (uint8_t *)header) {
         struct block_header *prev = header->prev;
         free_list_remove(prev);
         prev->size += BLOCK_HEADER_SIZE + header->size;
@@ -325,8 +387,11 @@ void *realloc(void *ptr, size_t size) {
         return ptr;
     }
 
-    /* Try to merge with next block if free */
+    /* Try to merge with next block only if contiguous and free */
     int merge_next = header->next && header->next->is_free &&
+        (uint8_t *)header + BLOCK_HEADER_SIZE + header->size ==
+            (uint8_t *)header->next &&
+        header->user_ptr == (uint8_t *)header + BLOCK_HEADER_SIZE &&
         header->size <= SIZE_MAX - BLOCK_HEADER_SIZE &&
         header->next->size <= SIZE_MAX - header->size - BLOCK_HEADER_SIZE &&
         header->size + BLOCK_HEADER_SIZE + header->next->size >= aligned_size;
@@ -410,7 +475,7 @@ int posix_memalign(void **memptr, size_t alignment, size_t size) {
         (alignment & (alignment - 1U)) != 0U)
         return EINVAL;
 
-    size_t padded_size = size;
+    size_t padded_size = size == 0U ? alignment : size;
     size_t remainder = padded_size % alignment;
     if (remainder != 0U) {
         size_t padding = alignment - remainder;
@@ -459,6 +524,27 @@ long long llabs(long long value) {
 
 intmax_t imaxabs(intmax_t value) {
     return value < 0 ? -value : value;
+}
+
+void *reallocarray(void *ptr, size_t nmemb, size_t size) {
+    if (nmemb != 0U && size > SIZE_MAX / nmemb) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    return realloc(ptr, nmemb * size);
+}
+
+imaxdiv_t imaxdiv(intmax_t numerator, intmax_t denominator) {
+    imaxdiv_t result = { numerator / denominator, numerator % denominator };
+    return result;
+}
+
+intmax_t strtoimax(const char *nptr, char **endptr, int base) {
+    return (intmax_t)strtoll(nptr, endptr, base);
+}
+
+uintmax_t strtoumax(const char *nptr, char **endptr, int base) {
+    return (uintmax_t)strtoull(nptr, endptr, base);
 }
 
 div_t div(int numerator, int denominator) {
@@ -797,6 +883,59 @@ long double strtold_l(const char *nptr, char **endptr, locale_t locale) {
 
 void abort(void) {
     _exit(134);
+}
+
+struct mallinfo2 mallinfo2(void) {
+    struct mallinfo2 info;
+    memset(&info, 0, sizeof(info));
+    heap_initialize();
+    heap_lock_acquire();
+    for (struct block_header *cur = heap_head; cur; cur = cur->next) {
+        size_t total = BLOCK_HEADER_SIZE + cur->size;
+        info.arena += total;
+        if (cur->is_free) {
+            ++info.ordblks;
+            info.fordblks += cur->size;
+        } else {
+            info.uordblks += cur->size;
+        }
+    }
+    if (heap_tail && heap_tail->is_free) {
+        info.keepcost = heap_tail->size;
+    }
+    heap_lock_release();
+    return info;
+}
+
+int mallopt(int param, int value) {
+    (void)param;
+    (void)value;
+    return 1;
+}
+
+int malloc_trim(size_t pad) {
+    (void)pad;
+    return 0;
+}
+
+void *memalign(size_t alignment, size_t size) {
+    void *ptr = NULL;
+    int rc = posix_memalign(&ptr, alignment < sizeof(void *) ? sizeof(void *) : alignment, size);
+    if (rc != 0) {
+        errno = rc;
+        return NULL;
+    }
+    return ptr;
+}
+
+size_t malloc_usable_size(void *ptr) {
+    if (!ptr) return 0U;
+    heap_initialize();
+    heap_lock_acquire();
+    struct block_header *header = find_allocated_header_locked(ptr);
+    size_t size = header ? header->size : 0U;
+    heap_lock_release();
+    return size;
 }
 
 void exit(int status) {

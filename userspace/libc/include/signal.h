@@ -2,11 +2,18 @@
 #define AKAOS_LIBC_SIGNAL_H
 
 #include <akaos/signal.h>
+#include <sys/types.h>
 
+#ifndef __akaos_sigset_t_defined
+#define __akaos_sigset_t_defined
 typedef uint32_t sigset_t;
+#endif
 typedef int sig_atomic_t;
 
 #define NSIG 32
+#define _NSIG NSIG
+#define SIGRTMIN 32
+#define SIGRTMAX 31
 #define SIG_BLOCK AKAOS_SIG_BLOCK
 #define SIG_UNBLOCK AKAOS_SIG_UNBLOCK
 #define SIG_SETMASK AKAOS_SIG_SETMASK
@@ -24,7 +31,10 @@ typedef int sig_atomic_t;
 #endif
 #define BUS_ADRERR AKAOS_BUS_ADRERR
 
+#ifndef _SIGINFO_T_DEFINED
+#define _SIGINFO_T_DEFINED
 typedef struct akaos_siginfo siginfo_t;
+#endif
 
 #define SIGHUP   AKAOS_SIGHUP
 #define SIGINT   AKAOS_SIGINT
@@ -87,9 +97,17 @@ int sigfillset(sigset_t *set);
 int sigaddset(sigset_t *set, int signal_number);
 int sigdelset(sigset_t *set, int signal_number);
 int sigismember(const sigset_t *set, int signal_number);
+int sigisemptyset(const sigset_t *set);
 int sigprocmask(int how, const sigset_t *set, sigset_t *old_set);
+int pthread_sigmask(int how, const sigset_t *set, sigset_t *old_set);
+int sigwait(const sigset_t *set, int *sig);
+int sigwaitinfo(const sigset_t *set, siginfo_t *info);
+struct timespec;
+int sigtimedwait(const sigset_t *set, siginfo_t *info,
+                 const struct timespec *timeout);
 int sigreturn(void);
 void __akaos_sigreturn_trampoline(void);
+int sigpending(sigset_t *set);
 const char *strsignal(int sig);
 
 #ifdef __cplusplus

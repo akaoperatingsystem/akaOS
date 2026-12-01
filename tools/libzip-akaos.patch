@@ -1,0 +1,9 @@
+diff --git a/lib/compat.h b/lib/compat.h
+--- a/lib/compat.h
++++ b/lib/compat.h
+@@ -199,1 +199,5 @@
++#ifndef EFBIG
++#define EFBIG EOVERFLOW
++#endif
++
+ #ifndef HAVE_MEMCPY_S

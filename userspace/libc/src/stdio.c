@@ -1745,6 +1745,15 @@ ssize_t getline(char **lineptr, size_t *capacity, FILE *stream) {
     return getdelim(lineptr, capacity, '\n', stream);
 }
 
+int fputs_unlocked(const char *text, FILE *stream) {
+    if (!text) {
+        errno = EINVAL;
+        return EOF;
+    }
+    size_t length = strlen(text);
+    return fwrite_unlocked(text, 1U, length, stream) == length ? 0 : EOF;
+}
+
 int fputs(const char *text, FILE *stream) {
     if (!text) {
         errno = EINVAL;

@@ -1,0 +1,127 @@
+# Japanese translation for Onyx.
+# This file is distributed under the same license as Onyx.
+msgid ""
+msgstr ""
+"Project-Id-Version: Onyx\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-11-25 00:00+0000\n"
+"PO-Revision-Date: 2026-11-25 00:00+0000\n"
+"Last-Translator: Onyx contributors\n"
+"Language-Team: Japanese\n"
+"Language: ja\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Onyx"
+msgstr "Onyx"
+
+msgid "akaOS"
+msgstr "akaOS"
+
+msgid "Terminal"
+msgstr "ターミナル"
+
+msgid "Files"
+msgstr "ファイル"
+
+msgid "Settings"
+msgstr "設定"
+
+msgid "Text Editor"
+msgstr "テキストエディター"
+
+msgid "Calculator"
+msgstr "電卓"
+
+msgid "Calendar"
+msgstr "カレンダー"
+
+msgid "System Monitor"
+msgstr "システムモニター"
+
+msgid "Video Player"
+msgstr "動画プレーヤー"
+
+msgid "Preview"
+msgstr "プレビュー"
+
+msgid "Search"
+msgstr "検索"
+
+msgid "Open"
+msgstr "開く"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgid "Apply"
+msgstr "適用"
+
+msgid "Back"
+msgstr "戻る"
+
+msgid "Close"
+msgstr "閉じる"
+
+msgid "Minimize"
+msgstr "最小化"
+
+msgid "Maximize"
+msgstr "最大化"
+
+msgid "Lock Screen"
+msgstr "画面をロック"
+
+msgid "Log Out"
+msgstr "ログアウト"
+
+msgid "Shut Down"
+msgstr "シャットダウン"
+
+msgid "Restart"
+msgstr "再起動"
+
+msgid "Sleep"
+msgstr "スリープ"
+
+msgid "Display"
+msgstr "ディスプレイ"
+
+msgid "Audio"
+msgstr "オーディオ"
+
+msgid "Theme"
+msgstr "テーマ"
+
+msgid "Network"
+msgstr "ネットワーク"
+
+msgid "Language"
+msgstr "言語"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "VPN"
+msgstr "VPN"
+
+msgid "PID"
+msgstr "PID"
+
+msgid "MiB"
+msgstr "MiB"
+
+msgid "Welcome, {name}!"
+msgstr "{name}さん、ようこそ！"
+
+msgid "{n} process"
+msgid_plural "{n} processes"
+msgstr[0] "{n} 件のプロセス"

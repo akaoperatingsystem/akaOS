@@ -10,7 +10,15 @@
 #define AF_UNIX 1
 #define AF_LOCAL AF_UNIX
 #define AF_INET 2
+#define AF_BRIDGE 7
 #define AF_INET6 10
+#define AF_NETLINK 16
+#define AF_PACKET 17
+#define AF_MPLS 28
+#define AF_VSOCK 40
+#define PF_NETLINK AF_NETLINK
+#define PF_PACKET AF_PACKET
+#define PF_VSOCK AF_VSOCK
 #define PF_UNSPEC AF_UNSPEC
 #define PF_UNIX AF_UNIX
 #define PF_LOCAL AF_UNIX
@@ -20,7 +28,10 @@
 
 #define SOCK_STREAM 1
 #define SOCK_DGRAM  2
+#define SOCK_RAW    3
+#define SOCK_RDM    4
 #define SOCK_SEQPACKET 5
+#define SOCK_DCCP   6
 #define SOCK_NONBLOCK 0x800
 #define SOCK_CLOEXEC 0x80000
 #define SOMAXCONN 128
@@ -45,7 +56,21 @@
 #define SO_NOSIGPIPE 0x1022
 #define SO_NREAD 0x1020
 #define SO_PROTOCOL_INFO 0x2005
+#define SO_PASSCRED 16
+#define SO_RCVTIMEO 20
+#define SO_SNDTIMEO 21
+#define SO_BINDTODEVICE 25
+#define SO_ATTACH_FILTER 26
+#define SO_DETACH_FILTER 27
 #define SO_ACCEPTCONN 30
+#define SO_PEERSEC 31
+#define SO_SNDBUFFORCE 32
+#define SO_RCVBUFFORCE 33
+#define SO_COOKIE 57
+#define SO_PEERGROUPS 59
+#define SO_BINDTOIFINDEX 62
+#define SOL_PACKET 263
+#define SOL_NETLINK 270
 
 #define SCM_RIGHTS 1
 #define SCM_CREDENTIALS 2
@@ -76,16 +101,27 @@ struct sockaddr_storage {
     uint64_t __ss_align;
 };
 
+#if !defined(__UAPI_DEF_IN_ADDR) || !__UAPI_DEF_IN_ADDR
 struct in_addr {
     uint32_t s_addr;
 };
+#undef __UAPI_DEF_IN_ADDR
+#define __UAPI_DEF_IN_ADDR 0
+#endif
 
+#if !defined(__UAPI_DEF_SOCKADDR_IN) || !__UAPI_DEF_SOCKADDR_IN
 struct sockaddr_in {
     uint16_t       sin_family;
     uint16_t       sin_port;
     struct in_addr sin_addr;
     unsigned char  sin_zero[8];
 };
+#undef __UAPI_DEF_SOCKADDR_IN
+#define __UAPI_DEF_SOCKADDR_IN 0
+#endif
+#ifndef __UAPI_DEF_IN_CLASS
+#define __UAPI_DEF_IN_CLASS 0
+#endif
 
 struct sockaddr_un {
     uint16_t sun_family;
@@ -149,6 +185,7 @@ int connect(int sockfd, const struct sockaddr *addr, socklen_t addrlen);
 int bind(int sockfd, const struct sockaddr *addr, socklen_t addrlen);
 int listen(int sockfd, int backlog);
 int accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen);
+int accept4(int sockfd, struct sockaddr *addr, socklen_t *addrlen, int flags);
 int getsockname(int sockfd, struct sockaddr *addr, socklen_t *addrlen);
 int getpeername(int sockfd, struct sockaddr *addr, socklen_t *addrlen);
 int setsockopt(int sockfd, int level, int option, const void *optval,

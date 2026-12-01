@@ -1,6 +1,7 @@
 #include <xscore/tty.h>
 #include <xscore/file.h>
 #include <xscore/process.h>
+#include <xscore/syscall.h>
 #include <xscore/thread.h>
 #include <xscore/serial.h>
 #include <xscore/virtio_input.h>
@@ -47,6 +48,7 @@ static int tty_extended = 0;
 static int tty_capslock = 0;
 static int tty_altgr = 0;
 static int tty_initialized = 0;
+static xscore_spinlock_t tty_poll_lock = XSCORE_SPINLOCK_INIT;
 static int tty_irq_enabled;
 static int tty_echo_enabled = 1;
 static struct akaos_termios tty_termios;
@@ -638,12 +640,7 @@ static void tty_process_char(char c) {
     }
 }
 
-void xscore_tty_input_char(char c) {
-    /* Publish each physical byte immediately for input-event consumers. */
-    xscore_input_publish(AKAOS_EV_TEXT, (uint16_t)(uint8_t)c,
-                         (int32_t)(uint8_t)c);
-    if (xscore_input_is_grabbed()) return;
-
+static void tty_deliver_char(char c) {
     /* Do not lose bytes that arrive while a previous canonical/raw read is
      * ready.  During a drain, IRQ input is queued as well so it cannot race
      * the line currently being assembled. */
@@ -652,6 +649,22 @@ void xscore_tty_input_char(char c) {
         return;
     }
     tty_process_char(c);
+}
+
+static void tty_input_serial_char(char c) {
+    /* Serial console input must continue reaching the active TTY/shell even
+     * while a graphical compositor holds /dev/input/event0 grabbed. */
+    xscore_input_publish(AKAOS_EV_TEXT, (uint16_t)(uint8_t)c,
+                         (int32_t)(uint8_t)c);
+    tty_deliver_char(c);
+}
+
+void xscore_tty_input_char(char c) {
+    /* Publish each physical byte immediately for input-event consumers. */
+    xscore_input_publish(AKAOS_EV_TEXT, (uint16_t)(uint8_t)c,
+                         (int32_t)(uint8_t)c);
+    if (xscore_input_is_grabbed()) return;
+    tty_deliver_char(c);
 }
 
 void xscore_tty_input_scancode(uint8_t scan_code) {
@@ -851,12 +864,14 @@ failed:
 
 void xscore_tty_poll_keyboard(void) {
     if (!tty_initialized) return;
-    uintptr_t saved = xscore_irq_save();
+    int got_event = 0;
+    uintptr_t saved = xscore_spin_lock_irqsave(&tty_poll_lock);
 #if defined(__x86_64__) || defined(__i386__)
     for (;;) {
         uint8_t status = port_in8(0x64);
         if (!(status & 1)) break;
         uint8_t sc = port_in8(0x60);
+        got_event = 1;
         if (status & 0x20) {
             ps2_mouse_input_byte(sc);
         } else {
@@ -866,7 +881,8 @@ void xscore_tty_poll_keyboard(void) {
     while (port_in8(0x3F8 + 5) & 1) {
         uint8_t ch = port_in8(0x3F8);
         if (ch == '\r') ch = '\n';
-        xscore_tty_input_char((char)ch);
+        got_event = 1;
+        tty_input_serial_char((char)ch);
     }
 #elif defined(__aarch64__)
     xscore_virtio_input_poll();
@@ -874,7 +890,7 @@ void xscore_tty_poll_keyboard(void) {
     while (!(*(volatile uint32_t*)0x09000018 & (1 << 4))) {
         uint8_t ch = (uint8_t)(*(volatile uint32_t*)0x09000000 & 0xFF);
         if (ch == '\r') ch = '\n';
-        xscore_tty_input_char((char)ch);
+        tty_input_serial_char((char)ch);
     }
 #elif defined(__arm__)
     xscore_virtio_input_poll();
@@ -882,7 +898,7 @@ void xscore_tty_poll_keyboard(void) {
     while (!(*(volatile uint32_t*)0x09000018 & (1 << 4))) {
         uint8_t ch = (uint8_t)(*(volatile uint32_t*)0x09000000 & 0xFF);
         if (ch == '\r') ch = '\n';
-        xscore_tty_input_char((char)ch);
+        tty_input_serial_char((char)ch);
     }
 #elif defined(__riscv)
     xscore_virtio_input_poll();
@@ -890,40 +906,48 @@ void xscore_tty_poll_keyboard(void) {
     while (*(volatile uint8_t*)0x10000005 & 1) {
         uint8_t ch = *(volatile uint8_t*)0x10000000;
         if (ch == '\r') ch = '\n';
-        xscore_tty_input_char((char)ch);
+        tty_input_serial_char((char)ch);
     }
 #endif
-    xscore_irq_restore(saved);
+    xscore_spin_unlock_irqrestore(&tty_poll_lock, saved);
+    if (got_event) {
+        xscore_syscall_poll_wake_waiters();
+    }
 }
 
 int64_t xscore_tty_read(void *buf, uint64_t count) {
     if (!buf || count == 0) return 0;
 
-    while (!tty_line_ready) {
+    for (;;) {
         xscore_tty_poll_keyboard();
-        if (tty_line_ready) break;
+        uintptr_t saved = xscore_spin_lock_irqsave(&tty_poll_lock);
+        if (tty_line_ready) {
+            char *dst = buf;
+            uint64_t bytes_to_copy = 0;
+            while (tty_read_pos < tty_line_len && bytes_to_copy < count) {
+                dst[bytes_to_copy++] = tty_line_buf[tty_read_pos++];
+            }
+
+            if (tty_read_pos >= tty_line_len) {
+                tty_line_len = 0;
+                tty_read_pos = 0;
+                tty_line_ready = 0;
+                tty_drain_pending();
+            }
+            xscore_spin_unlock_irqrestore(&tty_poll_lock, saved);
+            return (int64_t)bytes_to_copy;
+        }
+        xscore_spin_unlock_irqrestore(&tty_poll_lock, saved);
         if (xscore_process_signal_pending_current()) return -AKAOS_EINTR;
         xscore_thread_yield();
-#if !defined(__x86_64__) && !defined(__i386__)
+#if defined(__x86_64__) || defined(__i386__)
+        if (!tty_line_ready) {
+            uintptr_t irq_wait = xscore_irq_save();
+            __asm__ volatile("sti; hlt" ::: "memory");
+            xscore_irq_restore(irq_wait);
+        }
+#else
         if (!tty_line_ready) xscore_device_irq_wait();
 #endif
     }
-
-    char *dst = buf;
-    uint64_t bytes_to_copy = 0;
-    while (tty_read_pos < tty_line_len && bytes_to_copy < count) {
-        dst[bytes_to_copy++] = tty_line_buf[tty_read_pos++];
-    }
-
-    if (tty_read_pos >= tty_line_len) {
-        tty_line_len = 0;
-        tty_read_pos = 0;
-        tty_line_ready = 0;
-        /* Move the oldest queued burst into the fresh line now that the
-         * caller consumed the previous one.  If the queued bytes contain a
-         * complete line, the next read will return it immediately. */
-        tty_drain_pending();
-    }
-
-    return (int64_t)bytes_to_copy;
 }

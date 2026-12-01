@@ -46,7 +46,7 @@ int xscore_fd_vnode_state(struct xscore_fd_table *table, int descriptor,
 int64_t xscore_fd_open_shm(struct xscore_fd_table *table, uint32_t object_id,
                            int readable, int writable,
                            uint32_t descriptor_flags);
-int64_t xscore_fd_open_input(struct xscore_fd_table *table);
+int64_t xscore_fd_open_input(struct xscore_fd_table *table, uint32_t open_flags);
 int64_t xscore_fd_open_framebuffer(struct xscore_fd_table *table,
                                    int readable, int writable);
 int64_t xscore_fd_open_tty(struct xscore_fd_table *table,

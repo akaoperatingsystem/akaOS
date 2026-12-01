@@ -1,0 +1,25 @@
+From: akaOS cross-build maintainers <akaos@localhost>
+Subject: [PATCH] Use the authenticated PAM user as the akaOS login name
+Date: 2026-11-26
+
+akaOS does not implement the utmp-backed getlogin(3) interface.  PAM already
+has the authenticated identity in PAM_USER, so use that item on akaOS instead
+of introducing an unresolved libc symbol into libpam and pam_unix.
+---
+ libpam/pam_modutil_getlogin.c | 11 ++++++++++
+ 1 file changed, 4 insertions(+)
+
+--- a/libpam/pam_modutil_getlogin.c
++++ b/libpam/pam_modutil_getlogin.c
+@@ -25,7 +25,11 @@ pam_modutil_getlogin(pam_handle_t *pamh)
+ 	return logname;
+     }
+ 
++#ifdef __AKAOS__
++    status = pam_get_item(pamh, PAM_USER, &logname);
++#else
+     logname = getlogin();
++#endif
+     if (logname == NULL) {
+       return NULL;
+     }

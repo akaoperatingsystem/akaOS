@@ -20,6 +20,7 @@
 #define ET_DYN 3
 #define PT_DYNAMIC 2
 #define PT_TLS 7
+#ifndef DT_NULL
 #define DT_NULL 0
 #define DT_NEEDED 1
 #define DT_STRTAB 5
@@ -45,6 +46,7 @@
 #define DT_VERDEFNUM 0x6ffffffd
 #define DT_VERNEED 0x6ffffffe
 #define DT_VERNEEDNUM 0x6fffffff
+#endif
 #define SHN_UNDEF 0
 #define STB_WEAK 2
 #define STT_TLS 6
@@ -60,7 +62,7 @@
 #define AKAOS_VERSION_MAX 4096U
 #define AKAOS_STATIC_TLS_THREAD_SLOTS 64U
 #define AKAOS_STATIC_TLS_OBJECT_SLOTS 256U
-#define AKAOS_DSO_IMAGE_MAX (32U * 1024U * 1024U)
+#define AKAOS_DSO_IMAGE_MAX (64U * 1024U * 1024U)
 #define AKAOS_DSO_PATH_MAX 256U
 #define AKAOS_DL_DEPENDENCY_MAX 128U
 #if defined(__i386__)
@@ -300,6 +302,15 @@ struct dl_object {
     const struct elf_sym *symtab;
     size_t symbol_count;
     uint64_t gnu_hash_vaddr;
+    int gnu_hash_ready;
+    uint32_t gnu_bucket_count;
+    uint32_t gnu_symbol_offset;
+    uint32_t gnu_bloom_count;
+    uint32_t gnu_bloom_shift;
+    size_t gnu_chain_limit;
+    const uintptr_t *gnu_bloom;
+    const uint32_t *gnu_buckets;
+    const uint32_t *gnu_chains;
     const uint16_t *versym;
     uint64_t verdef_vaddr;
     uint32_t verdef_count;
@@ -315,6 +326,15 @@ struct dl_object {
  * dlopen. Keep the namespace off their ELF .bss so the loader's capacity does
  * not consume executable image pages in every unrelated process. */
 static struct dl_object *objects;
+#define DL_SYM_CACHE_SIZE 4096U
+struct dl_sym_cache_entry {
+    uint32_t gen;
+    uint32_t sym_index;
+    uintptr_t value;
+};
+static struct dl_sym_cache_entry *dl_sym_cache;
+static uint32_t dl_sym_cache_gen;
+static int loader_max_slot;
 static uint64_t loader_object_add_count;
 static uint64_t loader_object_sub_count;
 static struct {
@@ -582,6 +602,8 @@ static void release_loader_image(unsigned char *image, size_t length) {
     (void)length;
 }
 
+static int loader_trace_enabled(void);
+
 static void set_error(const char *message) {
     dlerror_table_acquire();
     struct dl_error_state *state =
@@ -595,19 +617,21 @@ static void set_error(const char *message) {
     memcpy(state->last, message, length);
     state->last[length] = '\0';
     dlerror_table_release();
-    int cfd = open("/dev/tty1", O_WRONLY);
-    if (cfd >= 0) {
-        char err_msg[192];
-        int n = snprintf(err_msg, sizeof(err_msg), "[dlerror] %s\n", message);
-        if (n > 0) (void)write(cfd, err_msg, (size_t)n);
-        close(cfd);
-    }
-    int kfd = open("/dev/kmsg", O_WRONLY);
-    if (kfd >= 0) {
-        char err_msg[192];
-        int n = snprintf(err_msg, sizeof(err_msg), "[dlerror] %s\n", message);
-        if (n > 0) (void)write(kfd, err_msg, (size_t)n);
-        close(kfd);
+    if (loader_trace_enabled()) {
+        int cfd = open("/dev/tty1", O_WRONLY);
+        if (cfd >= 0) {
+            char err_msg[192];
+            int n = snprintf(err_msg, sizeof(err_msg), "[dlerror] %s\n", message);
+            if (n > 0) (void)write(cfd, err_msg, (size_t)n);
+            close(cfd);
+        }
+        int kfd = open("/dev/kmsg", O_WRONLY);
+        if (kfd >= 0) {
+            char err_msg[192];
+            int n = snprintf(err_msg, sizeof(err_msg), "[dlerror] %s\n", message);
+            if (n > 0) (void)write(kfd, err_msg, (size_t)n);
+            close(kfd);
+        }
     }
 }
 
@@ -630,6 +654,10 @@ static int ensure_object_table(void) {
         return 0;
     }
     objects = table;
+    if (!dl_sym_cache) {
+        dl_sym_cache = (struct dl_sym_cache_entry *)calloc(
+            DL_SYM_CACHE_SIZE, sizeof(*dl_sym_cache));
+    }
     return 1;
 }
 
@@ -1276,6 +1304,7 @@ __attribute__((naked)) uintptr_t akaos_aarch64_tlsdesc_resolver(
 }
 #endif
 
+__attribute__((no_stack_protector))
 static int run_object_initializers(struct dl_object *object) {
     if (!object || object->initializers_ran) return 1;
 
@@ -1608,12 +1637,10 @@ static uint32_t gnu_symbol_hash(const char *name) {
  * full dynsym scan for every imported name made their first load effectively
  * quadratic. Return -1 only for objects without GNU hash so legacy objects
  * retain the conservative linear fallback. */
-static int gnu_hash_symbol_value(const struct dl_object *object,
-                                 const char *name, const char *version,
-                                 uintptr_t *value) {
-    if (!object || !object->gnu_hash_vaddr) return -1;
+static void gnu_hash_init(struct dl_object *object) {
+    if (!object || !object->gnu_hash_vaddr) return;
     const uint64_t hash_vaddr = object->gnu_hash_vaddr;
-    if (!mapping_range_ok(object, hash_vaddr, 16U)) return 0;
+    if (!mapping_range_ok(object, hash_vaddr, 16U)) return;
 
     const unsigned char *header = (const unsigned char *)
         mapped_address(object, hash_vaddr);
@@ -1622,46 +1649,54 @@ static int gnu_hash_symbol_value(const struct dl_object *object,
     memcpy(&symbol_offset, header + 4U, sizeof(symbol_offset));
     memcpy(&bloom_count, header + 8U, sizeof(bloom_count));
     memcpy(&bloom_shift, header + 12U, sizeof(bloom_shift));
-    if (!bucket_count || !bloom_count || bloom_shift >= 32U) return 0;
+    if (!bucket_count || !bloom_count || bloom_shift >= 32U) return;
 
     uint64_t bloom_bytes = (uint64_t)bloom_count * sizeof(uintptr_t);
     uint64_t bucket_offset = 16U + bloom_bytes;
     uint64_t bucket_bytes = (uint64_t)bucket_count * sizeof(uint32_t);
     if (bucket_offset < 16U || bucket_bytes > UINT64_MAX - bucket_offset)
-        return 0;
+        return;
     uint64_t chain_offset = bucket_offset + bucket_bytes;
-    if (!mapping_range_ok(object, hash_vaddr, chain_offset)) return 0;
+    if (!mapping_range_ok(object, hash_vaddr, chain_offset)) return;
 
-    uint32_t hash = gnu_symbol_hash(name);
+    uintptr_t chains_addr = mapped_address(object, hash_vaddr + chain_offset);
+    uintptr_t map_end = (uintptr_t)object->mapping + object->mapping_length;
+    if (chains_addr > map_end) return;
+
+    object->gnu_bucket_count = bucket_count;
+    object->gnu_symbol_offset = symbol_offset;
+    object->gnu_bloom_count = bloom_count;
+    object->gnu_bloom_shift = bloom_shift;
+    object->gnu_bloom = (const uintptr_t *)(const void *)(header + 16U);
+    object->gnu_buckets = (const uint32_t *)(const void *)(header + bucket_offset);
+    object->gnu_chains = (const uint32_t *)(const void *)chains_addr;
+    object->gnu_chain_limit = (size_t)((map_end - chains_addr) / sizeof(uint32_t));
+    object->gnu_hash_ready = 1;
+}
+
+static int gnu_hash_symbol_value_hashed(const struct dl_object *object,
+                                        const char *name, uint32_t hash,
+                                        const char *version,
+                                        uintptr_t *value) {
+    if (!object || !object->gnu_hash_vaddr) return -1;
+    if (!object->gnu_hash_ready) return 0;
+
     const unsigned word_bits = (unsigned)(sizeof(uintptr_t) * 8U);
-    uint64_t bloom_entry = hash_vaddr + 16U +
-        ((uint64_t)(hash / word_bits) % bloom_count) * sizeof(uintptr_t);
-    uintptr_t bloom_word = 0;
-    if (!mapping_range_ok(object, bloom_entry, sizeof(bloom_word))) return 0;
-    memcpy(&bloom_word, (const void *)mapped_address(object, bloom_entry),
-           sizeof(bloom_word));
-    uintptr_t bloom_mask = ((uintptr_t)1U << (hash % word_bits)) |
-        ((uintptr_t)1U << ((hash >> bloom_shift) % word_bits));
+    const uintptr_t bloom_word =
+        object->gnu_bloom[(size_t)(hash / word_bits) % object->gnu_bloom_count];
+    const uintptr_t bloom_mask = ((uintptr_t)1U << (hash % word_bits)) |
+        ((uintptr_t)1U << ((hash >> object->gnu_bloom_shift) % word_bits));
     if ((bloom_word & bloom_mask) != bloom_mask) return 0;
 
-    uint64_t bucket_entry = hash_vaddr + bucket_offset +
-        (uint64_t)(hash % bucket_count) * sizeof(uint32_t);
-    uint32_t symbol_index = 0U;
-    if (!mapping_range_ok(object, bucket_entry, sizeof(symbol_index))) return 0;
-    memcpy(&symbol_index, (const void *)mapped_address(object, bucket_entry),
-           sizeof(symbol_index));
-    if (symbol_index < symbol_offset || symbol_index >= object->symbol_count)
+    uint32_t symbol_index = object->gnu_buckets[hash % object->gnu_bucket_count];
+    if (symbol_index < object->gnu_symbol_offset ||
+        symbol_index >= object->symbol_count)
         return 0;
 
     for (;;) {
-        uint64_t chain_entry = hash_vaddr + chain_offset +
-            (uint64_t)(symbol_index - symbol_offset) * sizeof(uint32_t);
-        uint32_t chain_hash = 0U;
-        if (chain_entry < hash_vaddr ||
-            !mapping_range_ok(object, chain_entry, sizeof(chain_hash)))
-            return 0;
-        memcpy(&chain_hash, (const void *)mapped_address(object, chain_entry),
-               sizeof(chain_hash));
+        size_t chain_idx = (size_t)(symbol_index - object->gnu_symbol_offset);
+        if (chain_idx >= object->gnu_chain_limit) return 0;
+        uint32_t chain_hash = object->gnu_chains[chain_idx];
         if ((chain_hash | 1U) == (hash | 1U)) {
             const struct elf_sym *symbol = &object->symtab[symbol_index];
             const char *symbol_name =
@@ -1677,12 +1712,13 @@ static int gnu_hash_symbol_value(const struct dl_object *object,
     return 0;
 }
 
-static int symbol_value_by_name(const struct dl_object *object,
-                                const char *name, const char *version,
-                                uintptr_t *value) {
+static int symbol_value_by_name_hashed(const struct dl_object *object,
+                                       const char *name, uint32_t hash,
+                                       const char *version,
+                                       uintptr_t *value) {
     if (!object || !object->used || object->loading || !name || !value ||
         !object->symtab) return 0;
-    int hashed = gnu_hash_symbol_value(object, name, version, value);
+    int hashed = gnu_hash_symbol_value_hashed(object, name, hash, version, value);
     if (hashed >= 0) return hashed;
     for (size_t index = 0; index < object->symbol_count; ++index) {
         const struct elf_sym *symbol = &object->symtab[index];
@@ -1696,6 +1732,14 @@ static int symbol_value_by_name(const struct dl_object *object,
         return symbol_value(object, (uint32_t)index, value);
     }
     return 0;
+}
+
+static int symbol_value_by_name(const struct dl_object *object,
+                                const char *name, const char *version,
+                                uintptr_t *value) {
+    if (!name) return 0;
+    return symbol_value_by_name_hashed(object, name, gnu_symbol_hash(name),
+                                       version, value);
 }
 
 static int tls_symbol_by_name(const struct dl_object *object, const char *name,
@@ -1950,15 +1994,19 @@ static int resolve_symbol(const struct dl_object *requestor, uint32_t index,
     }
 #endif
 
+    const uint32_t name_hash = gnu_symbol_hash(name);
     for (uint32_t dep = 0; dep < requestor->dependency_count; ++dep) {
-        if (symbol_value_by_name(requestor->dependencies[dep], name,
-                                 requested_version, value)) return 1;
+        if (symbol_value_by_name_hashed(requestor->dependencies[dep], name,
+                                        name_hash, requested_version, value))
+            return 1;
     }
-    for (int slot = 0; slot < DL_OBJECT_MAX; ++slot) {
+    const int limit = loader_max_slot > 0 ? loader_max_slot : DL_OBJECT_MAX;
+    for (int slot = 0; slot < limit; ++slot) {
         if (&objects[slot] == requestor || !objects[slot].global_scope)
             continue;
-        if (symbol_value_by_name(&objects[slot], name, requested_version,
-                                 value)) return 1;
+        if (symbol_value_by_name_hashed(&objects[slot], name, name_hash,
+                                        requested_version, value))
+            return 1;
     }
     /* ELF permits an undefined weak reference to remain unresolved. Its
      * address is defined as zero; rejecting it prevents otherwise valid DSOs
@@ -2011,6 +2059,18 @@ static int apply_relocations(struct dl_object *object, const struct elf_dyn *dyn
         set_error("dlopen: malformed REL table");
         return 0;
     }
+    int ok = 1;
+    if (!dl_sym_cache) {
+        dl_sym_cache = (struct dl_sym_cache_entry *)calloc(
+            DL_SYM_CACHE_SIZE, sizeof(*dl_sym_cache));
+    }
+    ++dl_sym_cache_gen;
+    if (dl_sym_cache_gen == 0U) {
+        if (dl_sym_cache)
+            memset(dl_sym_cache, 0, DL_SYM_CACHE_SIZE * sizeof(*dl_sym_cache));
+        dl_sym_cache_gen = 1U;
+    }
+    const uint32_t cache_gen = dl_sym_cache_gen;
     for (uint64_t offset = 0; offset < rela_size; offset += rela_ent) {
         const struct elf_rela *entry = (const struct elf_rela *)
             (mapped_address(object, rela) + (uintptr_t)offset);
@@ -2027,26 +2087,47 @@ static int apply_relocations(struct dl_object *object, const struct elf_dyn *dyn
         uintptr_t value = 0;
         if (!range_ok(object->mapping_length, (uint64_t)(target - (uintptr_t)object->mapping), sizeof(uintptr_t))) {
             set_error("dlopen: relocation target outside image");
-            return 0;
+            ok = 0;
+            goto cleanup;
         }
-        int tls_result = resolve_tls_relocation(object, index, type,
-                                                 (int64_t)entry->addend,
-                                                 target,
-                                                 &value);
-        if (is_relative_relocation(type)) value = add_relocation_addend(object->load_bias,
-                                                                         (int64_t)entry->addend);
-        else if (tls_result > 0) {
-            /* value was produced by the TLS descriptor resolver. */
-        } else if (tls_result < 0) return 0;
-        else if (is_symbol_relocation(type) && resolve_symbol(object, index, &value)) {
+        if (is_relative_relocation(type)) {
+            value = add_relocation_addend(object->load_bias, (int64_t)entry->addend);
+        } else if (is_symbol_relocation(type)) {
+            struct dl_sym_cache_entry *ce =
+                dl_sym_cache ? &dl_sym_cache[index & (DL_SYM_CACHE_SIZE - 1U)] : NULL;
+            if (ce && ce->gen == cache_gen && ce->sym_index == index) {
+                value = ce->value;
+            } else if (resolve_symbol(object, index, &value)) {
+                if (ce) { ce->gen = cache_gen; ce->sym_index = index; ce->value = value; }
+            } else {
+                const char *sym_name = object_symbol_name(object, index);
+                printf("akaos ld: unresolved relocation for symbol '%s' (type %u, index %u) in %s\n",
+                       sym_name ? sym_name : "(null)", type, index, object->path ? object->path : "(unknown)");
+                fflush(stdout);
+                set_error("dlopen: unsupported or unresolved relocation");
+                ok = 0;
+                goto cleanup;
+            }
             value += (uintptr_t)entry->addend;
         } else {
-            const char *sym_name = object_symbol_name(object, index);
-            printf("akaos ld: unresolved relocation for symbol '%s' (type %u, index %u) in %s\n",
-                   sym_name ? sym_name : "(null)", type, index, object->path ? object->path : "(unknown)");
-            fflush(stdout);
-            set_error("dlopen: unsupported or unresolved relocation");
-            return 0;
+            int tls_result = resolve_tls_relocation(object, index, type,
+                                                     (int64_t)entry->addend,
+                                                     target,
+                                                     &value);
+            if (tls_result > 0) {
+                /* value was produced by the TLS descriptor resolver. */
+            } else if (tls_result < 0) {
+                ok = 0;
+                goto cleanup;
+            } else {
+                const char *sym_name = object_symbol_name(object, index);
+                printf("akaos ld: unresolved relocation for symbol '%s' (type %u, index %u) in %s\n",
+                       sym_name ? sym_name : "(null)", type, index, object->path ? object->path : "(unknown)");
+                fflush(stdout);
+                set_error("dlopen: unsupported or unresolved relocation");
+                ok = 0;
+                goto cleanup;
+            }
         }
         *(uintptr_t *)target = value;
     }
@@ -2066,22 +2147,39 @@ static int apply_relocations(struct dl_object *object, const struct elf_dyn *dyn
         uintptr_t value = 0;
         if (!range_ok(object->mapping_length, (uint64_t)(target - (uintptr_t)object->mapping), sizeof(uintptr_t))) {
             set_error("dlopen: relocation target outside image");
-            return 0;
+            ok = 0;
+            goto cleanup;
         }
         int64_t rel_addend = (int64_t)*(uintptr_t *)target;
-        int tls_result = resolve_tls_relocation(object, index, type,
-                                                 rel_addend, target, &value);
-        if (is_relative_relocation(type)) value = object->load_bias +
-                                                       (uintptr_t)rel_addend;
-        else if (tls_result > 0) {
-            /* value was produced by the TLS descriptor resolver. */
-        } else if (tls_result < 0) return 0;
-        else if (is_symbol_relocation(type) && resolve_symbol(object, index, &value)) {
+        if (is_relative_relocation(type)) {
+            value = object->load_bias + (uintptr_t)rel_addend;
+        } else if (is_symbol_relocation(type)) {
+            struct dl_sym_cache_entry *ce =
+                dl_sym_cache ? &dl_sym_cache[index & (DL_SYM_CACHE_SIZE - 1U)] : NULL;
+            if (ce && ce->gen == cache_gen && ce->sym_index == index) {
+                value = ce->value;
+            } else if (resolve_symbol(object, index, &value)) {
+                if (ce) { ce->gen = cache_gen; ce->sym_index = index; ce->value = value; }
+            } else {
+                set_error("dlopen: unsupported or unresolved relocation");
+                ok = 0;
+                goto cleanup;
+            }
             /* REL entries carry their addend in the target word. */
             value += (uintptr_t)rel_addend;
         } else {
-            set_error("dlopen: unsupported or unresolved relocation");
-            return 0;
+            int tls_result = resolve_tls_relocation(object, index, type,
+                                                     rel_addend, target, &value);
+            if (tls_result > 0) {
+                /* value was produced by the TLS descriptor resolver. */
+            } else if (tls_result < 0) {
+                ok = 0;
+                goto cleanup;
+            } else {
+                set_error("dlopen: unsupported or unresolved relocation");
+                ok = 0;
+                goto cleanup;
+            }
         }
         *(uintptr_t *)target = value;
     }
@@ -2094,7 +2192,8 @@ static int apply_relocations(struct dl_object *object, const struct elf_dyn *dyn
 #endif
             if (malformed || rela_ent < sizeof(struct elf_rela)) {
                 set_error("dlopen: malformed PLT RELA table");
-                return 0;
+                ok = 0;
+                goto cleanup;
             }
             for (uint64_t offset = 0; offset < jmprel_size; offset += rela_ent) {
                 const struct elf_rela *entry = (const struct elf_rela *)
@@ -2113,18 +2212,38 @@ static int apply_relocations(struct dl_object *object, const struct elf_dyn *dyn
                 if (!mapping_range_ok(object, (uint64_t)entry->offset,
                                       sizeof(uintptr_t))) {
                     set_error("dlopen: PLT target outside image");
-                    return 0;
+                    ok = 0;
+                    goto cleanup;
                 }
-                if (is_relative_relocation(type)) value = object->load_bias + (uintptr_t)entry->addend;
-                else if (is_symbol_relocation(type) && resolve_symbol(object, index, &value)) value += (uintptr_t)entry->addend;
-                else {
+                if (is_relative_relocation(type)) {
+                    value = object->load_bias + (uintptr_t)entry->addend;
+                } else if (is_symbol_relocation(type)) {
+                    struct dl_sym_cache_entry *ce =
+                dl_sym_cache ? &dl_sym_cache[index & (DL_SYM_CACHE_SIZE - 1U)] : NULL;
+            if (ce && ce->gen == cache_gen && ce->sym_index == index) {
+                value = ce->value;
+            } else if (resolve_symbol(object, index, &value)) {
+                if (ce) { ce->gen = cache_gen; ce->sym_index = index; ce->value = value; }
+            } else {
+                        const char *name = object_symbol_name(object, index);
+                        char detail[DL_ERROR_MAX];
+                        (void)snprintf(detail, sizeof(detail),
+                                       "dlopen: unresolved PLT relocation %s in %s",
+                                       name ? name : "(unknown)", object->path);
+                        set_error(detail);
+                        ok = 0;
+                        goto cleanup;
+                    }
+                    value += (uintptr_t)entry->addend;
+                } else {
                     const char *name = object_symbol_name(object, index);
                     char detail[DL_ERROR_MAX];
                     (void)snprintf(detail, sizeof(detail),
                                    "dlopen: unresolved PLT relocation %s in %s",
                                    name ? name : "(unknown)", object->path);
                     set_error(detail);
-                    return 0;
+                    ok = 0;
+                    goto cleanup;
                 }
                 *(uintptr_t *)target = value;
             }
@@ -2136,7 +2255,8 @@ static int apply_relocations(struct dl_object *object, const struct elf_dyn *dyn
 #endif
             if (malformed || rel_ent < sizeof(struct elf_rel)) {
                 set_error("dlopen: malformed PLT REL table");
-                return 0;
+                ok = 0;
+                goto cleanup;
             }
             for (uint64_t offset = 0; offset < jmprel_size; offset += rel_ent) {
                 const struct elf_rel *entry = (const struct elf_rel *)
@@ -2155,32 +2275,52 @@ static int apply_relocations(struct dl_object *object, const struct elf_dyn *dyn
                 if (!mapping_range_ok(object, (uint64_t)entry->offset,
                                       sizeof(uintptr_t))) {
                     set_error("dlopen: PLT target outside image");
-                    return 0;
+                    ok = 0;
+                    goto cleanup;
                 }
-                if (is_relative_relocation(type)) value = object->load_bias + *(uintptr_t *)target;
-                else if (is_symbol_relocation(type) && resolve_symbol(object, index, &value)) {
+                if (is_relative_relocation(type)) {
+                    value = object->load_bias + *(uintptr_t *)target;
+                } else if (is_symbol_relocation(type)) {
+                    struct dl_sym_cache_entry *ce =
+                dl_sym_cache ? &dl_sym_cache[index & (DL_SYM_CACHE_SIZE - 1U)] : NULL;
+            if (ce && ce->gen == cache_gen && ce->sym_index == index) {
+                value = ce->value;
+            } else if (resolve_symbol(object, index, &value)) {
+                if (ce) { ce->gen = cache_gen; ce->sym_index = index; ce->value = value; }
+            } else {
+                        const char *name = object_symbol_name(object, index);
+                        char detail[DL_ERROR_MAX];
+                        (void)snprintf(detail, sizeof(detail),
+                                       "dlopen: unresolved PLT relocation %s in %s",
+                                       name ? name : "(unknown)", object->path);
+                        set_error(detail);
+                        ok = 0;
+                        goto cleanup;
+                    }
                     /* JUMP_SLOT entries use the existing word for lazy binding;
                      * RTLD_NOW resolves them directly and must not add the PLT
                      * stub address that the linker placed there. */
                     if (!is_jump_slot_relocation(type)) value += *(uintptr_t *)target;
-                }
-                else {
+                } else {
                     const char *name = object_symbol_name(object, index);
                     char detail[DL_ERROR_MAX];
                     (void)snprintf(detail, sizeof(detail),
                                    "dlopen: unresolved PLT relocation %s in %s",
                                    name ? name : "(unknown)", object->path);
                     set_error(detail);
-                    return 0;
+                    ok = 0;
+                    goto cleanup;
                 }
                 *(uintptr_t *)target = value;
             }
         } else {
             set_error("dlopen: unknown PLT relocation format");
-            return 0;
+            ok = 0;
+            goto cleanup;
         }
     }
-    return 1;
+cleanup:
+    return ok;
 }
 
 static int machine_matches(elf_half_t machine) {
@@ -2445,6 +2585,7 @@ static void *dlopen_locked(const char *path, int mode) {
     int slot = -1;
     for (int i = 0; i < DL_OBJECT_MAX; ++i) if (!objects[i].used) { slot = i; break; }
     if (slot < 0) { set_error("dlopen: object limit reached"); errno = ENOMEM; return NULL; }
+    if (slot + 1 > loader_max_slot) loader_max_slot = slot + 1;
     struct dl_object *object = &objects[slot];
     reset_object(object);
     object->used = 1;
@@ -2474,87 +2615,65 @@ static void *dlopen_locked(const char *path, int mode) {
         close(descriptor); reset_object(object); set_error("dlopen: invalid object size"); errno = EINVAL; return NULL;
     }
     size_t file_size = (size_t)status.size;
-    /* Map small immutable DSOs directly. Large toolkit libraries currently
-     * exercise a slow VFS file-mmap path on akaOS, so read those in bounded
-     * chunks instead. Keep the read fallback for filesystems that cannot map
-     * even small files. */
-    int used_read_fallback = file_size > 8U * 1024U * 1024U;
-    int map_error = 0;
-    unsigned char *image = MAP_FAILED;
-    if (!used_read_fallback) {
-        image = (unsigned char *)mmap(
-            NULL, file_size, PROT_READ, MAP_PRIVATE, descriptor, 0);
-        if (image == MAP_FAILED) map_error = errno;
-    }
-    if (image == MAP_FAILED) {
-        used_read_fallback = 1;
-        if (map_error == 0) map_error = errno;
-        image = (unsigned char *)mmap(
-            NULL, file_size, PROT_READ | PROT_WRITE,
-            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (image == MAP_FAILED) {
-            char message[DL_ERROR_MAX];
-            (void)snprintf(message, sizeof(message),
-                           "dlopen: file-image mapping failed (%d): %s",
-                           map_error, path);
-            close(descriptor);
-            reset_object(object);
-            set_error(message);
-            errno = ENOMEM;
-            return NULL;
-        }
-        size_t received = 0;
-        while (received < file_size) {
-            /* Match the kernel's bounded I/O transfer size, while keeping
-             * the loop correct if a file read still returns a short result. */
-            size_t chunk = file_size - received;
-            if (chunk > AKAOS_SYSCALL_MAX_IO)
-                chunk = AKAOS_SYSCALL_MAX_IO;
-            ssize_t count = read(descriptor, image + received, chunk);
-            if (count <= 0) {
-                release_loader_image(image, file_size);
-                close(descriptor);
-                reset_object(object);
-                set_error("dlopen: read failed");
-                return NULL;
+    unsigned char *image = NULL;
+    struct elf_ehdr header_local;
+    {
+        size_t ehdr_got = 0;
+        while (ehdr_got < sizeof(header_local)) {
+            ssize_t n = read(descriptor, (unsigned char *)&header_local + ehdr_got,
+                             sizeof(header_local) - ehdr_got);
+            if (n <= 0) {
+                close(descriptor); reset_object(object);
+                set_error("dlopen: read ELF header failed"); return NULL;
             }
-            received += (size_t)count;
+            ehdr_got += (size_t)n;
         }
     }
-    loader_trace_path(used_read_fallback ? "read-fallback" : "file-mapped",
-                      path);
-    close(descriptor);
-    const struct elf_ehdr *header = (const struct elf_ehdr *)image;
+    const struct elf_ehdr *header = &header_local;
     if (header->ident[0] != 0x7f || header->ident[1] != 'E' || header->ident[2] != 'L' ||
         header->ident[3] != 'F' || header->ident[4] != ELF_CLASS || header->ident[5] != ELFDATA2LSB) {
-        release_loader_image(image, file_size); reset_object(object); set_error("dlopen: invalid ELF identification"); errno = EINVAL; return NULL;
+        close(descriptor); reset_object(object); set_error("dlopen: invalid ELF identification"); errno = EINVAL; return NULL;
     }
     if (header->type != ET_DYN) {
-        release_loader_image(image, file_size); reset_object(object); set_error("dlopen: object is not ET_DYN"); errno = EINVAL; return NULL;
+        close(descriptor); reset_object(object); set_error("dlopen: object is not ET_DYN"); errno = EINVAL; return NULL;
     }
     if (!machine_matches(header->machine)) {
-        release_loader_image(image, file_size); reset_object(object); set_error("dlopen: object architecture mismatch"); errno = EINVAL; return NULL;
+        close(descriptor); reset_object(object); set_error("dlopen: object architecture mismatch"); errno = EINVAL; return NULL;
     }
     if (header->phentsize != sizeof(struct elf_phdr) || header->phnum == 0 ||
         !range_ok(file_size, (uint64_t)header->phoff,
                   (uint64_t)header->phnum * sizeof(struct elf_phdr))) {
-        release_loader_image(image, file_size); reset_object(object); set_error("dlopen: malformed program headers"); errno = EINVAL; return NULL;
+        close(descriptor); reset_object(object); set_error("dlopen: malformed program headers"); errno = EINVAL; return NULL;
     }
     loader_trace_path("elf-header", path);
-    const struct elf_phdr *programs = (const struct elf_phdr *)(image + header->phoff);
     size_t program_header_bytes =
         (size_t)header->phnum * sizeof(struct elf_phdr);
     object->program_headers =
         (struct elf_phdr *)malloc(program_header_bytes);
     if (!object->program_headers) {
-        release_loader_image(image, file_size);
+        close(descriptor);
         reset_object(object);
         set_error("dlopen: program-header allocation failed");
         errno = ENOMEM;
         return NULL;
     }
+    if (lseek(descriptor, (off_t)header->phoff, SEEK_SET) < 0) {
+        close(descriptor); reset_object(object); set_error("dlopen: seek program headers failed"); return NULL;
+    }
+    {
+        size_t ph_got = 0;
+        while (ph_got < program_header_bytes) {
+            ssize_t n = read(descriptor, (unsigned char *)object->program_headers + ph_got,
+                             program_header_bytes - ph_got);
+            if (n <= 0) {
+                close(descriptor); reset_object(object);
+                set_error("dlopen: read program headers failed"); return NULL;
+            }
+            ph_got += (size_t)n;
+        }
+    }
+    const struct elf_phdr *programs = object->program_headers;
     loader_trace_path("program-headers-allocated", path);
-    memcpy(object->program_headers, programs, program_header_bytes);
     object->program_header_count = header->phnum;
     uint64_t minimum = UINT64_MAX, maximum = 0, dynamic_vaddr = 0, dynamic_size = 0;
     uint64_t tls_offset = 0, tls_filesz = 0, tls_memsz = 0, tls_align = 0;
@@ -2565,7 +2684,7 @@ static void *dlopen_locked(const char *path, int mode) {
             uint64_t start = (uint64_t)program->vaddr & ~UINT64_C(0xfff);
             uint64_t end = ((uint64_t)program->vaddr + (uint64_t)program->memsz + 0xfff) & ~UINT64_C(0xfff);
             if (program->memsz < program->filesz || !range_ok(file_size, (uint64_t)program->offset, (uint64_t)program->filesz) || end < start) {
-                release_loader_image(image, file_size); reset_object(object); set_error("dlopen: malformed load segment"); errno = EINVAL; return NULL;
+                close(descriptor); reset_object(object); set_error("dlopen: malformed load segment"); errno = EINVAL; return NULL;
             }
             if (start < minimum) minimum = start;
             if (end > maximum) maximum = end;
@@ -2577,7 +2696,7 @@ static void *dlopen_locked(const char *path, int mode) {
                 !range_ok(file_size, (uint64_t)program->offset,
                           (uint64_t)program->filesz) ||
                 program->memsz > AKAOS_TLS_IMAGE_MAX) {
-                release_loader_image(image, file_size); reset_object(object);
+                close(descriptor); reset_object(object);
                 set_error("dlopen: malformed TLS segment"); errno = EINVAL; return NULL;
             }
             tls_present = 1;
@@ -2589,15 +2708,15 @@ static void *dlopen_locked(const char *path, int mode) {
     }
     loader_trace_path("program-headers-scanned", path);
     if (minimum == UINT64_MAX || maximum <= minimum || maximum - minimum > SIZE_MAX) {
-        release_loader_image(image, file_size); reset_object(object); set_error("dlopen: no loadable segments"); errno = EINVAL; return NULL;
+        close(descriptor); reset_object(object); set_error("dlopen: no loadable segments"); errno = EINVAL; return NULL;
     }
     size_t mapping_length = (size_t)(maximum - minimum);
     void *mapping = mmap(NULL, mapping_length, PROT_READ | PROT_WRITE | PROT_EXEC,
                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (mapping == MAP_FAILED) { release_loader_image(image, file_size); reset_object(object); set_error("dlopen: address space exhausted"); return NULL; }
+    if (mapping == MAP_FAILED) { close(descriptor); reset_object(object); set_error("dlopen: address space exhausted"); return NULL; }
     loader_trace_path("segment-map-allocated", path);
     object->mapping = mapping; object->mapping_length = mapping_length;
-    if (1) {
+    if (loader_trace_enabled()) {
         char msg[256];
         int n = snprintf(msg, sizeof(msg), "loader: mapped %s at %p length %zu\n", path, mapping, mapping_length);
         if (n > 0) {
@@ -2613,12 +2732,26 @@ static void *dlopen_locked(const char *path, int mode) {
     if (tls_present && tls_memsz != 0) {
         object->tls_template = (unsigned char *)malloc((size_t)tls_memsz);
         if (!object->tls_template) {
-            munmap(mapping, mapping_length); release_loader_image(image, file_size); reset_object(object);
+            close(descriptor); munmap(mapping, mapping_length); reset_object(object);
             set_error("dlopen: TLS template allocation failed"); errno = ENOMEM; return NULL;
         }
         memset(object->tls_template, 0, (size_t)tls_memsz);
         if (tls_filesz != 0) {
-            memcpy(object->tls_template, image + tls_offset, (size_t)tls_filesz);
+            if (lseek(descriptor, (off_t)tls_offset, SEEK_SET) < 0) {
+                close(descriptor); munmap(mapping, mapping_length); reset_object(object);
+                set_error("dlopen: TLS seek failed"); return NULL;
+            }
+            size_t got = 0;
+            while (got < (size_t)tls_filesz) {
+                size_t chunk = (size_t)tls_filesz - got;
+                if (chunk > AKAOS_SYSCALL_MAX_IO) chunk = AKAOS_SYSCALL_MAX_IO;
+                ssize_t n = read(descriptor, object->tls_template + got, chunk);
+                if (n <= 0) {
+                    close(descriptor); munmap(mapping, mapping_length); reset_object(object);
+                    set_error("dlopen: TLS read failed"); return NULL;
+                }
+                got += (size_t)n;
+            }
         }
         object->tls_module = (uintptr_t)(slot + 1);
         object->tls_filesz = (size_t)tls_filesz;
@@ -2629,7 +2762,7 @@ static void *dlopen_locked(const char *path, int mode) {
                                      ~((size_t)4095U);
         if (object->tls_mapping_length == 0) object->tls_mapping_length = 4096U;
         if (!static_tls_assign_object(object)) {
-            munmap(mapping, mapping_length); release_loader_image(image, file_size); reset_object(object);
+            close(descriptor); munmap(mapping, mapping_length); reset_object(object);
             return NULL;
         }
     }
@@ -2637,16 +2770,27 @@ static void *dlopen_locked(const char *path, int mode) {
         const struct elf_phdr *program = &programs[i];
         if (program->type != PT_LOAD) continue;
         uint64_t destination = (uint64_t)program->vaddr - minimum;
-        memcpy((unsigned char *)mapping + destination, image + program->offset, program->filesz);
+        if (program->filesz != 0) {
+            if (lseek(descriptor, (off_t)program->offset, SEEK_SET) < 0) {
+                close(descriptor); munmap(mapping, mapping_length); reset_object(object);
+                set_error("dlopen: segment seek failed"); return NULL;
+            }
+            size_t got = 0;
+            while (got < (size_t)program->filesz) {
+                size_t chunk = (size_t)program->filesz - got;
+                if (chunk > AKAOS_SYSCALL_MAX_IO) chunk = AKAOS_SYSCALL_MAX_IO;
+                ssize_t n = read(descriptor, (unsigned char *)mapping + destination + got, chunk);
+                if (n <= 0) {
+                    close(descriptor); munmap(mapping, mapping_length); reset_object(object);
+                    set_error("dlopen: segment read failed"); return NULL;
+                }
+                got += (size_t)n;
+            }
+        }
         if (program->memsz > program->filesz) memset((unsigned char *)mapping + destination + program->filesz, 0, program->memsz - program->filesz);
     }
+    close(descriptor);
     loader_trace_path("segments-copied", path);
-    /* Every PT_LOAD byte and the TLS template have been copied.  Drop the
-     * temporary file image before recursively opening DT_NEEDED objects;
-     * retaining each parent's file copy multiplies peak mmap usage for large
-     * libraries such as GIO. */
-    release_loader_image(image, file_size);
-    image = NULL;
     char mapped_path[AKAOS_DSO_PATH_MAX + 32U];
     (void)snprintf(mapped_path, sizeof(mapped_path), "%s @0x%llx", path,
                    (unsigned long long)object->load_bias);
@@ -2767,6 +2911,7 @@ static void *dlopen_locked(const char *path, int mode) {
     if (versym_vaddr != 0)
         object->versym = (const uint16_t *)mapped_address(object, versym_vaddr);
     object->gnu_hash_vaddr = gnu_hash_vaddr;
+    gnu_hash_init(object);
     object->verdef_vaddr = verdef_vaddr;
     object->verdef_count = (uint32_t)verdef_count;
     object->verneed_vaddr = verneed_vaddr;

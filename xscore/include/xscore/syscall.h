@@ -19,5 +19,6 @@ uint64_t xscore_syscall_fast_dispatch(uint64_t number, uint64_t argument0,
 uint64_t xscore_syscall_last_exit_status(void);
 void xscore_syscall_prepare_process(void);
 void xscore_syscall_futex_timer_tick(void);
+void xscore_syscall_poll_wake_waiters(void);
 
 #endif

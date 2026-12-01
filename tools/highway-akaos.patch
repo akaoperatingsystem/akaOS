@@ -1,0 +1,21 @@
+diff --git a/hwy/perf_counters.cc b/hwy/perf_counters.cc
+--- a/hwy/perf_counters.cc
++++ b/hwy/perf_counters.cc
+@@ -17,7 +17,7 @@
+ 
+ #include "hwy/detect_compiler_arch.h"  // HWY_OS_LINUX
+ 
+-#if HWY_OS_LINUX || HWY_IDE
++#if (HWY_OS_LINUX && !defined(__AKAOS__)) || HWY_IDE
+ #include <errno.h>
+ #include <fcntl.h>  // open
+ #include <linux/perf_event.h>
+@@ -44,7 +44,7 @@
+ namespace hwy {
+ namespace platform {
+ 
+-#if HWY_OS_LINUX || HWY_IDE
++#if (HWY_OS_LINUX && !defined(__AKAOS__)) || HWY_IDE
+ 
+ namespace {
+ 

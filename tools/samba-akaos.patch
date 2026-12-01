@@ -1,0 +1,88 @@
+diff --git a/buildtools/wafsamba/samba_utils.py b/buildtools/wafsamba/samba_utils.py
+--- a/buildtools/wafsamba/samba_utils.py
++++ b/buildtools/wafsamba/samba_utils.py
+@@ -104,6 +104,2 @@ def install_rpath(target):
+-    ret = set()
+-    if bld.env.RPATH_ON_INSTALL:
+-        ret.add(bld.EXPAND_VARIABLES(bld.env.LIBDIR))
+-    if bld.env.RPATH_ON_INSTALL_PRIVATE and needs_private_lib(bld, target):
+-        ret.add(bld.EXPAND_VARIABLES(bld.env.PRIVATELIBDIR))
+-    return list(ret)
++    # akaOS installs the complete Samba client closure in one lib directory.
++    return []
+@@ -114,7 +110,2 @@ def build_rpath(bld):
+-    rpaths = [os.path.normpath('%s/%s' % (bld.env.BUILD_DIRECTORY, d)) for d in ("shared", "shared/private")]
+     bld.env['RPATH'] = []
+-    if bld.env.RPATH_ON_BUILD:
+-        return rpaths
+-    for rpath in rpaths:
+-        ADD_LD_LIBRARY_PATH(rpath)
+     return []
+diff --git a/third_party/heimdal_build/wscript_build b/third_party/heimdal_build/wscript_build
+--- a/third_party/heimdal_build/wscript_build
++++ b/third_party/heimdal_build/wscript_build
+@@ -76,7 +76,7 @@
+         source.append(option_file)
+ 
+     deps = ''
+-    if not bld.CONFIG_SET('USING_SYSTEM_ASN1_COMPILE'):
++    if not bld.CONFIG_SET('USING_SYSTEM_ASN1_COMPILE') and not os.environ.get('AKAOS_HOST_ASN1_COMPILE'):
+         deps = 'asn1_compile'
+ 
+     t = bld(rule=asn1_rule,
+@@ -139,7 +139,7 @@
+     sources = [source, 'et_compile_wrapper.sh']
+ 
+     deps = ''
+-    if not bld.CONFIG_SET('USING_SYSTEM_COMPILE_ET'):
++    if not bld.CONFIG_SET('USING_SYSTEM_COMPILE_ET') and not os.environ.get('AKAOS_HOST_COMPILE_ET'):
+         deps = 'compile_et'
+ 
+     t = bld(rule='"${SRC[1].abspath(env)}" "${TGT[0].parent.abspath(env)}" "${COMPILE_ET}" "${SRC[0].abspath(env)}" ${TGT[0].bldpath(env)}',
+@@ -1091,7 +1091,9 @@
+         deps='roken replace')
+ 
+ 
+-if not bld.CONFIG_SET('USING_SYSTEM_ASN1_COMPILE'):
++if os.environ.get('AKAOS_HOST_ASN1_COMPILE'):
++    bld.env['ASN1_COMPILE'] = os.environ['AKAOS_HOST_ASN1_COMPILE']
++elif not bld.CONFIG_SET('USING_SYSTEM_ASN1_COMPILE'):
+     HEIMDAL_SUBSYSTEM('HEIMDAL_ASN1_GEN_HOSTCC',
+                       'lib/asn1/gen.c',
+                       includes='../heimdal/lib/asn1',
+@@ -1121,7 +1123,9 @@
+ 
+ 
+ 
+-if not bld.CONFIG_SET('USING_SYSTEM_COMPILE_ET'):
++if os.environ.get('AKAOS_HOST_COMPILE_ET'):
++    bld.env['COMPILE_ET'] = os.environ['AKAOS_HOST_COMPILE_ET']
++elif not bld.CONFIG_SET('USING_SYSTEM_COMPILE_ET'):
+     HEIMDAL_BINARY('compile_et',
+         'lib/com_err/parse.y lib/com_err/lex.l lib/com_err/compile_et.c',
+         use_hostcc=True,
+diff --git a/buildtools/wafsamba/samba_headers.py b/buildtools/wafsamba/samba_headers.py
+--- a/buildtools/wafsamba/samba_headers.py
++++ b/buildtools/wafsamba/samba_headers.py
+@@ -71,6 +71,8 @@
+         hpath = m.group(1)
+         if hpath.startswith("bin/default/"):
+             hpath = hpath[12:]
++        elif "/default/" in hpath and hpath.startswith("../"):
++            hpath = hpath.split("/default/", 1)[1]
+ 
+         # some are always allowed
+         if task.env.public_headers_skip and hpath in task.env.public_headers_skip:
+diff --git a/third_party/heimdal/lib/hcrypto/rand-timer.c b/third_party/heimdal/lib/hcrypto/rand-timer.c
+--- a/third_party/heimdal/lib/hcrypto/rand-timer.c
++++ b/third_party/heimdal/lib/hcrypto/rand-timer.c
+@@ -131,8 +131,7 @@
+     pid = fork();
+     if(pid == -1){
+ 	signal(SIGCHLD, ochld != SIG_ERR ? ochld : SIG_DFL);
+-	des_not_rand_data(data, size);
+-	return;
++	return 0;
+     }
+     if(pid == 0)
+ 	pacemaker(&tv.it_interval);

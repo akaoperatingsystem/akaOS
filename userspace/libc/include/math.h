@@ -89,7 +89,9 @@ double atan2(double, double); float atan2f(float, float); long double atan2l(lon
 double ceil(double); float ceilf(float); long double ceill(long double);
 double cos(double); float cosf(float); long double cosl(long double);
 double cosh(double); float coshf(float); long double coshl(long double);
-double exp(double); float expf(float); long double expl(long double);
+double exp(double);
+double exp10(double);
+float exp10f(float); float expf(float); long double expl(long double);
 double fabs(double); float fabsf(float); long double fabsl(long double);
 double floor(double); float floorf(float); long double floorl(long double);
 double fmod(double, double); float fmodf(float, float); long double fmodl(long double, long double);
@@ -126,6 +128,7 @@ long lrint(double); long lrintf(float); long lrintl(long double);
 long long llrint(double); long long llrintf(float); long long llrintl(long double);
 long lround(double); long lroundf(float); long lroundl(long double);
 long long llround(double); long long llroundf(float); long long llroundl(long double);
+double nan(const char *); float nanf(const char *); long double nanl(const char *);
 double nearbyint(double); float nearbyintf(float); long double nearbyintl(long double);
 double nextafter(double, double); float nextafterf(float, float); long double nextafterl(long double, long double);
 double nexttoward(double, long double); float nexttowardf(float, long double); long double nexttowardl(long double, long double);
@@ -142,6 +145,8 @@ double lgamma(double); float lgammaf(float); long double lgammal(long double);
 /* The sine and cosine of one argument, computed together.  Upstream programs
  * use this extension to avoid computing the two results separately. */
 void sincos(double, double *, double *);
+double j0(double);
+double j1(double);
 
 #ifdef __cplusplus
 }

@@ -1,0 +1,13 @@
+diff --git a/include/linux/linux/input.h b/include/linux/linux/input.h
+--- a/include/linux/linux/input.h
++++ b/include/linux/linux/input.h
+@@ -11,6 +11,9 @@
+ 
+ #include <sys/time.h>
+ #include <sys/ioctl.h>
++#ifdef __AKAOS__
++#include <asm/ioctl.h>
++#endif
+ #include <sys/types.h>
+ #include <linux/types.h>
+ 

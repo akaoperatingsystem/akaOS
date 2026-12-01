@@ -1,0 +1,129 @@
+# Russian translation for Onyx.
+# This file is distributed under the same license as Onyx.
+msgid ""
+msgstr ""
+"Project-Id-Version: Onyx\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-11-25 00:00+0000\n"
+"PO-Revision-Date: 2026-11-25 00:00+0000\n"
+"Last-Translator: Onyx contributors\n"
+"Language-Team: Russian\n"
+"Language: ru\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+msgid "Onyx"
+msgstr "Onyx"
+
+msgid "akaOS"
+msgstr "akaOS"
+
+msgid "Terminal"
+msgstr "Терминал"
+
+msgid "Files"
+msgstr "Файлы"
+
+msgid "Settings"
+msgstr "Настройки"
+
+msgid "Text Editor"
+msgstr "Текстовый редактор"
+
+msgid "Calculator"
+msgstr "Калькулятор"
+
+msgid "Calendar"
+msgstr "Календарь"
+
+msgid "System Monitor"
+msgstr "Системный монитор"
+
+msgid "Video Player"
+msgstr "Видеопроигрыватель"
+
+msgid "Preview"
+msgstr "Предпросмотр"
+
+msgid "Search"
+msgstr "Поиск"
+
+msgid "Open"
+msgstr "Открыть"
+
+msgid "Save"
+msgstr "Сохранить"
+
+msgid "Cancel"
+msgstr "Отмена"
+
+msgid "Apply"
+msgstr "Применить"
+
+msgid "Back"
+msgstr "Назад"
+
+msgid "Close"
+msgstr "Закрыть"
+
+msgid "Minimize"
+msgstr "Свернуть"
+
+msgid "Maximize"
+msgstr "Развернуть"
+
+msgid "Lock Screen"
+msgstr "Экран блокировки"
+
+msgid "Log Out"
+msgstr "Завершить сеанс"
+
+msgid "Shut Down"
+msgstr "Выключить"
+
+msgid "Restart"
+msgstr "Перезагрузить"
+
+msgid "Sleep"
+msgstr "Сон"
+
+msgid "Display"
+msgstr "Дисплей"
+
+msgid "Audio"
+msgstr "Звук"
+
+msgid "Theme"
+msgstr "Тема"
+
+msgid "Network"
+msgstr "Сеть"
+
+msgid "Language"
+msgstr "Язык"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "VPN"
+msgstr "VPN"
+
+msgid "PID"
+msgstr "PID"
+
+msgid "MiB"
+msgstr "MiB"
+
+msgid "Welcome, {name}!"
+msgstr "Добро пожаловать, {name}!"
+
+msgid "{n} process"
+msgid_plural "{n} processes"
+msgstr[0] "{n} процесс"
+msgstr[1] "{n} процесса"
+msgstr[2] "{n} процессов"

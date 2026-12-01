@@ -1,7 +1,7 @@
 # akaOS Development Progress & Hardware Roadmap
 
-[![akaOS Version](https://img.shields.io/badge/akaOS-v0.9.23-blue.svg)](sdk/include/akaos/version.h)
-[![XSCore Version](https://img.shields.io/badge/XSCore-v0.8.23-green.svg)](sdk/include/akaos/version.h)
+[![akaOS Version](https://img.shields.io/badge/akaOS-v0.9.24-blue.svg)](sdk/include/akaos/version.h)
+[![XSCore Version](https://img.shields.io/badge/XSCore-v0.8.24-green.svg)](sdk/include/akaos/version.h)
 [![Architecture Parity](https://img.shields.io/badge/Architectures-6%2F6%20Passed-brightgreen.svg)](tools/build-arch-smoke.sh)
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD--3--Clause-blue.svg)](LICENSE)
 
@@ -142,7 +142,18 @@ The following table provides verified **Before vs. After** metrics demonstrating
 
 ---
 
-## 12. 2026-Class helloDesktop Session, X11 Extension Layer & Upstream Openbox
+## 12. Hardened Onyx Desktop & Native Application Suite
+
+| Component | Implementation | Verified Status |
+| :--- | :--- | :--- |
+| **Pinned upstream sources** | Exactly 16 whitelisted Cutefish repositories, locked by commit in `config/onyx-sources.lock`; `cutefish-computer-use` is excluded | (Completed) [██████████] 100% |
+| **Privacy fork** | Deterministic removal of embedded computer-control, automatic update and crash-journal services across 72 patched files and 31 deletions; verified zero telemetry, analytics, webview or Electron wrapper | (Completed) [██████████] 100% |
+| **Native toolkit and compositor** | Cutefish C++20 toolkit with pinned CPU Skia over `memfd_create` + `wl_shm`, native epoll EventLoop, Wayland compositor on `/dev/fb0` + `/dev/input/event0`, native Files, Terminal, Settings, Editor, Calculator, Calendar, System Monitor, Video Player and Preview | (Completed) [██████████] 100% |
+| **Binary hardening** | All 47 Onyx ELF executables, libexec helpers, shared libraries, and Qt plugins plus base userspace verified as PIE, full RELRO/NOW, non-executable stack and stripped; target dependency recipes use stack protector and fortification | (Completed) [██████████] 100% |
+| **Localization** | Root Onyx gettext template plus exactly 16 required locales (`cs`, `de`, `es`, `fr`, `id`, `it`, `ja`, `ko`, `ms`, `pl`, `pt_BR`, `ru`, `vi`, `zh_CN`, `zh_HK`, `zh_TW`), validated with `msgfmt --check` | (Completed) [██████████] 100% |
+| **Live QEMU visual audit** | `--desktop onyx`, `tools/capture-onyx.sh` framebuffer screenshot (`build/akaos-desktop.png`), Wallpaper/MenuBar/Dock/app rendering, and live process audit | (Completed) [██████████] 100% |
+
+## 13. 2026-Class helloDesktop Session, X11 Extension Layer & Upstream Openbox
 
 | Desktop Profile | Components & Architecture | Display Architecture & Window Manager | Verified Status |
 | :--- | :--- | :--- | :--- |

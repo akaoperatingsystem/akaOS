@@ -60,9 +60,11 @@ if(DEFINED QT_HOST_PATH AND
 endif()
 
 set(akaos_target_flags
-    "-ffreestanding -fno-builtin -fno-stack-protector -fPIC -D__AKAOS__ -D__linux__ -D_POSIX_THREAD_ATTR_STACKSIZE=200809L -I${akaos_root}/sdk/include -I${akaos_root}/userspace/libc/include -isystem ${akaos_graphics_sysroot}/usr/local/include")
+    "-ffreestanding -fno-builtin -fstack-protector-strong -D_FORTIFY_SOURCE=2 -D__AKAOS__ -D__linux__ -D_POSIX_THREAD_ATTR_STACKSIZE=200809L -I${akaos_root}/sdk/include -I${akaos_root}/userspace/libc/include -isystem ${akaos_graphics_sysroot}/usr/local/include")
 set(CMAKE_C_FLAGS_INIT
     "-nostdinc -idirafter /usr/lib/llvm-21/lib/clang/21/include ${akaos_target_flags}")
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS_INIT}" CACHE STRING
+    "akaOS C compiler flags" FORCE)
 set(akaos_cxx_flags
     "-nostdinc -nostdinc++ -I${akaos_cxx_runtime}/include/c++/v1 -D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE -idirafter /usr/lib/llvm-21/lib/clang/21/include ${akaos_target_flags} -fhosted -fexceptions -frtti")
 set(CMAKE_CXX_FLAGS_INIT "${akaos_cxx_flags}")
@@ -70,14 +72,24 @@ set(CMAKE_CXX_FLAGS "${akaos_cxx_flags}" CACHE STRING
     "akaOS C++ compiler flags" FORCE)
 
 set(akaos_link_flags
-    "-nostdlib -fuse-ld=lld -Wl,--no-as-needed -Wl,--dynamic-linker=/lib/ld-akaos.so -L${akaos_graphics_sysroot}/usr/lib -L${akaos_graphics_sysroot}/usr/local/lib -L${akaos_build} -L${akaos_cxx_runtime} ${akaos_build}/libc++.so.1 ${akaos_build}/libc++abi.so.1 ${akaos_build}/libunwind.so.1 ${akaos_build}/libm.so.6 ${akaos_build}/libc.so.6 ${akaos_cxx_runtime}/libakaos-compiler-builtins.a")
-set(akaos_executable_link_flags
-    "${akaos_link_flags} ${akaos_build}/user-dynamic-crt0.o")
+    "-nostdlib -fuse-ld=lld -Wl,--no-as-needed -Wl,--dynamic-linker=/lib/ld-akaos.so -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,-s -Wl,--strip-all -L${akaos_graphics_sysroot}/usr/lib -L${akaos_graphics_sysroot}/usr/local/lib -L${akaos_build} -L${akaos_cxx_runtime} ${akaos_build}/libc++.so.1 ${akaos_build}/libc++abi.so.1 ${akaos_build}/libunwind.so.1 ${akaos_build}/libm.so.6 ${akaos_build}/libc.so.6 ${akaos_cxx_runtime}/libakaos-compiler-builtins.a")
+set(akaos_executable_link_flags "${akaos_link_flags} -pie")
+if(DEFINED AKAOS_DYNAMIC_CRT_OBJECT AND
+   EXISTS "${AKAOS_DYNAMIC_CRT_OBJECT}")
+    # The akaOS Qt smoke targets add their explicitly selected startup object
+    # as a target source; do not link a second copy from the toolchain.
+else()
+    string(APPEND akaos_executable_link_flags " ${akaos_build}/user-dynamic-crt0.o")
+endif()
 set(CMAKE_EXE_LINKER_FLAGS_INIT "${akaos_executable_link_flags}")
 set(CMAKE_EXE_LINKER_FLAGS "${akaos_executable_link_flags}" CACHE STRING
     "akaOS executable linker flags" FORCE)
 set(CMAKE_SHARED_LINKER_FLAGS_INIT "${akaos_link_flags}")
+set(CMAKE_SHARED_LINKER_FLAGS "${akaos_link_flags}" CACHE STRING
+    "akaOS shared-library linker flags" FORCE)
 set(CMAKE_MODULE_LINKER_FLAGS_INIT "${akaos_link_flags}")
+set(CMAKE_MODULE_LINKER_FLAGS "${akaos_link_flags}" CACHE STRING
+    "akaOS module linker flags" FORCE)
 
 set(CMAKE_FIND_ROOT_PATH
     "${akaos_graphics_sysroot}"

@@ -47,7 +47,7 @@ struct pthread_start_context {
     void *argument;
 };
 
-#define AKAOS_PTHREAD_RECORDS 64U
+#define AKAOS_PTHREAD_RECORDS 128U
 struct pthread_record {
     pthread_t id;
     void *mapping;
@@ -77,7 +77,7 @@ struct pthread_cleanup_entry {
 #define AKAOS_PTHREAD_STACK_MAXIMUM (8U * 1024U * 1024U)
 #define AKAOS_INITIAL_STACK_PAGE_SIZE 4096U
 #define AKAOS_INITIAL_STACK_MAX_PAGES 64U
-#define AKAOS_ATTR_STACK_RECORDS 64U
+#define AKAOS_ATTR_STACK_RECORDS 128U
 
 struct pthread_attr_stack_record {
     const pthread_attr_t *attributes;
@@ -85,7 +85,7 @@ struct pthread_attr_stack_record {
     size_t size;
 };
 
-#define AKAOS_TLS_THREAD_SLOTS 64U
+#define AKAOS_TLS_THREAD_SLOTS 128U
 struct pthread_tls_key {
     uint32_t used;
     void (*destructor)(void *);
@@ -1161,6 +1161,44 @@ int pthread_mutex_lock(pthread_mutex_t *mutex) {
     }
 }
 
+int pthread_mutex_timedlock(pthread_mutex_t *mutex,
+                            const struct timespec *abstime) {
+    if (!mutex || !abstime || abstime->tv_sec < 0 ||
+        abstime->tv_nsec < 0 || abstime->tv_nsec >= 1000000000L)
+        return EINVAL;
+    pthread_t self = pthread_self();
+    if (__atomic_load_n(&mutex->state, __ATOMIC_ACQUIRE) != 0U &&
+        mutex->owner == self && mutex->type != PTHREAD_MUTEX_RECURSIVE)
+        return EBUSY;
+    for (;;) {
+        if (pthread_mutex_trylock(mutex) == 0) return 0;
+        struct timespec now;
+        if (clock_gettime(CLOCK_REALTIME, &now) < 0) return EINVAL;
+        if (now.tv_sec > abstime->tv_sec ||
+            (now.tv_sec == abstime->tv_sec &&
+             now.tv_nsec >= abstime->tv_nsec)) {
+            return pthread_mutex_trylock(mutex) == 0 ? 0 : ETIMEDOUT;
+        }
+        struct timespec remaining = {
+            .tv_sec = abstime->tv_sec - now.tv_sec,
+            .tv_nsec = abstime->tv_nsec - now.tv_nsec
+        };
+        if (remaining.tv_nsec < 0) {
+            --remaining.tv_sec;
+            remaining.tv_nsec += 1000000000L;
+        }
+        uint32_t state = __atomic_load_n(&mutex->state, __ATOMIC_ACQUIRE);
+        if (state == 0U) continue;
+        long waited = akaos_futex_timed(
+            &mutex->state,
+            akaos_futex_operation(AKAOS_FUTEX_WAIT_TIMEOUT,
+                                  mutex->pshared == PTHREAD_PROCESS_SHARED),
+            state, &remaining);
+        if (waited < 0 && waited != -EAGAIN && waited != -ETIMEDOUT)
+            return (int)-waited;
+    }
+}
+
 int pthread_mutex_unlock(pthread_mutex_t *mutex) {
     if (!mutex) return EINVAL;
     pthread_t self = pthread_self();
@@ -1762,5 +1800,50 @@ int pthread_detach(pthread_t thread) {
     }
     pthread_records_release();
     pthread_reap_detached_records();
+    return 0;
+}
+
+int sched_get_priority_min(int policy) {
+    if (policy == SCHED_FIFO || policy == SCHED_RR) return 1;
+    if (policy == SCHED_OTHER) return 0;
+    errno = EINVAL;
+    return -1;
+}
+
+int sched_get_priority_max(int policy) {
+    if (policy == SCHED_FIFO || policy == SCHED_RR) return 99;
+    if (policy == SCHED_OTHER) return 0;
+    errno = EINVAL;
+    return -1;
+}
+
+int pthread_setname_np(pthread_t thread, const char *name) {
+    (void)thread;
+    if (!name) return EINVAL;
+    if (strlen(name) >= 16U) return ERANGE;
+    return 0;
+}
+
+int pthread_getname_np(pthread_t thread, char *name, size_t len) {
+    (void)thread;
+    if (!name || len == 0U) return EINVAL;
+    const char *fallback = "akaos-thread";
+    size_t n = strlen(fallback);
+    if (n + 1U > len) return ERANGE;
+    memcpy(name, fallback, n + 1U);
+    return 0;
+}
+
+int pthread_setaffinity_np(pthread_t thread, size_t cpusetsize, const cpu_set_t *cpuset) {
+    (void)thread;
+    if (!cpuset || cpusetsize == 0U) return EINVAL;
+    return 0;
+}
+
+int pthread_getaffinity_np(pthread_t thread, size_t cpusetsize, cpu_set_t *cpuset) {
+    (void)thread;
+    if (!cpuset || cpusetsize == 0U) return EINVAL;
+    memset(cpuset, 0, cpusetsize);
+    ((unsigned char *)cpuset)[0] = 1U;
     return 0;
 }

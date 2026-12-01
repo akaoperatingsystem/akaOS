@@ -1,0 +1,127 @@
+# Traditional Chinese (Hong Kong) translation for Onyx.
+# This file is distributed under the same license as Onyx.
+msgid ""
+msgstr ""
+"Project-Id-Version: Onyx\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-11-25 00:00+0000\n"
+"PO-Revision-Date: 2026-11-25 00:00+0000\n"
+"Last-Translator: Onyx contributors\n"
+"Language-Team: Traditional Chinese (Hong Kong)\n"
+"Language: zh_HK\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Onyx"
+msgstr "Onyx"
+
+msgid "akaOS"
+msgstr "akaOS"
+
+msgid "Terminal"
+msgstr "終端機"
+
+msgid "Files"
+msgstr "檔案"
+
+msgid "Settings"
+msgstr "設定"
+
+msgid "Text Editor"
+msgstr "文字編輯器"
+
+msgid "Calculator"
+msgstr "計算機"
+
+msgid "Calendar"
+msgstr "日曆"
+
+msgid "System Monitor"
+msgstr "系統監視器"
+
+msgid "Video Player"
+msgstr "影片播放器"
+
+msgid "Preview"
+msgstr "預覽"
+
+msgid "Search"
+msgstr "搜尋"
+
+msgid "Open"
+msgstr "開啟"
+
+msgid "Save"
+msgstr "儲存"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Apply"
+msgstr "套用"
+
+msgid "Back"
+msgstr "返回"
+
+msgid "Close"
+msgstr "關閉"
+
+msgid "Minimize"
+msgstr "最小化"
+
+msgid "Maximize"
+msgstr "最大化"
+
+msgid "Lock Screen"
+msgstr "鎖定屏幕"
+
+msgid "Log Out"
+msgstr "登出"
+
+msgid "Shut Down"
+msgstr "關機"
+
+msgid "Restart"
+msgstr "重新啟動"
+
+msgid "Sleep"
+msgstr "睡眠"
+
+msgid "Display"
+msgstr "顯示"
+
+msgid "Audio"
+msgstr "音訊"
+
+msgid "Theme"
+msgstr "主題"
+
+msgid "Network"
+msgstr "網絡"
+
+msgid "Language"
+msgstr "語言"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "VPN"
+msgstr "VPN"
+
+msgid "PID"
+msgstr "PID"
+
+msgid "MiB"
+msgstr "MiB"
+
+msgid "Welcome, {name}!"
+msgstr "歡迎，{name}！"
+
+msgid "{n} process"
+msgid_plural "{n} processes"
+msgstr[0] "{n} 個行程"

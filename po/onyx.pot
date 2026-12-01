@@ -1,0 +1,127 @@
+# Onyx translation template.
+# This file is distributed under the same license as Onyx.
+msgid ""
+msgstr ""
+"Project-Id-Version: Onyx\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-11-25 00:00+0000\n"
+"PO-Revision-Date: 2026-11-25 00:00+0000\n"
+"Last-Translator: Onyx contributors\n"
+"Language-Team: English\n"
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Onyx"
+msgstr ""
+
+msgid "akaOS"
+msgstr ""
+
+msgid "Terminal"
+msgstr ""
+
+msgid "Files"
+msgstr ""
+
+msgid "Settings"
+msgstr ""
+
+msgid "Text Editor"
+msgstr ""
+
+msgid "Calculator"
+msgstr ""
+
+msgid "Calendar"
+msgstr ""
+
+msgid "System Monitor"
+msgstr ""
+
+msgid "Video Player"
+msgstr ""
+
+msgid "Preview"
+msgstr ""
+
+msgid "Search"
+msgstr ""
+
+msgid "Open"
+msgstr ""
+
+msgid "Save"
+msgstr ""
+
+msgid "Cancel"
+msgstr ""
+
+msgid "Apply"
+msgstr ""
+
+msgid "Back"
+msgstr ""
+
+msgid "Close"
+msgstr ""
+
+msgid "Minimize"
+msgstr ""
+
+msgid "Maximize"
+msgstr ""
+
+msgid "Lock Screen"
+msgstr ""
+
+msgid "Log Out"
+msgstr ""
+
+msgid "Shut Down"
+msgstr ""
+
+msgid "Restart"
+msgstr ""
+
+msgid "Sleep"
+msgstr ""
+
+msgid "Display"
+msgstr ""
+
+msgid "Audio"
+msgstr ""
+
+msgid "Theme"
+msgstr ""
+
+msgid "Network"
+msgstr ""
+
+msgid "Language"
+msgstr ""
+
+msgid "Wi-Fi"
+msgstr ""
+
+msgid "Bluetooth"
+msgstr ""
+
+msgid "VPN"
+msgstr ""
+
+msgid "PID"
+msgstr ""
+
+msgid "MiB"
+msgstr ""
+
+msgid "Welcome, {name}!"
+msgstr ""
+
+msgid "{n} process"
+msgid_plural "{n} processes"
+msgstr[0] ""

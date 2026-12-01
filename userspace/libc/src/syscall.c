@@ -33,7 +33,10 @@
 #include <time.h>
 #include <akaos/net.h>
 #include <sys/mount.h>
+#include <linux/close_range.h>
+#include <sched.h>
 #include <stdio.h>
+#include <sys/syscall.h>
 #include <termios.h>
 #include <unistd.h>
 #include "pthread_internal.h"
@@ -56,6 +59,20 @@ extern int __akaos_timerfd_write(int descriptor, const void *buffer,
 extern int __akaos_timerfd_close(int descriptor);
 extern int __akaos_timerfd_poll_fd(int descriptor, short events);
 extern void __akaos_timerfd_shutdown(void);
+extern int __akaos_inotify_read(int descriptor, void *buffer, size_t length,
+                                ssize_t *result);
+extern int __akaos_inotify_close(int descriptor);
+extern int __akaos_inotify_poll_fd(int descriptor, short events);
+extern int __akaos_inotify_fcntl(int descriptor, int command,
+                                 uint64_t argument, int *result);
+extern int __akaos_pidfd_close(int descriptor);
+extern int __akaos_pidfd_poll_fd(int descriptor, short events);
+extern int __akaos_pidfd_fcntl(int descriptor, int command,
+                               uint64_t argument, int *result);
+extern int __akaos_pidfd_open(pid_t pid, unsigned int flags);
+extern int __akaos_pidfd_send_signal(int pidfd, int sig);
+extern int __akaos_pidfd_consume_status(pid_t pid, int *status_out);
+extern int __akaos_pidfd_waitid(int pidfd, siginfo_t *infop, int options);
 
 char **environ;
 
@@ -69,10 +86,27 @@ static int spawn_with_environment(const char *path, char *const argv[],
                                   const posix_spawn_file_actions_t *actions,
                                   const posix_spawnattr_t *attributes);
 int __akaos_epoll_close(int descriptor);
+int __akaos_epoll_fcntl(int descriptor, int command, uint64_t argument, int *result);
+
+extern char *__progname;
+extern char *program_invocation_name;
+extern char *program_invocation_short_name;
 
 void __akaos_libc_set_environ(int argc, char **argv,
                               uintptr_t initial_stack_pointer) {
     akaos_pthread_set_initial_stack(initial_stack_pointer);
+    if (argv && argc > 0 && argv[0]) {
+        program_invocation_name = argv[0];
+        const char *slash = strrchr(argv[0], '/');
+        program_invocation_short_name =
+            (char *)(uintptr_t)(slash ? slash + 1 : argv[0]);
+        __progname = program_invocation_short_name;
+    } else {
+        static char empty_progname[] = "";
+        program_invocation_name = empty_progname;
+        program_invocation_short_name = empty_progname;
+        __progname = empty_progname;
+    }
     environ = argv ? argv + argc + 1 : NULL;
     if (!environ) return;
 
@@ -122,6 +156,11 @@ char *getenv(const char *name) {
         }
     }
     return NULL;
+}
+
+char *secure_getenv(const char *name) {
+    if (getuid() != geteuid() || getgid() != getegid()) return NULL;
+    return getenv(name);
 }
 
 static int environment_name_valid(const char *name) {
@@ -279,6 +318,14 @@ int posix_spawn_file_actions_init(posix_spawn_file_actions_t *actions) {
 
 int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t *actions) {
     if (!actions) return EINVAL;
+    for (unsigned int index = 0; index < actions->count && index < 8U; ++index) {
+        struct akaos_spawn_file_action *action = &actions->actions[index];
+        if ((action->type == AKAOS_SPAWN_ACTION_OPEN ||
+             action->type == AKAOS_SPAWN_ACTION_CHDIR) &&
+            action->path != 0U) {
+            free((void *)(uintptr_t)action->path);
+        }
+    }
     memset(actions, 0, sizeof(*actions));
     return 0;
 }
@@ -321,6 +368,39 @@ int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t *actions,
     return 0;
 }
 
+int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *actions,
+                                     int descriptor, const char *path,
+                                     int oflag, mode_t mode) {
+    if (!actions || descriptor < 0 || descriptor >= 256 || !path || !*path)
+        return EINVAL;
+    if (actions->count >= 8U) return E2BIG;
+    char *copy = strdup(path);
+    if (!copy) return ENOMEM;
+    struct akaos_spawn_file_action *action =
+        &actions->actions[actions->count++];
+    memset(action, 0, sizeof(*action));
+    action->type = AKAOS_SPAWN_ACTION_OPEN;
+    action->first = descriptor;
+    action->flags = (uint32_t)oflag;
+    action->path = (uint64_t)(uintptr_t)copy;
+    action->mode = (uint64_t)mode;
+    return 0;
+}
+
+int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *actions,
+                                         const char *path) {
+    if (!actions || !path || !*path) return EINVAL;
+    if (actions->count >= 8U) return E2BIG;
+    char *copy = strdup(path);
+    if (!copy) return ENOMEM;
+    struct akaos_spawn_file_action *action =
+        &actions->actions[actions->count++];
+    memset(action, 0, sizeof(*action));
+    action->type = AKAOS_SPAWN_ACTION_CHDIR;
+    action->path = (uint64_t)(uintptr_t)copy;
+    return 0;
+}
+
 int posix_spawnattr_init(posix_spawnattr_t *attributes) {
     if (!attributes) return EINVAL;
     memset(attributes, 0, sizeof(*attributes));
@@ -341,7 +421,7 @@ int posix_spawnattr_getflags(const posix_spawnattr_t *attributes,
 int posix_spawnattr_setflags(posix_spawnattr_t *attributes, short flags) {
     const unsigned short supported = POSIX_SPAWN_RESETIDS |
         POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF |
-        POSIX_SPAWN_SETSIGMASK;
+        POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSID;
     if (!attributes || flags < 0 ||
         ((unsigned short)flags & (unsigned short)~supported) != 0U)
         return EINVAL;
@@ -397,7 +477,7 @@ int posix_spawn(pid_t *pid, const char *path,
                 char *const argv[], char *const envp[]) {
     const unsigned short supported_flags = POSIX_SPAWN_RESETIDS |
         POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF |
-        POSIX_SPAWN_SETSIGMASK;
+        POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSID;
     if (!pid || !path || !*path ||
         (file_actions && file_actions->count > 8U) ||
         (attributes && (attributes->flags < 0 ||
@@ -549,6 +629,8 @@ ssize_t read(int descriptor, void *buffer, size_t length) {
         return virtual_result;
     if (__akaos_timerfd_read(descriptor, buffer, length, &virtual_result))
         return virtual_result;
+    if (__akaos_inotify_read(descriptor, buffer, length, &virtual_result))
+        return virtual_result;
     return (ssize_t)translate_result(syscall3(
         AKAOS_SYSCALL_READ, (uint64_t)descriptor,
         (uint64_t)(uintptr_t)buffer, (uint64_t)length));
@@ -605,6 +687,45 @@ ssize_t writev(int descriptor, const struct iovec *vectors, int vector_count) {
     return vector_io(descriptor, vectors, vector_count, 1);
 }
 
+static ssize_t pvector_io(int descriptor, const struct iovec *vectors,
+                          int vector_count, off_t offset, int writing) {
+    if (offset < 0 || vector_count < 0 || vector_count > UIO_MAXIOV ||
+        (vector_count > 0 && !vectors)) {
+        errno = EINVAL;
+        return -1;
+    }
+    size_t total = 0U;
+    for (int index = 0; index < vector_count; ++index) {
+        if (vectors[index].iov_len > (size_t)SSIZE_MAX - total) {
+            errno = EINVAL;
+            return -1;
+        }
+        total += vectors[index].iov_len;
+    }
+    size_t transferred = 0U;
+    off_t cursor = offset;
+    for (int index = 0; index < vector_count; ++index) {
+        if (vectors[index].iov_len == 0U) continue;
+        ssize_t amount = writing
+            ? pwrite(descriptor, vectors[index].iov_base, vectors[index].iov_len, cursor)
+            : pread(descriptor, vectors[index].iov_base, vectors[index].iov_len, cursor);
+        if (amount < 0) return transferred ? (ssize_t)transferred : -1;
+        transferred += (size_t)amount;
+        cursor += (off_t)amount;
+        if ((size_t)amount < vectors[index].iov_len || (size_t)amount == 0U)
+            break;
+    }
+    return (ssize_t)transferred;
+}
+
+ssize_t preadv(int descriptor, const struct iovec *vectors, int vector_count, off_t offset) {
+    return pvector_io(descriptor, vectors, vector_count, offset, 0);
+}
+
+ssize_t pwritev(int descriptor, const struct iovec *vectors, int vector_count, off_t offset) {
+    return pvector_io(descriptor, vectors, vector_count, offset, 1);
+}
+
 off_t lseek(int descriptor, off_t offset, int whence) {
     return (off_t)translate_result(syscall3(
         AKAOS_SYSCALL_LSEEK, (uint64_t)(unsigned int)descriptor,
@@ -612,9 +733,11 @@ off_t lseek(int descriptor, off_t offset, int whence) {
 }
 
 int close(int descriptor) {
-    if (descriptor >= 64 && __akaos_epoll_close(descriptor)) return 0;
-    if (descriptor >= 68 && __akaos_eventfd_close(descriptor)) return 0;
-    if (descriptor >= 72 && __akaos_timerfd_close(descriptor)) return 0;
+    if (descriptor >= 1024 && __akaos_epoll_close(descriptor)) return 0;
+    if (descriptor >= 1024 && __akaos_eventfd_close(descriptor)) return 0;
+    if (descriptor >= 1024 && __akaos_timerfd_close(descriptor)) return 0;
+    if (descriptor >= 1088 && __akaos_inotify_close(descriptor)) return 0;
+    if (descriptor >= 1104 && __akaos_pidfd_close(descriptor)) return 0;
     return (int)translate_result(syscall3(AKAOS_SYSCALL_CLOSE,
                                           (uint64_t)descriptor, 0, 0));
 }
@@ -630,6 +753,18 @@ int dup2(int old_descriptor, int new_descriptor) {
                                           (uint64_t)new_descriptor, 0));
 }
 
+int dup3(int old_descriptor, int new_descriptor, int flags) {
+    if (old_descriptor == new_descriptor || (flags & ~O_CLOEXEC) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    int rc = dup2(old_descriptor, new_descriptor);
+    if (rc >= 0 && (flags & O_CLOEXEC)) {
+        fcntl(rc, F_SETFD, FD_CLOEXEC);
+    }
+    return rc;
+}
+
 int fcntl(int descriptor, int command, ...) {
     uint64_t argument = 0U;
     if (command == F_DUPFD || command == F_SETFD || command == F_SETFL ||
@@ -640,8 +775,14 @@ int fcntl(int descriptor, int command, ...) {
         va_end(arguments);
     }
     int virtual_result = 0;
+    if (__akaos_epoll_fcntl(descriptor, command, argument,
+                            &virtual_result)) return virtual_result;
     if (__akaos_eventfd_fcntl(descriptor, command, argument,
                               &virtual_result)) return virtual_result;
+    if (__akaos_inotify_fcntl(descriptor, command, argument,
+                              &virtual_result)) return virtual_result;
+    if (__akaos_pidfd_fcntl(descriptor, command, argument,
+                            &virtual_result)) return virtual_result;
     return (int)translate_result(syscall3(
         AKAOS_SYSCALL_FCNTL, (uint64_t)(unsigned int)descriptor,
         (uint64_t)(unsigned int)command, argument));
@@ -786,6 +927,13 @@ int statvfs(const char *path, struct statvfs *status) {
     (void)path;
     (void)status;
     /* The current VFS does not expose filesystem capacity counters. */
+    errno = ENOSYS;
+    return -1;
+}
+
+int fstatvfs(int descriptor, struct statvfs *status) {
+    (void)descriptor;
+    (void)status;
     errno = ENOSYS;
     return -1;
 }
@@ -968,6 +1116,66 @@ static int spawn_with_environment(const char *path, char *const argv[],
                                   char *const envp[],
                                   const posix_spawn_file_actions_t *actions,
                                   const posix_spawnattr_t *attributes) {
+    {
+        int needs_fork = (attributes && (attributes->flags & POSIX_SPAWN_SETSID)) ? 1 : 0;
+        if (!needs_fork && actions) {
+            for (unsigned int index = 0; index < actions->count && index < 8U; ++index) {
+                if (actions->actions[index].type >= AKAOS_SPAWN_ACTION_OPEN) {
+                    needs_fork = 1;
+                    break;
+                }
+            }
+        }
+        if (needs_fork) {
+            long child = syscall3(AKAOS_SYSCALL_FORK, 0, 0, 0);
+            if (child == 0) {
+                if (attributes) {
+                    if (attributes->flags & POSIX_SPAWN_SETSID) {
+                        (void)setsid();
+                    }
+                    if (attributes->flags & POSIX_SPAWN_SETPGROUP) {
+                        (void)setpgid(0, attributes->pgroup);
+                    }
+                    if (attributes->flags & POSIX_SPAWN_SETSIGMASK) {
+                        (void)sigprocmask(SIG_SETMASK, &attributes->sigmask, NULL);
+                    }
+                    if (attributes->flags & POSIX_SPAWN_SETSIGDEF) {
+                        struct sigaction dfl;
+                        memset(&dfl, 0, sizeof(dfl));
+                        dfl.sa_handler = SIG_DFL;
+                        for (int sig = 1; sig < NSIG; ++sig) {
+                            if (sigismember(&attributes->sigdefault, sig) == 1) {
+                                (void)sigaction(sig, &dfl, NULL);
+                            }
+                        }
+                    }
+                }
+                for (unsigned int index = 0; actions && index < actions->count && index < 8U; ++index) {
+                    const struct akaos_spawn_file_action *a = &actions->actions[index];
+                    if (a->type == AKAOS_SPAWN_ACTION_CLOSE) {
+                        (void)close(a->first);
+                    } else if (a->type == AKAOS_SPAWN_ACTION_CLOSEFROM) {
+                        (void)close_range((unsigned int)a->first, 255U, 0U);
+                    } else if (a->type == AKAOS_SPAWN_ACTION_DUP2) {
+                        if (dup2(a->first, a->second) < 0) _exit(127);
+                    } else if (a->type == AKAOS_SPAWN_ACTION_OPEN) {
+                        int opened = open((const char *)(uintptr_t)a->path,
+                                          (int)a->flags, (mode_t)a->mode);
+                        if (opened < 0) _exit(127);
+                        if (opened != a->first) {
+                            if (dup2(opened, a->first) < 0) _exit(127);
+                            (void)close(opened);
+                        }
+                    } else if (a->type == AKAOS_SPAWN_ACTION_CHDIR) {
+                        if (chdir((const char *)(uintptr_t)a->path) != 0) _exit(127);
+                    }
+                }
+                (void)execve(path, argv, envp ? envp : environ);
+                _exit(127);
+            }
+            return (int)translate_result(child);
+        }
+    }
     struct akaos_spawnve_args arguments = {
         .path = (uint64_t)(uintptr_t)path,
         .argv = (uint64_t)(uintptr_t)argv,
@@ -1235,6 +1443,33 @@ void *mmap(void *address, size_t length, int protection, int flags,
     return result < 0 ? MAP_FAILED : (void *)(uintptr_t)result;
 }
 
+void *mremap(void *old_address, size_t old_size, size_t new_size, int flags, ...) {
+    if (!old_address || old_size == 0U || new_size == 0U ||
+        ((uintptr_t)old_address & (uintptr_t)4095U) != 0U) {
+        errno = EINVAL;
+        return MAP_FAILED;
+    }
+    if (new_size <= old_size) {
+        size_t old_rounded = (old_size + 4095U) & ~(size_t)4095U;
+        size_t new_rounded = (new_size + 4095U) & ~(size_t)4095U;
+        if (old_rounded > new_rounded) {
+            (void)munmap((char *)old_address + new_rounded,
+                         old_rounded - new_rounded);
+        }
+        return old_address;
+    }
+    if (!(flags & MREMAP_MAYMOVE)) {
+        errno = ENOMEM;
+        return MAP_FAILED;
+    }
+    void *replacement = mmap(NULL, new_size, PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (replacement == MAP_FAILED) return MAP_FAILED;
+    memcpy(replacement, old_address, old_size);
+    (void)munmap(old_address, old_size);
+    return replacement;
+}
+
 int munmap(void *address, size_t length) {
     return (int)translate_result(syscall3(
         AKAOS_SYSCALL_MUNMAP, (uint64_t)(uintptr_t)address,
@@ -1341,6 +1576,10 @@ int poll(struct pollfd *fds, nfds_t count, int timeout) {
         translated[index].fd = __akaos_eventfd_poll_fd(
             translated[index].fd, translated[index].events);
         translated[index].fd = __akaos_timerfd_poll_fd(
+            translated[index].fd, translated[index].events);
+        translated[index].fd = __akaos_inotify_poll_fd(
+            translated[index].fd, translated[index].events);
+        translated[index].fd = __akaos_pidfd_poll_fd(
             translated[index].fd, translated[index].events);
     }
     int result = (int)translate_result(syscall3(
@@ -1474,10 +1713,48 @@ long akaos_futex_timed(volatile uint32_t *word, uint32_t operation,
                           (uint64_t)(uintptr_t)&arguments);
 }
 
+long akaos_raw_waitpid(int pid, int *status, int options) {
+    return syscall3(AKAOS_SYSCALL_WAITPID, (uint64_t)(unsigned int)pid,
+                    (uint64_t)(uintptr_t)status, (uint64_t)options);
+}
+
 int waitpid(int pid, int *status, int options) {
-    return (int)translate_result(syscall3(
-        AKAOS_SYSCALL_WAITPID, (uint64_t)(unsigned int)pid,
-        (uint64_t)(uintptr_t)status, (uint64_t)options));
+    long raw = akaos_raw_waitpid(pid, status, options);
+    if (raw == -(long)AKAOS_ECHILD && pid > 0 &&
+        __akaos_pidfd_consume_status((pid_t)pid, status)) {
+        return pid;
+    }
+    return (int)translate_result(raw);
+}
+
+int waitid(idtype_t idtype, id_t id, siginfo_t *infop, int options) {
+    if (idtype == P_PIDFD) {
+        return __akaos_pidfd_waitid((int)id, infop, options);
+    }
+    if (idtype != P_PID && idtype != P_ALL) {
+        errno = EINVAL;
+        return -1;
+    }
+    int status = 0;
+    int wp_opts = (options & WNOHANG) ? WNOHANG : 0;
+    pid_t target = (idtype == P_PID) ? (pid_t)id : -1;
+    int r = waitpid((int)target, &status, wp_opts);
+    if (r < 0) return -1;
+    if (infop) {
+        memset(infop, 0, sizeof(*infop));
+        if (r > 0) {
+            infop->si_signo = SIGCHLD;
+            infop->si_pid = (int32_t)r;
+            if (WIFSIGNALED(status)) {
+                infop->si_code = CLD_KILLED;
+                infop->si_status = WTERMSIG(status);
+            } else {
+                infop->si_code = CLD_EXITED;
+                infop->si_status = WEXITSTATUS(status);
+            }
+        }
+    }
+    return 0;
 }
 
 pid_t wait(int *status) {
@@ -1610,6 +1887,11 @@ int sigismember(const sigset_t *set, int signal_number) {
     return (*set & (UINT32_C(1) << (uint32_t)signal_number)) != 0U;
 }
 
+int sigisemptyset(const sigset_t *set) {
+    if (!set) { errno = EFAULT; return -1; }
+    return *set == 0U;
+}
+
 int sigprocmask(int how, const sigset_t *set, sigset_t *old_set) {
     return (int)translate_result(syscall3(
         AKAOS_SYSCALL_SIGPROCMASK, (uint64_t)(unsigned int)how,
@@ -1628,6 +1910,100 @@ int sigreturn(void) {
 
 int raise(int sig) {
     return kill((int)getpid(), sig);
+}
+
+int sigtimedwait(const sigset_t *set, siginfo_t *info,
+                 const struct timespec *timeout) {
+    if (!set) {
+        errno = EFAULT;
+        return -1;
+    }
+    int timeout_ms = -1;
+    if (timeout) {
+        if (timeout->tv_sec < 0 || timeout->tv_nsec < 0 ||
+            timeout->tv_nsec >= 1000000000L) {
+            errno = EINVAL;
+            return -1;
+        }
+        if (timeout->tv_sec > INT_MAX / 1000) {
+            timeout_ms = INT_MAX;
+        } else {
+            int64_t ms = (int64_t)timeout->tv_sec * 1000 +
+                         ((int64_t)timeout->tv_nsec + 999999) / 1000000;
+            timeout_ms = ms > INT_MAX ? INT_MAX : (int)ms;
+        }
+    }
+    int sfd = signalfd(-1, set, AKAOS_SFD_NONBLOCK | AKAOS_SFD_CLOEXEC);
+    if (sfd < 0) return -1;
+
+    struct signalfd_siginfo sinfo;
+    ssize_t n = read(sfd, &sinfo, sizeof(sinfo));
+    if (n < 0 && errno == EAGAIN && timeout_ms != 0) {
+        struct pollfd pfd;
+        pfd.fd = sfd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        int ready = poll(&pfd, 1, timeout_ms);
+        if (ready > 0) n = read(sfd, &sinfo, sizeof(sinfo));
+    }
+    int saved_err = errno;
+    close(sfd);
+    if (n != (ssize_t)sizeof(sinfo)) {
+        errno = (saved_err == EAGAIN || saved_err == 0) ? EAGAIN : saved_err;
+        return -1;
+    }
+    if (info) {
+        memset(info, 0, sizeof(*info));
+        info->si_signo = (int32_t)sinfo.ssi_signo;
+        info->si_errno = sinfo.ssi_errno;
+        info->si_code = sinfo.ssi_code;
+        info->si_pid = (int32_t)sinfo.ssi_pid;
+        info->si_uid = sinfo.ssi_uid;
+        info->si_status = sinfo.ssi_status;
+        info->si_addr = (void *)(uintptr_t)sinfo.ssi_addr;
+    }
+    return (int)sinfo.ssi_signo;
+}
+
+int sigwaitinfo(const sigset_t *set, siginfo_t *info) {
+    return sigtimedwait(set, info, NULL);
+}
+
+int sigwait(const sigset_t *set, int *sig) {
+    int rc = sigwaitinfo(set, NULL);
+    if (rc < 0) return errno;
+    if (sig) *sig = rc;
+    return 0;
+}
+
+int sigpending(sigset_t *set) {
+    if (!set) {
+        errno = EFAULT;
+        return -1;
+    }
+    *set = 0U;
+    sigset_t blocked = 0U;
+    if (sigprocmask(SIG_BLOCK, NULL, &blocked) != 0) return -1;
+    if (blocked == 0U) return 0;
+    int sfd = signalfd(-1, &blocked, AKAOS_SFD_NONBLOCK | AKAOS_SFD_CLOEXEC);
+    if (sfd < 0) return -1;
+    struct pollfd pfd;
+    pfd.fd = sfd;
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+    if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
+        for (int sig = 1; sig < NSIG; ++sig) {
+            sigset_t bit = (sigset_t)(1U << (sig - 1));
+            if (!(blocked & bit)) continue;
+            if (signalfd(sfd, &bit, 0) < 0) continue;
+            pfd.revents = 0;
+            if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
+                *set |= bit;
+            }
+        }
+    }
+    close(sfd);
+    return 0;
 }
 
 sighandler_t signal(int signal_number, sighandler_t handler) {
@@ -1837,6 +2213,23 @@ int posix_openpt(int flags) {
 
 static char pty_name_buffer[16];
 
+int ptsname_r(int descriptor, char *buffer, size_t capacity) {
+    if (!buffer || capacity == 0U) {
+        errno = EINVAL;
+        return EINVAL;
+    }
+    int saved = errno;
+    int64_t result = translate_result(syscall3(
+        AKAOS_SYSCALL_PTSNAME, (uint64_t)descriptor,
+        (uint64_t)(uintptr_t)buffer, capacity));
+    if (result < 0) {
+        int err = errno;
+        errno = saved;
+        return err ? err : EINVAL;
+    }
+    return 0;
+}
+
 char *ptsname(int descriptor) {
     int64_t result = translate_result(syscall3(
         AKAOS_SYSCALL_PTSNAME, (uint64_t)descriptor,
@@ -1852,7 +2245,11 @@ int unlockpt(int descriptor) {
     return ptsname(descriptor) ? 0 : -1;
 }
 
-int ioctl(int descriptor, unsigned long request, void *argument) {
+int ioctl(int descriptor, unsigned long request, ...) {
+    va_list arguments;
+    va_start(arguments, request);
+    void *argument = va_arg(arguments, void *);
+    va_end(arguments);
     return (int)translate_result(syscall3(AKAOS_SYSCALL_IOCTL,
                                            (uint64_t)descriptor,
                                            (uint64_t)request,
@@ -1871,6 +2268,12 @@ int tcsetattr(int descriptor, int actions, const struct termios *settings) {
     return ioctl(descriptor, TCSETS, (void *)settings);
 }
 
+int tcflush(int descriptor, int queue_selector) {
+    (void)queue_selector;
+    struct termios settings;
+    return tcgetattr(descriptor, &settings);
+}
+
 void cfmakeraw(struct termios *settings) {
     if (!settings) return;
     settings->c_iflag &= ~ICRNL;
@@ -1881,6 +2284,24 @@ void cfmakeraw(struct termios *settings) {
 }
 
 static char tty_name_buffer[AKAOS_TTY_NAME_MAX];
+
+int ttyname_r(int descriptor, char *buffer, size_t capacity) {
+    if (!buffer || capacity < AKAOS_TTY_NAME_MAX) {
+        errno = ERANGE;
+        return ERANGE;
+    }
+    char temp[AKAOS_TTY_NAME_MAX];
+    int saved = errno;
+    if (ioctl(descriptor, TIOCGNAME, temp) != 0) {
+        int err = errno;
+        errno = saved;
+        return err ? err : ENOTTY;
+    }
+    size_t len = strlen(temp) + 1U;
+    if (len > capacity) return ERANGE;
+    memcpy(buffer, temp, len);
+    return 0;
+}
 
 char *ttyname(int descriptor) {
     return ioctl(descriptor, TIOCGNAME, tty_name_buffer) == 0
@@ -1947,8 +2368,22 @@ _Noreturn void _exit(int status) {
     }
 }
 
+static int socketpair_apply_flags(int descriptor, int flags);
+
 int socket(int domain, int type, int protocol) {
-    return (int)translate_result(syscall3(AKAOS_SYSCALL_SOCKET, (uint64_t)domain, (uint64_t)type, (uint64_t)protocol));
+    int flags = type & (SOCK_CLOEXEC | SOCK_NONBLOCK);
+    int base_type = type & ~(SOCK_CLOEXEC | SOCK_NONBLOCK);
+    int descriptor = (int)translate_result(syscall3(
+        AKAOS_SYSCALL_SOCKET, (uint64_t)domain, (uint64_t)base_type,
+        (uint64_t)protocol));
+    if (descriptor >= 0 && flags != 0 &&
+        socketpair_apply_flags(descriptor, flags) != 0) {
+        int saved_errno = errno;
+        (void)close(descriptor);
+        errno = saved_errno;
+        return -1;
+    }
+    return descriptor;
 }
 
 static volatile uint32_t socketpair_sequence;
@@ -2093,6 +2528,22 @@ int listen(int sockfd, int backlog) {
 
 int accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen) {
     return (int)translate_result(syscall3(AKAOS_SYSCALL_ACCEPT, (uint64_t)sockfd, (uint64_t)(uintptr_t)addr, (uint64_t)(uintptr_t)addrlen));
+}
+
+int accept4(int sockfd, struct sockaddr *addr, socklen_t *addrlen, int flags) {
+    if ((flags & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    int fd = accept(sockfd, addr, addrlen);
+    if (fd >= 0) {
+        if (flags & SOCK_CLOEXEC) fcntl(fd, F_SETFD, FD_CLOEXEC);
+        if (flags & SOCK_NONBLOCK) {
+            int fl = fcntl(fd, F_GETFL, 0);
+            if (fl >= 0) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+        }
+    }
+    return fd;
 }
 
 int getsockname(int sockfd, struct sockaddr *addr, socklen_t *addrlen) {
@@ -2596,6 +3047,11 @@ int dn_skipname(const u_char *compressed_name, const u_char *message_end) {
     }
 }
 
+int res_search(const char *domain_name, int query_class, int query_type,
+               unsigned char *answer, int answer_length) {
+    return res_query(domain_name, query_class, query_type, answer, answer_length);
+}
+
 int dn_expand(const u_char *message, const u_char *message_end,
               const u_char *compressed_name, char *expanded_name,
               int expanded_capacity) {
@@ -3094,4 +3550,114 @@ int usleep(useconds_t usec) {
     int ms = (int)((usec + 999) / 1000);
     if (ms <= 0) ms = 1;
     return poll(NULL, 0, ms);
+}
+
+int close_range(unsigned int first, unsigned int last, unsigned int flags) {
+    if (first > last || (flags & ~(CLOSE_RANGE_UNSHARE | CLOSE_RANGE_CLOEXEC)) != 0U) {
+        errno = EINVAL;
+        return -1;
+    }
+    unsigned int cap = last > 255U ? 255U : last;
+    int saved = errno;
+    for (unsigned int fd = first; fd <= cap; ++fd) {
+        if (flags & CLOSE_RANGE_CLOEXEC) {
+            (void)fcntl((int)fd, F_SETFD, FD_CLOEXEC);
+        } else {
+            (void)close((int)fd);
+        }
+    }
+    errno = saved;
+    return 0;
+}
+
+int renameat2(int olddirfd, const char *oldpath, int newdirfd,
+              const char *newpath, unsigned int flags) {
+    if (!oldpath || !newpath) {
+        errno = EFAULT;
+        return -1;
+    }
+    if (flags == 0U) {
+        return renameat(olddirfd, oldpath, newdirfd, newpath);
+    }
+    if (flags & RENAME_NOREPLACE) {
+        struct stat st;
+        if (fstatat(newdirfd, newpath, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+            errno = EEXIST;
+            return -1;
+        }
+        return renameat(olddirfd, oldpath, newdirfd, newpath);
+    }
+    if (flags & RENAME_EXCHANGE) {
+        char tmp_path[AKAOS_SYSCALL_PATH_MAX + 1U];
+        size_t nlen = strlen(newpath);
+        if (nlen + 12U > AKAOS_SYSCALL_PATH_MAX) {
+            errno = ENAMETOOLONG;
+            return -1;
+        }
+        memcpy(tmp_path, newpath, nlen);
+        memcpy(tmp_path + nlen, ".xchg_tmp", 10U);
+        if (renameat(newdirfd, newpath, newdirfd, tmp_path) != 0) return -1;
+        if (renameat(olddirfd, oldpath, newdirfd, newpath) != 0) {
+            int saved = errno;
+            (void)renameat(newdirfd, tmp_path, newdirfd, newpath);
+            errno = saved;
+            return -1;
+        }
+        if (renameat(newdirfd, tmp_path, olddirfd, oldpath) != 0) {
+            int saved = errno;
+            (void)renameat(newdirfd, newpath, olddirfd, oldpath);
+            (void)renameat(newdirfd, tmp_path, newdirfd, newpath);
+            errno = saved;
+            return -1;
+        }
+        return 0;
+    }
+    errno = EINVAL;
+    return -1;
+}
+
+int clone(int (*fn)(void *), void *stack, int flags, void *arg, ...) {
+    (void)stack;
+    (void)flags;
+    if (!fn) {
+        errno = EINVAL;
+        return -1;
+    }
+    long child = syscall3(AKAOS_SYSCALL_FORK, 0, 0, 0);
+    if (child == 0) {
+        _exit(fn(arg));
+    }
+    return (int)translate_result(child);
+}
+
+long syscall(long number, ...) {
+    va_list ap;
+    va_start(ap, number);
+    long a0 = va_arg(ap, long);
+    long a1 = va_arg(ap, long);
+    long a2 = va_arg(ap, long);
+    long a3 = va_arg(ap, long);
+    long a4 = va_arg(ap, long);
+    va_end(ap);
+    switch (number) {
+        case SYS_gettid:
+            return (long)pthread_self();
+        case SYS_pidfd_open:
+            return (long)__akaos_pidfd_open((pid_t)a0, (unsigned int)a1);
+        case SYS_pidfd_send_signal:
+            return (long)__akaos_pidfd_send_signal((int)a0, (int)a1);
+        case SYS_renameat2:
+            return (long)renameat2((int)a0, (const char *)(uintptr_t)a1,
+                                   (int)a2, (const char *)(uintptr_t)a3,
+                                   (unsigned int)a4);
+        case SYS_close_range:
+            return (long)close_range((unsigned int)a0, (unsigned int)a1,
+                                     (unsigned int)a2);
+        case SYS_capset:
+            errno = EPERM;
+            return -1;
+        default:
+            errno = ENOSYS;
+            return -1;
+    }
 }

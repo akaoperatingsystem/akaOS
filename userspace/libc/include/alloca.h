@@ -7,7 +7,9 @@
  * allocator symbol. Keep upstream POSIX source builds within the akaOS
  * headers instead of falling through to the build host's libc headers. */
 #if defined(__GNUC__) || defined(__clang__)
+#ifndef alloca
 #define alloca(size) __builtin_alloca(size)
+#endif
 #else
 void *alloca(size_t size);
 #endif

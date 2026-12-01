@@ -23,7 +23,7 @@
 #define LLONG_MAX __LONG_LONG_MAX__
 #define ULLONG_MAX (__LONG_LONG_MAX__ * 2ULL + 1ULL)
 #ifndef SSIZE_MAX
-#define SSIZE_MAX ((ssize_t)(SIZE_MAX >> 1))
+#define SSIZE_MAX __LONG_MAX__
 #endif
 #ifndef PATH_MAX
 #define PATH_MAX 128
@@ -39,6 +39,15 @@
 #endif
 #ifndef PIPE_BUF
 #define PIPE_BUF _POSIX_PIPE_BUF
+#endif
+#ifndef LINE_MAX
+#define LINE_MAX 2048
+#endif
+#ifndef HOST_NAME_MAX
+#define HOST_NAME_MAX 64
+#endif
+#ifndef _POSIX_TZNAME_MAX
+#define _POSIX_TZNAME_MAX 6
 #endif
 
 #endif

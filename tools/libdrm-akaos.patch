@@ -1,0 +1,85 @@
+--- a/xf86drm.c
++++ b/xf86drm.c
+@@ -843,13 +843,6 @@
+     const char      *dev_name = drmGetDeviceName(type);
+     char            buf[DRM_NODE_NAME_MAX];
+     int             fd;
+-    mode_t          devmode = DRM_DEV_MODE, serv_mode;
+-    gid_t           serv_group;
+-#if !UDEV
+-    int             isroot  = !geteuid();
+-    uid_t           user    = DRM_DEV_UID;
+-    gid_t           group   = DRM_DEV_GID;
+-#endif
+ 
+     if (!dev_name)
+         return -EINVAL;
+@@ -857,34 +850,10 @@
+     sprintf(buf, dev_name, DRM_DIR_NAME, minor);
+     drmMsg("drmOpenDevice: node name is %s\n", buf);
+ 
+-    if (drm_server_info && drm_server_info->get_perms) {
+-        drm_server_info->get_perms(&serv_group, &serv_mode);
+-        devmode  = serv_mode ? serv_mode : DRM_DEV_MODE;
+-        devmode &= ~(S_IXUSR|S_IXGRP|S_IXOTH);
+-    }
+-
+ #if !UDEV
+-    if (stat(DRM_DIR_NAME, &st)) {
+-        if (!isroot)
+-            return DRM_ERR_NOT_ROOT;
+-        mkdir(DRM_DIR_NAME, DRM_DEV_DIRMODE);
+-        chown_check_return(DRM_DIR_NAME, 0, 0); /* root:root */
+-        chmod(DRM_DIR_NAME, DRM_DEV_DIRMODE);
+-    }
+-
+-    /* Check if the device node exists and create it if necessary. */
+-    if (stat(buf, &st)) {
+-        if (!isroot)
+-            return DRM_ERR_NOT_ROOT;
+-        remove(buf);
+-        mknod(buf, S_IFCHR | devmode, dev);
+-    }
+-
+-    if (drm_server_info && drm_server_info->get_perms) {
+-        group = ((int)serv_group >= 0) ? serv_group : DRM_DEV_GID;
+-        chown_check_return(buf, user, group);
+-        chmod(buf, devmode);
+-    }
++    /* akaOS owns device nodes in the kernel; userspace never creates them. */
++    if (stat(DRM_DIR_NAME, &st) != 0 || stat(buf, &st) != 0)
++        return -ENOENT;
+ #else
+     /* if we modprobed then wait for udev */
+     {
+@@ -916,29 +885,7 @@
+     if (fd >= 0)
+         return fd;
+ 
+-#if !UDEV
+-    /* Check if the device node is not what we expect it to be, and recreate it
+-     * and try again if so.
+-     */
+-    if (st.st_rdev != dev) {
+-        if (!isroot)
+-            return DRM_ERR_NOT_ROOT;
+-        remove(buf);
+-        mknod(buf, S_IFCHR | devmode, dev);
+-        if (drm_server_info && drm_server_info->get_perms) {
+-            chown_check_return(buf, user, group);
+-            chmod(buf, devmode);
+-        }
+-    }
+-    fd = open(buf, O_RDWR | O_CLOEXEC);
+-    drmMsg("drmOpenDevice: open result is %d, (%s)\n",
+-           fd, fd < 0 ? strerror(errno) : "OK");
+-    if (fd >= 0)
+-        return fd;
+-
+-    drmMsg("drmOpenDevice: Open failed\n");
+-    remove(buf);
+-#endif
++    drmMsg("drmOpenDevice: Open failed\n");
+     return -errno;
+ }
+ 

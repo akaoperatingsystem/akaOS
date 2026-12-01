@@ -8,9 +8,18 @@
 #define IFHWADDRLEN 6
 #define IFF_UP 0x0001
 #define IFF_BROADCAST 0x0002
+#define IFF_DEBUG 0x0004
 #define IFF_LOOPBACK 0x0008
+#define IFF_POINTOPOINT 0x0010
+#define IFF_NOTRAILERS 0x0020
 #define IFF_RUNNING 0x0040
+#define IFF_NOARP 0x0080
+#define IFF_PROMISC 0x0100
+#define IFF_ALLMULTI 0x0200
 #define IFF_MULTICAST 0x1000
+#define IFF_LOWER_UP 0x10000
+#define IFF_DORMANT 0x20000
+#define IFF_ECHO 0x40000
 
 struct ifmap {
     unsigned long mem_start;

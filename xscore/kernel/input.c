@@ -49,14 +49,11 @@ int xscore_input_ready(uint64_t cursor) {
     return cursor != input_next_sequence;
 }
 
-int64_t xscore_input_read(uint64_t *cursor, void *buffer, uint64_t length) {
+int64_t xscore_input_read_ready(uint64_t *cursor, void *buffer,
+                                uint64_t length) {
     if (!cursor || !buffer) return -AKAOS_EFAULT;
     if (length < sizeof(struct akaos_input_event)) return -AKAOS_EINVAL;
-
-    while (!xscore_input_ready(*cursor)) {
-        if (xscore_process_signal_pending_current()) return -AKAOS_EINTR;
-        xscore_thread_yield();
-    }
+    if (!xscore_input_ready(*cursor)) return -AKAOS_EAGAIN;
 
     uint64_t next = input_next_sequence;
     uint64_t oldest = next > INPUT_EVENT_CAPACITY
@@ -74,4 +71,13 @@ int64_t xscore_input_read(uint64_t *cursor, void *buffer, uint64_t length) {
     }
     *cursor += count;
     return (int64_t)(count * sizeof(struct akaos_input_event));
+}
+
+int64_t xscore_input_read(uint64_t *cursor, void *buffer, uint64_t length) {
+    for (;;) {
+        int64_t result = xscore_input_read_ready(cursor, buffer, length);
+        if (result != -AKAOS_EAGAIN) return result;
+        if (xscore_process_signal_pending_current()) return -AKAOS_EINTR;
+        xscore_thread_yield();
+    }
 }

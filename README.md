@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/akaOS-v0.9.23-blue.svg" alt="akaOS Version">
-  <img src="https://img.shields.io/badge/XSCore-v0.8.23-green.svg" alt="XSCore Version">
+  <img src="https://img.shields.io/badge/akaOS-v0.9.25-blue.svg" alt="akaOS Version">
+  <img src="https://img.shields.io/badge/XSCore-v0.8.25-green.svg" alt="XSCore Version">
   <img src="https://img.shields.io/badge/License-BSD--3--Clause-blue.svg" alt="License">
   <img src="https://img.shields.io/github/stars/akaoperatingsystem/akaOS?style=social" alt="GitHub Stars">
 </p>
@@ -37,7 +37,7 @@ akaOS runs entirely on its own microkernel, freestanding C runtime library (libc
 | **XSCore Kernel** | Modular preemptive microkernel, 4-level paging, kernel threads, COW demand paging. |
 | **Security** | Boot-time KASLR, Seccomp-BPF syscall filtering, fine-grained POSIX Capabilities. |
 | **Storage** | Native drivers for NVMe, AHCI/SATA, ATA, FDC; persistent akaFS overlay. |
-| **Graphics** | DRM/KMS engine, VirtIO-GPU acceleration, Lumen compositor. |
+| **Graphics** | DRM/KMS engine, VirtIO-GPU acceleration, hardened Onyx Wayland desktop (Skia/Cutefish) and Lumen compositor. |
 | **Network** | VirtIO-Net driver, TCP/UDP BSD sockets, ARP/IPv4 packet routing. |
 | **Self-Hosting** | Native `make`, GNU Binutils, and native C compiler drivers (`cc`, `gcc`). |
 

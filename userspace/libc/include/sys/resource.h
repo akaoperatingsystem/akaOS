@@ -15,7 +15,21 @@ typedef unsigned long rlim_t;
 #define RLIMIT_CORE 4
 #define RLIMIT_NOFILE 7
 #define RLIMIT_MEMLOCK 8
+#define RLIMIT_RSS 5
+#define RLIMIT_NPROC 6
 #define RLIMIT_AS 9
+#define RLIMIT_LOCKS 10
+#define RLIMIT_SIGPENDING 11
+#define RLIMIT_MSGQUEUE 12
+#define RLIMIT_NICE 13
+#define RLIMIT_RTPRIO 14
+#define RLIMIT_RTTIME 15
+#define RLIMIT_NLIMITS 16
+#define PRIO_PROCESS 0
+#define PRIO_PGRP 1
+#define PRIO_USER 2
+#define PRIO_MIN (-20)
+#define PRIO_MAX 20
 struct rlimit { rlim_t rlim_cur; rlim_t rlim_max; };
 struct rusage {
     struct timeval ru_utime, ru_stime;
@@ -29,6 +43,8 @@ extern "C" {
 int getrusage(int who, struct rusage *usage);
 int getrlimit(int resource, struct rlimit *limit);
 int setrlimit(int resource, const struct rlimit *limit);
+int getpriority(int which, id_t who);
+int setpriority(int which, id_t who, int prio);
 #ifdef __cplusplus
 }
 #endif

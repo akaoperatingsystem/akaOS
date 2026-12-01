@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Capture the live helloDesktop session as build/akaos-desktop.png.
+# Capture the selected live desktop session as build/akaos-desktop.png.
 #
 # The console of the guest is on the serial port, so the script talks to it
 # through a socket.  The keys of the keyboard belong to the desktop and never
@@ -10,9 +10,12 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT_DIR/tools/qemu-common.sh"
 
 BUILD_DIR="$ROOT_DIR/build"
+if [[ -f "$BUILD_DIR/AKAOS_BUILD_PROFILE" ]] && grep -q '|onyx|' "$BUILD_DIR/AKAOS_BUILD_PROFILE"; then
+    exec "$ROOT_DIR/tools/capture-onyx.sh"
+fi
 SCREEN_PPM="$BUILD_DIR/akaos-desktop.ppm"
 SCREEN_PNG="$BUILD_DIR/akaos-desktop.png"
-CACHE_DIR="${AKAOS_EXT4_CACHE:-/home/lessplum3393/.cache/akaos}"
+CACHE_DIR="${AKAOS_EXT4_CACHE:-${HOME:-/tmp}/.cache/akaos}"
 mkdir -p "$CACHE_DIR"
 RUN_LOG="$CACHE_DIR/desktop-run.log"
 SERIAL_SOCKET="$CACHE_DIR/desktop-console.sock"

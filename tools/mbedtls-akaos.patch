@@ -1,0 +1,48 @@
+diff --git a/library/entropy_poll.c b/library/entropy_poll.c
+index 784f07b..b97f0d1 100644
+--- a/library/entropy_poll.c
++++ b/library/entropy_poll.c
+@@ -29,7 +29,7 @@
+ 
+ #if !defined(MBEDTLS_NO_PLATFORM_ENTROPY)
+ 
+-#if !defined(unix) && !defined(__unix__) && !defined(__unix) && \
++#if !defined(unix) && !defined(__unix__) && !defined(__unix) && !defined(__AKAOS__) && \
+     !defined(__APPLE__) && !defined(_WIN32) && !defined(__QNXNTO__) && \
+     !defined(__HAIKU__) && !defined(__midipix__) && !defined(__MVS__)
+ #error \
+diff --git a/library/platform_util.c b/library/platform_util.c
+--- a/library/platform_util.c
++++ b/library/platform_util.c
+@@ -224,7 +224,7 @@
+ #include <unistd.h>
+ #endif \
+     /* !_WIN32 && (unix || __unix || __unix__ || (__APPLE__ && __MACH__) || __HAIKU__ || __midipix__) */
+-#if (defined(_POSIX_VERSION) && _POSIX_VERSION >= 199309L) || defined(__HAIKU__)
++#if defined(__AKAOS__) || (defined(_POSIX_VERSION) && _POSIX_VERSION >= 199309L) || defined(__HAIKU__)
+ mbedtls_ms_time_t mbedtls_ms_time(void)
+ {
+     int ret;
+diff --git a/library/timing.c b/library/timing.c
+--- a/library/timing.c
++++ b/library/timing.c
+@@ -14,6 +14,6 @@
+ #if !defined(MBEDTLS_TIMING_ALT)
+ 
+-#if !defined(unix) && !defined(__unix__) && !defined(__unix) && \
++#if !defined(unix) && !defined(__unix__) && !defined(__unix) && !defined(__AKAOS__) && \
+     !defined(__APPLE__) && !defined(_WIN32) && !defined(__QNXNTO__) && \
+     !defined(__HAIKU__) && !defined(__midipix__)
+ #error "This module only works on Unix and Windows, see MBEDTLS_TIMING_C in mbedtls_config.h"
+diff --git a/library/net_sockets.c b/library/net_sockets.c
+--- a/library/net_sockets.c
++++ b/library/net_sockets.c
+@@ -20,7 +20,7 @@
+ #if defined(MBEDTLS_NET_C)
+ 
+-#if !defined(unix) && !defined(__unix__) && !defined(__unix) && \
++#if !defined(unix) && !defined(__unix__) && !defined(__unix) && !defined(__AKAOS__) && \
+     !defined(__APPLE__) && !defined(_WIN32) && !defined(__QNXNTO__) && \
+     !defined(__HAIKU__) && !defined(__midipix__)
+ #error "This module only works on Unix and Windows, see MBEDTLS_NET_C in mbedtls_config.h"
+ #endif

@@ -22,10 +22,9 @@ struct xscore_process;
 #if defined(XSCORE_LOW_MEMORY)
 #define XSCORE_MAX_THREADS 16U
 #else
-#define XSCORE_MAX_THREADS 64U
+#define XSCORE_MAX_THREADS 256U
 #endif
-_Static_assert(XSCORE_MAX_THREADS <= 64U,
-               "thread ready bitmap supports at most 64 TCBs");
+#define XSCORE_READY_MASK_WORDS ((XSCORE_MAX_THREADS + 63U) / 64U)
 #if defined(XSCORE_LOW_MEMORY)
 #define XSCORE_THREAD_STACK_PAGES 2
 #define XSCORE_THREAD_PRIVILEGE_STACK_PAGES 2
@@ -334,6 +333,11 @@ uint64_t xscore_thread_create_on_cpu(void (*entry)(void *argument),
                                      void *argument,
                                      uint64_t address_space_root,
                                      uint32_t cpu_index);
+uint64_t xscore_thread_create_process(void (*entry)(void *argument),
+                                      struct xscore_process *process,
+                                      uint64_t address_space_root,
+                                      struct xscore_fd_table *file_descriptors,
+                                      uint32_t cpu_index);
 
 /* Create a user-mode thread sharing the caller's address space and process
  * descriptor table.  The entry receives user_arg0 in the native first

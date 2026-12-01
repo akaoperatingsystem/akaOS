@@ -32,6 +32,42 @@ int rand_r(unsigned int *seed) {
     return (int)(next >> 1);
 }
 
+ssize_t getrandom(void *buffer, size_t length, unsigned int flags) {
+    if (!buffer && length != 0U) {
+        errno = EFAULT;
+        return -1;
+    }
+    if ((flags & ~1U) != 0U) {
+        errno = EINVAL;
+        return -1;
+    }
+    int descriptor = open("/dev/random", O_RDONLY);
+    if (descriptor < 0) return -1;
+    size_t completed = 0U;
+    while (completed < length) {
+        ssize_t result = read(descriptor, (unsigned char *)buffer + completed,
+                              length - completed);
+        if (result < 0) {
+            int error = errno;
+            close(descriptor);
+            errno = error;
+            return completed > 0U ? (ssize_t)completed : -1;
+        }
+        if (result == 0) break;
+        completed += (size_t)result;
+    }
+    close(descriptor);
+    return (ssize_t)completed;
+}
+
+int getentropy(void *buffer, size_t length) {
+    if (length > 256U) {
+        errno = EINVAL;
+        return -1;
+    }
+    return getrandom(buffer, length, 0U) == (ssize_t)length ? 0 : -1;
+}
+
 /* POSIX random() keeps its own state so that seeding it never disturbs the
  * rand() sequence and vice versa.  The generator is a 64-bit xorshift
  * shifted into the 31-bit range POSIX requires. */
@@ -57,6 +93,14 @@ void srandom(unsigned int seed) {
     uint64_t state = ((uint64_t)seed << 32U) ^ UINT64_C(0x9E3779B97F4A7C15);
     if (state == 0U) state = UINT64_C(0x2545F4914F6CDD1D);
     __atomic_store_n(&akaos_random_state, state, __ATOMIC_RELEASE);
+}
+
+int mkostemp(char *template_path, int flags) {
+    int fd = mkstemp(template_path);
+    if (fd >= 0 && (flags & O_CLOEXEC)) {
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+    }
+    return fd;
 }
 
 int mkstemp(char *template_path) {
@@ -155,19 +199,41 @@ static void swap_elements(unsigned char *left, unsigned char *right,
 
 static void sift_down(unsigned char *base, size_t root, size_t count,
                       size_t element_size,
-                      int (*compare)(const void *, const void *)) {
+                      int (*compare)(const void *, const void *, void *),
+                      void *argument) {
     while (root < count / 2U) {
         size_t child = root * 2U + 1U;
         if (child + 1U < count &&
             compare(base + child * element_size,
-                    base + (child + 1U) * element_size) < 0)
+                    base + (child + 1U) * element_size, argument) < 0)
             ++child;
         if (compare(base + root * element_size,
-                    base + child * element_size) >= 0)
+                    base + child * element_size, argument) >= 0)
             return;
         swap_elements(base + root * element_size,
                       base + child * element_size, element_size);
         root = child;
+    }
+}
+
+static int qsort_compare_context(const void *left, const void *right,
+                                 void *argument) {
+    int (*compare)(const void *, const void *) = argument;
+    return compare(left, right);
+}
+
+static void qsort_impl(unsigned char *base, size_t element_count,
+                       size_t element_size,
+                       int (*compare)(const void *, const void *, void *),
+                       void *argument) {
+    for (size_t start = element_count / 2U; start > 0U;) {
+        --start;
+        sift_down(base, start, element_count, element_size, compare, argument);
+    }
+    for (size_t end = element_count; end > 1U;) {
+        --end;
+        swap_elements(base, base + end * element_size, element_size);
+        sift_down(base, 0U, end, element_size, compare, argument);
     }
 }
 
@@ -176,17 +242,23 @@ void qsort(void *array, size_t element_count, size_t element_size,
     if (!array || !compare || element_size == 0U || element_count < 2U ||
         element_count > SIZE_MAX / element_size)
         return;
+    qsort_impl((unsigned char *)array, element_count, element_size,
+               qsort_compare_context, (void *)compare);
+}
 
-    unsigned char *base = (unsigned char *)array;
-    for (size_t start = element_count / 2U; start > 0U;) {
-        --start;
-        sift_down(base, start, element_count, element_size, compare);
-    }
-    for (size_t end = element_count; end > 1U;) {
-        --end;
-        swap_elements(base, base + end * element_size, element_size);
-        sift_down(base, 0U, end, element_size, compare);
-    }
+void qsort_r(void *array, size_t element_count, size_t element_size,
+             int (*compare)(const void *, const void *, void *),
+             void *context) {
+    qsort_s(array, element_count, element_size, compare, context);
+}
+
+void qsort_s(void *array, size_t element_count, size_t element_size,
+             int (*compare)(const void *, const void *, void *), void *argument) {
+    if (!array || !compare || element_size == 0U || element_count < 2U ||
+        element_count > SIZE_MAX / element_size)
+        return;
+    qsort_impl((unsigned char *)array, element_count, element_size,
+               compare, argument);
 }
 
 void *bsearch(const void *key, const void *array, size_t element_count,

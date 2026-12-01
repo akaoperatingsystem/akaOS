@@ -142,6 +142,12 @@ int64_t xscore_process_shm_read(uint32_t object_id, uint64_t offset,
 int64_t xscore_process_shm_write(uint32_t object_id, uint64_t offset,
                                  const void *buffer, uint64_t length);
 void xscore_process_shm_descriptor_release(uint32_t object_id);
+/* System V shared memory.  shmctl consumes and returns libc's native-width
+ * struct shmid_ds through the stable akaos_shmid_ds syscall ABI. */
+int64_t xscore_process_shmget(int32_t key, uint64_t size, uint32_t flags);
+int64_t xscore_process_shmat(int32_t shmid, uint64_t address, uint32_t flags);
+int64_t xscore_process_shmdt(uint64_t address);
+int64_t xscore_process_shmctl(int32_t shmid, int32_t command, uint64_t buffer);
 int64_t xscore_process_fork(uint64_t *out_pid);
 void xscore_process_capture_syscall_context(uint32_t number,
                                             const void *frame,

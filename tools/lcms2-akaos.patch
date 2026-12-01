@@ -1,0 +1,12 @@
+diff --git a/include/lcms2_plugin.h b/include/lcms2_plugin.h
+--- a/include/lcms2_plugin.h
++++ b/include/lcms2_plugin.h
+@@ -50,7 +50,6 @@
+ #include <stdlib.h>
+ #include <math.h>
+ #include <stdarg.h>
+-#include <memory.h>
+ #include <string.h>
+ 
+ 
+ 

@@ -58,7 +58,11 @@ struct akaos_siginfo {
     int32_t si_code;
     uint32_t reserved;
     void *si_addr;
-    uint8_t padding[128U - 16U - sizeof(uintptr_t)];
+    int32_t si_pid;
+    uint32_t si_uid;
+    int32_t si_status;
+    uint32_t reserved2;
+    uint8_t padding[128U - 32U - sizeof(uintptr_t)];
 };
 
 struct akaos_sigaction {

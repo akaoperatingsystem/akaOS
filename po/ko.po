@@ -1,0 +1,127 @@
+# Korean translation for Onyx.
+# This file is distributed under the same license as Onyx.
+msgid ""
+msgstr ""
+"Project-Id-Version: Onyx\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-11-25 00:00+0000\n"
+"PO-Revision-Date: 2026-11-25 00:00+0000\n"
+"Last-Translator: Onyx contributors\n"
+"Language-Team: Korean\n"
+"Language: ko\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Onyx"
+msgstr "Onyx"
+
+msgid "akaOS"
+msgstr "akaOS"
+
+msgid "Terminal"
+msgstr "터미널"
+
+msgid "Files"
+msgstr "파일"
+
+msgid "Settings"
+msgstr "설정"
+
+msgid "Text Editor"
+msgstr "텍스트 편집기"
+
+msgid "Calculator"
+msgstr "계산기"
+
+msgid "Calendar"
+msgstr "달력"
+
+msgid "System Monitor"
+msgstr "시스템 모니터"
+
+msgid "Video Player"
+msgstr "동영상 플레이어"
+
+msgid "Preview"
+msgstr "미리보기"
+
+msgid "Search"
+msgstr "검색"
+
+msgid "Open"
+msgstr "열기"
+
+msgid "Save"
+msgstr "저장"
+
+msgid "Cancel"
+msgstr "취소"
+
+msgid "Apply"
+msgstr "적용"
+
+msgid "Back"
+msgstr "뒤로"
+
+msgid "Close"
+msgstr "닫기"
+
+msgid "Minimize"
+msgstr "최소화"
+
+msgid "Maximize"
+msgstr "최대화"
+
+msgid "Lock Screen"
+msgstr "화면 잠금"
+
+msgid "Log Out"
+msgstr "로그아웃"
+
+msgid "Shut Down"
+msgstr "종료"
+
+msgid "Restart"
+msgstr "다시 시작"
+
+msgid "Sleep"
+msgstr "절전"
+
+msgid "Display"
+msgstr "디스플레이"
+
+msgid "Audio"
+msgstr "오디오"
+
+msgid "Theme"
+msgstr "테마"
+
+msgid "Network"
+msgstr "네트워크"
+
+msgid "Language"
+msgstr "언어"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "VPN"
+msgstr "VPN"
+
+msgid "PID"
+msgstr "PID"
+
+msgid "MiB"
+msgstr "MiB"
+
+msgid "Welcome, {name}!"
+msgstr "{name}님, 환영합니다!"
+
+msgid "{n} process"
+msgid_plural "{n} processes"
+msgstr[0] "프로세스 {n}개"

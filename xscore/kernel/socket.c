@@ -3,6 +3,7 @@
 #include <xscore/net.h>
 #include <xscore/smp.h>
 #include <xscore/serial.h>
+#include <xscore/syscall.h>
 #include <xscore/thread.h>
 #include <xscore/process.h>
 #include <xscore/vfs.h>
@@ -93,11 +94,44 @@ static uint16_t tcp_checksum(uint32_t src_ip, uint32_t dst_ip, const void *tcp_s
     return (uint16_t)~sum;
 }
 
+static void socket_pending_init(struct xscore_socket *sock) {
+    sock->pending_head = 0U;
+    sock->pending_count = 0U;
+    for (uint32_t i = 0U; i < XSCORE_SOCKET_BACKLOG_MAX; ++i) {
+        sock->pending_sockets[i] = -1;
+    }
+}
+
+static int socket_pending_push(struct xscore_socket *listener, int child_id) {
+    if (!listener || listener->pending_count >= XSCORE_SOCKET_BACKLOG_MAX)
+        return 0;
+    uint32_t tail = (listener->pending_head + listener->pending_count) %
+                    XSCORE_SOCKET_BACKLOG_MAX;
+    listener->pending_sockets[tail] = child_id;
+    listener->pending_count++;
+    return 1;
+}
+
+static int socket_pending_peek(const struct xscore_socket *listener) {
+    if (!listener || listener->pending_count == 0U) return -1;
+    return listener->pending_sockets[listener->pending_head];
+}
+
+static int socket_pending_pop(struct xscore_socket *listener) {
+    if (!listener || listener->pending_count == 0U) return -1;
+    int child_id = listener->pending_sockets[listener->pending_head];
+    listener->pending_sockets[listener->pending_head] = -1;
+    listener->pending_head =
+        (listener->pending_head + 1U) % XSCORE_SOCKET_BACKLOG_MAX;
+    listener->pending_count--;
+    return child_id;
+}
+
 void xscore_socket_initialize(void) {
     uintptr_t flags = xscore_spin_lock_irqsave(&socket_pool_lock);
     for (int i = 0; i < XSCORE_SOCKET_MAX; ++i) {
         memset(&socket_pool[i], 0, sizeof(struct xscore_socket));
-        socket_pool[i].pending_socket_id = -1;
+        socket_pending_init(&socket_pool[i]);
         socket_pool[i].peer_socket_id = -1;
         xscore_spinlock_init(&socket_pool[i].rx_consumer_lock);
     }
@@ -120,7 +154,7 @@ int64_t xscore_socket_create(int domain, int type, int protocol) {
             if (protocol != 0) socket_pool[i].protocol = protocol;
             socket_pool[i].state = SOCKET_STATE_CLOSED;
             socket_pool[i].local_ip = default_guest_ip;
-            socket_pool[i].pending_socket_id = -1;
+            socket_pending_init(&socket_pool[i]);
             socket_pool[i].peer_socket_id = -1;
             xscore_spinlock_init(&socket_pool[i].rx_consumer_lock);
             xscore_spin_unlock_irqrestore(&socket_pool_lock, flags);
@@ -211,7 +245,7 @@ int64_t xscore_socket_connect_unix(int sock_id, const char *path) {
         xscore_spin_unlock_irqrestore(&socket_pool_lock, flags);
         return -AKAOS_ENOENT;
     }
-    if (socket_pool[listener_id].pending_socket_id >= 0) {
+    if (socket_pool[listener_id].pending_count >= XSCORE_SOCKET_BACKLOG_MAX) {
         xscore_spin_unlock_irqrestore(&socket_pool_lock, flags);
         return -AKAOS_EAGAIN;
     }
@@ -230,7 +264,7 @@ int64_t xscore_socket_connect_unix(int sock_id, const char *path) {
     child->domain = AKAOS_AF_UNIX;
     child->type = AKAOS_SOCK_STREAM;
     child->state = SOCKET_STATE_ESTABLISHED;
-    child->pending_socket_id = -1;
+    socket_pending_init(child);
     child->peer_socket_id = sock_id;
     xscore_spinlock_init(&child->rx_consumer_lock);
     child->peer_credentials = connector_credentials;
@@ -245,8 +279,9 @@ int64_t xscore_socket_connect_unix(int sock_id, const char *path) {
         child->local_path[i] = path[i];
         child->remote_path[i] = client->local_path[i];
     }
-    socket_pool[listener_id].pending_socket_id = child_id;
+    (void)socket_pending_push(&socket_pool[listener_id], child_id);
     xscore_spin_unlock_irqrestore(&socket_pool_lock, flags);
+    xscore_syscall_poll_wake_waiters();
     return 0;
 }
 
@@ -547,6 +582,7 @@ int64_t xscore_socket_shutdown(int sock_id, int how) {
         }
     }
     xscore_spin_unlock_irqrestore(&socket_pool_lock, flags);
+    xscore_syscall_poll_wake_waiters();
     return 0;
 }
 
@@ -566,13 +602,14 @@ int64_t xscore_socket_accept(int sock_id, uint32_t *remote_ip, uint16_t *remote_
         int child_id = -1;
         if (sock_id >= 0 && sock_id < XSCORE_SOCKET_MAX &&
             socket_pool[sock_id].in_use &&
-            socket_pool[sock_id].state == SOCKET_STATE_LISTEN &&
-            socket_pool[sock_id].pending_socket_id >= 0 &&
-            socket_pool[socket_pool[sock_id].pending_socket_id].state ==
-                SOCKET_STATE_ESTABLISHED) {
+            socket_pool[sock_id].state == SOCKET_STATE_LISTEN) {
             sock = &socket_pool[sock_id];
-            child_id = sock->pending_socket_id;
-            sock->pending_socket_id = -1;
+            int head_child = socket_pending_peek(sock);
+            if (head_child >= 0 && head_child < XSCORE_SOCKET_MAX &&
+                socket_pool[head_child].in_use &&
+                socket_pool[head_child].state == SOCKET_STATE_ESTABLISHED) {
+                child_id = socket_pending_pop(sock);
+            }
         }
         if (child_id >= 0 && child_id < XSCORE_SOCKET_MAX &&
             socket_pool[child_id].in_use) {
@@ -680,6 +717,7 @@ int64_t xscore_socket_send(int sock_id, const void *buf, size_t len) {
         peer->rx_count += (uint32_t)to_copy;
         peer->rx_write_position += (uint64_t)to_copy;
         xscore_spin_unlock_irqrestore(&socket_pool_lock, flags);
+        xscore_syscall_poll_wake_waiters();
         return (int64_t)to_copy;
     }
 
@@ -820,6 +858,7 @@ int64_t xscore_socket_sendmsg(int sock_id, const void *buffer, size_t length,
     peer->rx_count += (uint32_t)length;
     peer->rx_write_position += (uint64_t)length;
     xscore_spin_unlock_irqrestore(&socket_pool_lock, flags);
+    xscore_syscall_poll_wake_waiters();
     return (int64_t)length;
 }
 
@@ -1027,6 +1066,8 @@ int64_t xscore_socket_recvfrom(int sock_id, void *buf, size_t len, uint32_t *src
     for (size_t index = 0U; index < discarded_count; ++index)
         xscore_fd_transfer_release(discarded[index]);
     xscore_spin_unlock_irqrestore(&sock->rx_consumer_lock, consumer_flags);
+    if (to_copy > 0U)
+        xscore_syscall_poll_wake_waiters();
 
     if (src_ip) *src_ip = remote_ip;
     if (src_port) *src_port = remote_port;
@@ -1046,8 +1087,10 @@ int xscore_socket_poll_readable(int sock_id) {
     uintptr_t flags = xscore_spin_lock_irqsave(&socket_pool_lock);
     struct xscore_socket *sock = &socket_pool[sock_id];
     if (sock->state == SOCKET_STATE_LISTEN) {
-        int readable = sock->pending_socket_id >= 0 &&
-            socket_pool[sock->pending_socket_id].state == SOCKET_STATE_ESTABLISHED;
+        int head_child = socket_pending_peek(sock);
+        int readable = head_child >= 0 && head_child < XSCORE_SOCKET_MAX &&
+            socket_pool[head_child].in_use &&
+            socket_pool[head_child].state == SOCKET_STATE_ESTABLISHED;
         xscore_spin_unlock_irqrestore(&socket_pool_lock, flags);
         return readable;
     }
@@ -1076,6 +1119,16 @@ int xscore_socket_poll_writable(int sock_id) {
     struct xscore_socket *sock = &socket_pool[sock_id];
     int writable = sock->state == SOCKET_STATE_ESTABLISHED ||
                    sock->type == AKAOS_SOCK_DGRAM;
+    if (writable && sock->domain == AKAOS_AF_UNIX &&
+        sock->state == SOCKET_STATE_ESTABLISHED) {
+        if (sock->peer_socket_id < 0 || sock->peer_socket_id >= XSCORE_SOCKET_MAX ||
+            !socket_pool[sock->peer_socket_id].in_use) {
+            writable = 1;
+        } else {
+            struct xscore_socket *peer = &socket_pool[sock->peer_socket_id];
+            writable = peer->read_shutdown || peer->rx_count < XSCORE_SOCKET_BUF_SIZE;
+        }
+    }
     xscore_spin_unlock_irqrestore(&socket_pool_lock, flags);
     return writable;
 }
@@ -1126,6 +1179,7 @@ size_t xscore_socket_close_collect(int sock_id,
     sock->rx_read_position = 0U;
     sock->rx_write_position = 0U;
     xscore_spin_unlock_irqrestore(&socket_pool_lock, flags);
+    xscore_syscall_poll_wake_waiters();
     /* The node of the socket leaves the file system with the socket, and the
      * lock of the sockets is free by now. */
     if (bound_path[0] != '\0') {
@@ -1257,7 +1311,7 @@ static void socket_demux_tcp_locked(const void *packet, uint32_t len,
             s->type != AKAOS_SOCK_STREAM || s->protocol != AKAOS_IPPROTO_TCP ||
             s->state != SOCKET_STATE_LISTEN || s->local_port != dst_port ||
             s->local_ip != dst_ip) continue;
-        if (s->pending_socket_id >= 0) return;
+        if (s->pending_count >= XSCORE_SOCKET_BACKLOG_MAX) return;
         for (int c = 0; c < XSCORE_SOCKET_MAX; ++c) {
             if (socket_pool[c].in_use) continue;
             struct xscore_socket *cs = &socket_pool[c];
@@ -1274,12 +1328,12 @@ static void socket_demux_tcp_locked(const void *packet, uint32_t len,
             cs->tcp_acked_seq = cs->seq;
             cs->ack = seq + 1U;
             cs->state = SOCKET_STATE_SYN_RECV;
-            cs->pending_socket_id = -1;
+            socket_pending_init(cs);
             cs->peer_socket_id = -1;
             xscore_spinlock_init(&cs->rx_consumer_lock);
             send_tcp_packet(cs, AKAOS_TCP_FLAG_SYN | AKAOS_TCP_FLAG_ACK, 0, 0);
             ++cs->seq;
-            s->pending_socket_id = c;
+            (void)socket_pending_push(s, c);
             return;
         }
         return;

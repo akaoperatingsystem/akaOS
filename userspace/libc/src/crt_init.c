@@ -10,6 +10,7 @@
 __attribute__((visibility("default"))) uintptr_t __stack_chk_guard;
 static uint32_t stack_chk_guard_state;
 
+__attribute__((no_stack_protector))
 static uintptr_t stack_chk_guard_fallback(void) {
     struct timespec now = {0, 0};
     (void)clock_gettime(CLOCK_MONOTONIC, &now);
@@ -25,7 +26,7 @@ static uintptr_t stack_chk_guard_fallback(void) {
     return (uintptr_t)mixed;
 }
 
-__attribute__((visibility("hidden")))
+__attribute__((no_stack_protector, visibility("hidden")))
 void __akaos_stack_chk_guard_init(void) {
     uint32_t state = __atomic_load_n(&stack_chk_guard_state, __ATOMIC_ACQUIRE);
     if (state == 2U) return;
@@ -66,7 +67,7 @@ void __akaos_stack_chk_guard_init(void) {
     __atomic_store_n(&stack_chk_guard_state, 2U, __ATOMIC_RELEASE);
 }
 
-__attribute__((noreturn, visibility("default")))
+__attribute__((noreturn, no_stack_protector, visibility("default")))
 void __stack_chk_fail(void) {
     abort();
     __builtin_trap();
@@ -104,6 +105,7 @@ static void register_eh_frames(void) {
 }
 #endif
 
+__attribute__((no_stack_protector))
 static void run_array(akaos_init_function *start, akaos_init_function *end) {
     uintptr_t first = (uintptr_t)start;
     uintptr_t last = (uintptr_t)end;
@@ -115,6 +117,7 @@ static void run_array(akaos_init_function *start, akaos_init_function *end) {
     }
 }
 
+__attribute__((no_stack_protector))
 void __akaos_libc_run_init_array(void) {
     __akaos_stack_chk_guard_init();
     register_eh_frames();

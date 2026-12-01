@@ -15,6 +15,10 @@ extern "C" {
 #define LOG_NOTICE  5
 #define LOG_INFO    6
 #define LOG_DEBUG   7
+#define LOG_PRIMASK 0x07
+#define LOG_PRI(p)  ((p) & LOG_PRIMASK)
+#define LOG_FACMASK 0x03f8
+#define LOG_FAC(p)  (((p) & LOG_FACMASK) >> 3)
 
 #define LOG_PID    0x01
 #define LOG_CONS   0x02
@@ -34,7 +38,18 @@ extern "C" {
 #define LOG_UUCP     (8<<3)
 #define LOG_CRON     (9<<3)
 #define LOG_AUTHPRIV (10<<3)
+#define LOG_FTP      (11<<3)
 #define LOG_LOCAL0   (16<<3)
+#define LOG_LOCAL1   (17<<3)
+#define LOG_LOCAL2   (18<<3)
+#define LOG_LOCAL3   (19<<3)
+#define LOG_LOCAL4   (20<<3)
+#define LOG_LOCAL5   (21<<3)
+#define LOG_LOCAL6   (22<<3)
+#define LOG_LOCAL7   (23<<3)
+#define LOG_NFACILITIES 24
+#define LOG_MASK(pri) (1 << (pri))
+#define LOG_UPTO(pri) ((1 << ((pri) + 1)) - 1)
 
 void openlog(const char *ident, int option, int facility);
 void syslog(int priority, const char *format, ...);

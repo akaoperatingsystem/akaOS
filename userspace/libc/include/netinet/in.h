@@ -57,6 +57,25 @@ struct in6_addr {
      ((const uint8_t *)(address)->s6_addr)[10] == 0xffU && \
      ((const uint8_t *)(address)->s6_addr)[11] == 0xffU)
 
+#define IN6_IS_ADDR_V4COMPAT(address) \
+    (((const uint8_t *)(address)->s6_addr)[0] == 0U && \
+     ((const uint8_t *)(address)->s6_addr)[1] == 0U && \
+     ((const uint8_t *)(address)->s6_addr)[2] == 0U && \
+     ((const uint8_t *)(address)->s6_addr)[3] == 0U && \
+     ((const uint8_t *)(address)->s6_addr)[4] == 0U && \
+     ((const uint8_t *)(address)->s6_addr)[5] == 0U && \
+     ((const uint8_t *)(address)->s6_addr)[6] == 0U && \
+     ((const uint8_t *)(address)->s6_addr)[7] == 0U && \
+     ((const uint8_t *)(address)->s6_addr)[8] == 0U && \
+     ((const uint8_t *)(address)->s6_addr)[9] == 0U && \
+     ((const uint8_t *)(address)->s6_addr)[10] == 0U && \
+     ((const uint8_t *)(address)->s6_addr)[11] == 0U && \
+     !(((const uint8_t *)(address)->s6_addr)[12] == 0U && \
+       ((const uint8_t *)(address)->s6_addr)[13] == 0U && \
+       ((const uint8_t *)(address)->s6_addr)[14] == 0U && \
+       (((const uint8_t *)(address)->s6_addr)[15] == 0U || \
+        ((const uint8_t *)(address)->s6_addr)[15] == 1U)))
+
 #define IN6_IS_ADDR_UNSPECIFIED(address) \
     ((address)->s6_addr[0] == 0U && (address)->s6_addr[1] == 0U && \
      (address)->s6_addr[2] == 0U && (address)->s6_addr[3] == 0U && \

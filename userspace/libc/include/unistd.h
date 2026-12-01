@@ -21,9 +21,11 @@
 #define _POSIX_THREAD_ATTR_STACKSIZE 200809L
 #endif
 
-#define SEEK_SET 0
-#define SEEK_CUR 1
-#define SEEK_END 2
+#define SEEK_SET  0
+#define SEEK_CUR  1
+#define SEEK_END  2
+#define SEEK_DATA 3
+#define SEEK_HOLE 4
 
 #define F_OK 0
 #define X_OK 1
@@ -33,9 +35,11 @@
 #define _SC_ARG_MAX 0
 #define _SC_CHILD_MAX 1
 #define _SC_CLK_TCK 2
+#define _SC_NGROUPS_MAX 3
 #define _SC_OPEN_MAX 4
 #define _SC_GETGR_R_SIZE_MAX 69
 #define _SC_GETPW_R_SIZE_MAX 70
+#define _SC_LOGIN_NAME_MAX 71
 #define _SC_PAGESIZE 30
 #define _SC_PAGE_SIZE _SC_PAGESIZE
 #define _SC_NPROCESSORS_ONLN 84
@@ -78,11 +82,14 @@ off_t lseek64(int descriptor, off_t offset, int whence);
 int close(int descriptor);
 int dup(int descriptor);
 int dup2(int old_descriptor, int new_descriptor);
+int dup3(int old_descriptor, int new_descriptor, int flags);
 int fchdir(int descriptor);
 char *getcwd(char *buffer, size_t size);
 int chdir(const char *path);
 int chroot(const char *path);
 int access(const char *path, int mode);
+int faccessat(int dirfd, const char *path, int mode, int flags);
+int getdtablesize(void);
 int gethostname(char *name, size_t length);
 int sethostname(const char *name, size_t length);
 long sysconf(int name);
@@ -99,11 +106,14 @@ int link(const char *oldpath, const char *newpath);
 int linkat(int old_directory, const char *oldpath, int new_directory,
            const char *newpath, int flags);
 int symlink(const char *target, const char *linkpath);
+int symlinkat(const char *target, int newdirfd, const char *linkpath);
 ssize_t readlink(const char *path, char *buffer, size_t size);
+ssize_t readlinkat(int dirfd, const char *path, char *buffer, size_t size);
 int rmdir(const char *path);
 int rename(const char *oldpath, const char *newpath);
 int chown(const char *path, uid_t uid, gid_t gid);
 int fchown(int fd, uid_t uid, gid_t gid);
+int fchownat(int dirfd, const char *path, uid_t uid, gid_t gid, int flags);
 #ifndef _DWM_C
 int spawn(const char *path, char *const argv[]);
 #endif
@@ -153,7 +163,9 @@ int posix_openpt(int flags);
 int grantpt(int descriptor);
 int unlockpt(int descriptor);
 char *ptsname(int descriptor);
+int ptsname_r(int descriptor, char *buffer, size_t capacity);
 char *ttyname(int descriptor);
+int ttyname_r(int descriptor, char *buffer, size_t capacity);
 int isatty(int descriptor);
 pid_t getpid(void);
 pid_t getppid(void);
@@ -164,6 +176,14 @@ unsigned int sleep(unsigned int seconds);
 int usleep(useconds_t usec);
 unsigned int alarm(unsigned int seconds);
 int daemon(int nochdir, int noclose);
+int close_range(unsigned int first, unsigned int last, unsigned int flags);
+int syncfs(int fd);
+ssize_t copy_file_range(int fd_in, off_t *off_in, int fd_out, off_t *off_out,
+                        size_t len, unsigned int flags);
+#ifdef _GNU_SOURCE
+long syscall(long number, ...);
+#endif
+void swab(const void *from, void *to, ssize_t n);
 _Noreturn void _exit(int status);
 
 #ifdef __cplusplus

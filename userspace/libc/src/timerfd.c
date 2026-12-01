@@ -5,6 +5,7 @@
 #include <pthread.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <akaos/futex.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -13,8 +14,8 @@
  * native pipe backing it; the worker writes one marker when the expiration
  * counter changes from zero, and poll/epoll translate the public descriptor
  * back to the pipe's read end. */
-#define AKAOS_TIMERFD_BASE 1080
-#define AKAOS_TIMERFD_CAPACITY 4U
+#define AKAOS_TIMERFD_BASE 1200
+#define AKAOS_TIMERFD_CAPACITY 32U
 #define TIMERFD_MAX_NS UINT64_C(0xffffffffffffffff)
 
 struct akaos_timerfd_object {
@@ -30,6 +31,7 @@ struct akaos_timerfd_object {
     uint64_t next_deadline_ns;
     uint64_t interval_ns;
     uint64_t expirations;
+    volatile uint32_t wake_seq;
     pthread_t worker;
 };
 
@@ -121,14 +123,19 @@ static int timer_signal(struct akaos_timerfd_object *object) {
            (ssize_t)sizeof(marker);
 }
 
+static void timer_wake_worker(struct akaos_timerfd_object *object) {
+    __atomic_fetch_add(&object->wake_seq, 1U, __ATOMIC_RELEASE);
+    (void)akaos_futex(&object->wake_seq,
+                      AKAOS_FUTEX_WAKE | AKAOS_FUTEX_PRIVATE_FLAG, 1U);
+}
+
 static void *timerfd_worker(void *argument) {
     struct akaos_timerfd_object *object =
         (struct akaos_timerfd_object *)argument;
     for (;;) {
         timer_lock(object);
+        uint32_t seq = __atomic_load_n(&object->wake_seq, __ATOMIC_ACQUIRE);
         if (object->closed) {
-            object->used = 0;
-            object->worker_started = 0;
             timer_unlock(object);
             return NULL;
         }
@@ -137,21 +144,26 @@ static void *timerfd_worker(void *argument) {
         timer_unlock(object);
 
         if (deadline == 0) {
-            (void)poll(NULL, 0, 10);
+            (void)akaos_futex(&object->wake_seq,
+                              AKAOS_FUTEX_WAIT | AKAOS_FUTEX_PRIVATE_FLAG, seq);
             continue;
         }
         uint64_t now = 0;
         if (!timer_now_ns(clock_id, &now)) {
-            (void)poll(NULL, 0, 10);
+            struct timespec ts = {.tv_sec = 0, .tv_nsec = 10000000L};
+            (void)akaos_futex_timed(&object->wake_seq,
+                                    AKAOS_FUTEX_PRIVATE_FLAG, seq, &ts);
             continue;
         }
         if (now < deadline) {
             uint64_t remaining = deadline - now;
-            uint64_t milliseconds = timer_div_u64(
-                remaining + UINT64_C(999999), UINT64_C(1000000));
-            if (milliseconds == 0) milliseconds = 1;
-            if (milliseconds > 1000) milliseconds = 1000;
-            (void)poll(NULL, 0, (int)milliseconds);
+            if (remaining > UINT64_C(1000000000)) {
+                remaining = UINT64_C(1000000000);
+            }
+            struct timespec ts;
+            ns_to_timespec(remaining, &ts);
+            (void)akaos_futex_timed(&object->wake_seq,
+                                    AKAOS_FUTEX_PRIVATE_FLAG, seq, &ts);
             continue;
         }
 
@@ -252,6 +264,7 @@ int timerfd_create(int clock_id, int flags) {
         object->next_deadline_ns = 0;
         object->interval_ns = 0;
         object->expirations = 0;
+        object->wake_seq = 0;
         object->worker = 0;
         timer_unlock(object);
         if (!ensure_worker(object)) {
@@ -319,6 +332,7 @@ int timerfd_settime(int descriptor, int flags,
     object->interval_ns = interval;
     object->next_deadline_ns = value;
     timer_unlock(object);
+    timer_wake_worker(object);
     return 0;
 }
 
@@ -420,8 +434,9 @@ int __akaos_timerfd_close(int descriptor) {
     object->write_fd = -1;
     object->closed = 1;
     timer_unlock(object);
-    (void)close(read_fd);
-    (void)close(write_fd);
+    if (read_fd >= 0) (void)close(read_fd);
+    if (write_fd >= 0) (void)close(write_fd);
+    timer_wake_worker(object);
     /* The worker is joinable deliberately.  A detached timer worker could
      * outlive the process's main thread and execute another instruction after
      * XSCore marked the process exited, which is not a valid process lifetime

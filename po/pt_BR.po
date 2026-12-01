@@ -1,0 +1,128 @@
+# Brazilian Portuguese translation for Onyx.
+# This file is distributed under the same license as Onyx.
+msgid ""
+msgstr ""
+"Project-Id-Version: Onyx\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-11-25 00:00+0000\n"
+"PO-Revision-Date: 2026-11-25 00:00+0000\n"
+"Last-Translator: Onyx contributors\n"
+"Language-Team: Brazilian Portuguese\n"
+"Language: pt_BR\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Onyx"
+msgstr "Onyx"
+
+msgid "akaOS"
+msgstr "akaOS"
+
+msgid "Terminal"
+msgstr "Terminal"
+
+msgid "Files"
+msgstr "Arquivos"
+
+msgid "Settings"
+msgstr "Configurações"
+
+msgid "Text Editor"
+msgstr "Editor de texto"
+
+msgid "Calculator"
+msgstr "Calculadora"
+
+msgid "Calendar"
+msgstr "Calendário"
+
+msgid "System Monitor"
+msgstr "Monitor do sistema"
+
+msgid "Video Player"
+msgstr "Reprodutor de vídeo"
+
+msgid "Preview"
+msgstr "Visualizar"
+
+msgid "Search"
+msgstr "Pesquisar"
+
+msgid "Open"
+msgstr "Abrir"
+
+msgid "Save"
+msgstr "Salvar"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Apply"
+msgstr "Aplicar"
+
+msgid "Back"
+msgstr "Voltar"
+
+msgid "Close"
+msgstr "Fechar"
+
+msgid "Minimize"
+msgstr "Minimizar"
+
+msgid "Maximize"
+msgstr "Maximizar"
+
+msgid "Lock Screen"
+msgstr "Tela de bloqueio"
+
+msgid "Log Out"
+msgstr "Encerrar sessão"
+
+msgid "Shut Down"
+msgstr "Desligar"
+
+msgid "Restart"
+msgstr "Reiniciar"
+
+msgid "Sleep"
+msgstr "Suspender"
+
+msgid "Display"
+msgstr "Tela"
+
+msgid "Audio"
+msgstr "Áudio"
+
+msgid "Theme"
+msgstr "Tema"
+
+msgid "Network"
+msgstr "Rede"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "VPN"
+msgstr "VPN"
+
+msgid "PID"
+msgstr "PID"
+
+msgid "MiB"
+msgstr "MiB"
+
+msgid "Welcome, {name}!"
+msgstr "Bem-vindo, {name}!"
+
+msgid "{n} process"
+msgid_plural "{n} processes"
+msgstr[0] "{n} processo"
+msgstr[1] "{n} processos"

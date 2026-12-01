@@ -7,7 +7,7 @@ mkdir -p "$RESULT_DIR"
 summary="$RESULT_DIR/summary.txt"
 : > "$summary"
 suites=(
-    test.sh tools/test-bios.sh tools/test-smp.sh
+    test.sh tools/test-bios.sh tools/test-smp.sh tools/test-sysv-shm.sh
     tools/test-x86_32.sh tools/test-aarch64.sh tools/test-arm32.sh
     tools/test-riscv64.sh tools/test-riscv32.sh
     tools/test-persistence.sh tools/test-x86_32-persistence.sh

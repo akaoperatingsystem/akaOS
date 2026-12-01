@@ -1,0 +1,127 @@
+# Indonesian translation for Onyx.
+# This file is distributed under the same license as Onyx.
+msgid ""
+msgstr ""
+"Project-Id-Version: Onyx\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-11-25 00:00+0000\n"
+"PO-Revision-Date: 2026-11-25 00:00+0000\n"
+"Last-Translator: Onyx contributors\n"
+"Language-Team: Indonesian\n"
+"Language: id\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Onyx"
+msgstr "Onyx"
+
+msgid "akaOS"
+msgstr "akaOS"
+
+msgid "Terminal"
+msgstr "Terminal"
+
+msgid "Files"
+msgstr "Berkas"
+
+msgid "Settings"
+msgstr "Pengaturan"
+
+msgid "Text Editor"
+msgstr "Editor Teks"
+
+msgid "Calculator"
+msgstr "Kalkulator"
+
+msgid "Calendar"
+msgstr "Kalender"
+
+msgid "System Monitor"
+msgstr "Monitor Sistem"
+
+msgid "Video Player"
+msgstr "Pemutar Video"
+
+msgid "Preview"
+msgstr "Pratinjau"
+
+msgid "Search"
+msgstr "Cari"
+
+msgid "Open"
+msgstr "Buka"
+
+msgid "Save"
+msgstr "Simpan"
+
+msgid "Cancel"
+msgstr "Batal"
+
+msgid "Apply"
+msgstr "Terapkan"
+
+msgid "Back"
+msgstr "Kembali"
+
+msgid "Close"
+msgstr "Tutup"
+
+msgid "Minimize"
+msgstr "Minimalkan"
+
+msgid "Maximize"
+msgstr "Maksimalkan"
+
+msgid "Lock Screen"
+msgstr "Kunci Layar"
+
+msgid "Log Out"
+msgstr "Keluar"
+
+msgid "Shut Down"
+msgstr "Matikan"
+
+msgid "Restart"
+msgstr "Mulai Ulang"
+
+msgid "Sleep"
+msgstr "Tidur"
+
+msgid "Display"
+msgstr "Tampilan"
+
+msgid "Audio"
+msgstr "Audio"
+
+msgid "Theme"
+msgstr "Tema"
+
+msgid "Network"
+msgstr "Jaringan"
+
+msgid "Language"
+msgstr "Bahasa"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "VPN"
+msgstr "VPN"
+
+msgid "PID"
+msgstr "PID"
+
+msgid "MiB"
+msgstr "MiB"
+
+msgid "Welcome, {name}!"
+msgstr "Selamat datang, {name}!"
+
+msgid "{n} process"
+msgid_plural "{n} processes"
+msgstr[0] "{n} proses"

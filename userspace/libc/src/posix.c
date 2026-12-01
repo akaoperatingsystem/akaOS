@@ -18,6 +18,8 @@
 #include <wordexp.h>
 #include <pwd.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <sys/sysinfo.h>
 #include <sys/resource.h>
 #include <sys/statvfs.h>
 #include <sys/statfs.h>
@@ -25,6 +27,7 @@
 #include <mntent.h>
 #include <sys/prctl.h>
 #include <stdarg.h>
+#include <time.h>
 #include <unistd.h>
 #include <glob.h>
 #include <iconv.h>
@@ -197,6 +200,9 @@ char *nl_langinfo_l(nl_item item, locale_t locale) {
         case NOEXPR:
             return "^[nN]";
         default:
+            if ((unsigned int)item >= 0x10000U) {
+                return (locale == &akaos_locale_utf8) ? "C.UTF-8" : "C";
+            }
             errno = EINVAL;
             return empty;
     }
@@ -217,6 +223,31 @@ int access(const char *path, int mode) {
      * default interactive account.  Existence is therefore the only safe
      * check exposed by this first POSIX tranche. */
     (void)status;
+    return 0;
+}
+
+int faccessat(int dirfd, const char *path, int mode, int flags) {
+    if (!path || (mode & ~(R_OK | W_OK | X_OK)) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    struct stat status;
+    int st_flags = (flags & AT_SYMLINK_NOFOLLOW) ? AT_SYMLINK_NOFOLLOW : 0;
+    return fstatat(dirfd, path, &status, st_flags);
+}
+
+int getdtablesize(void) {
+    long limit = sysconf(_SC_OPEN_MAX);
+    return limit > 0 ? (int)limit : 256;
+}
+
+int getpriority(int which, id_t who) {
+    (void)which; (void)who;
+    return 0;
+}
+
+int setpriority(int which, id_t who, int prio) {
+    (void)which; (void)who; (void)prio;
     return 0;
 }
 
@@ -658,6 +689,116 @@ int fstatfs(int fd, struct statfs *buf) {
     return statfs("/", buf);
 }
 
+int statx(int dirfd, const char *pathname, int flags, unsigned int mask,
+          struct statx *statxbuf) {
+    if (!pathname || !statxbuf) {
+        errno = EFAULT;
+        return -1;
+    }
+    struct stat st;
+    int rc;
+    if ((flags & AT_EMPTY_PATH) && pathname[0] == '\0') {
+        rc = fstat(dirfd, &st);
+    } else {
+        int fstat_flags = (flags & AT_SYMLINK_NOFOLLOW) ? AT_SYMLINK_NOFOLLOW : 0;
+        rc = fstatat(dirfd, pathname, &st, fstat_flags);
+    }
+    if (rc != 0) return -1;
+
+    memset(statxbuf, 0, sizeof(*statxbuf));
+    statxbuf->stx_mask = STATX_BASIC_STATS;
+    if (mask & STATX_MNT_ID) {
+        statxbuf->stx_mask |= STATX_MNT_ID;
+        statxbuf->stx_mnt_id = 1U;
+    }
+    statxbuf->stx_blksize = st.st_blksize > 0 ? (uint32_t)st.st_blksize : 4096U;
+    statxbuf->stx_nlink = (uint32_t)st.st_nlink;
+    statxbuf->stx_uid = (uint32_t)st.st_uid;
+    statxbuf->stx_gid = (uint32_t)st.st_gid;
+    statxbuf->stx_mode = (uint16_t)st.st_mode;
+    statxbuf->stx_ino = (uint64_t)st.st_ino;
+    statxbuf->stx_size = (uint64_t)st.st_size;
+    statxbuf->stx_blocks = (uint64_t)st.st_blocks;
+    statxbuf->stx_atime.tv_sec = (int64_t)st.st_atim.tv_sec;
+    statxbuf->stx_atime.tv_nsec = (uint32_t)st.st_atim.tv_nsec;
+    statxbuf->stx_ctime.tv_sec = (int64_t)st.st_ctim.tv_sec;
+    statxbuf->stx_ctime.tv_nsec = (uint32_t)st.st_ctim.tv_nsec;
+    statxbuf->stx_mtime.tv_sec = (int64_t)st.st_mtim.tv_sec;
+    statxbuf->stx_mtime.tv_nsec = (uint32_t)st.st_mtim.tv_nsec;
+    statxbuf->stx_dev_major = major(st.st_dev);
+    statxbuf->stx_dev_minor = minor(st.st_dev);
+    statxbuf->stx_rdev_major = major(st.st_rdev);
+    statxbuf->stx_rdev_minor = minor(st.st_rdev);
+    return 0;
+}
+
+static unsigned long parse_proc_kb(const char *text, const char *key) {
+    const char *line = strstr(text, key);
+    if (!line) return 0UL;
+    line += strlen(key);
+    while (*line == ' ' || *line == '\t') ++line;
+    return strtoul(line, NULL, 10);
+}
+
+int sysinfo(struct sysinfo *info) {
+    if (!info) {
+        errno = EFAULT;
+        return -1;
+    }
+    memset(info, 0, sizeof(*info));
+    info->mem_unit = 1U;
+    info->procs = 16U;
+
+    int fd = open("/proc/uptime", O_RDONLY);
+    if (fd >= 0) {
+        char buf[128];
+        ssize_t n = read(fd, buf, sizeof(buf) - 1U);
+        close(fd);
+        if (n > 0) {
+            buf[n] = '\0';
+            info->uptime = (long)strtoul(buf, NULL, 10);
+        }
+    }
+    fd = open("/proc/meminfo", O_RDONLY);
+    if (fd >= 0) {
+        char buf[1024];
+        ssize_t n = read(fd, buf, sizeof(buf) - 1U);
+        close(fd);
+        if (n > 0) {
+            buf[n] = '\0';
+            unsigned long total_kb = parse_proc_kb(buf, "MemTotal:");
+            unsigned long free_kb = parse_proc_kb(buf, "MemFree:");
+            unsigned long swap_total_kb = parse_proc_kb(buf, "SwapTotal:");
+            unsigned long swap_free_kb = parse_proc_kb(buf, "SwapFree:");
+            info->totalram = total_kb * 1024UL;
+            info->freeram = free_kb * 1024UL;
+            info->totalswap = swap_total_kb * 1024UL;
+            info->freeswap = swap_free_kb * 1024UL;
+        }
+    }
+    return 0;
+}
+
+int get_nprocs_conf(void) {
+    return 1;
+}
+
+int get_nprocs(void) {
+    return 1;
+}
+
+long int get_phys_pages(void) {
+    struct sysinfo si;
+    if (sysinfo(&si) != 0) return 0L;
+    return (long int)(si.totalram / 4096UL);
+}
+
+long int get_avphys_pages(void) {
+    struct sysinfo si;
+    if (sysinfo(&si) != 0) return 0L;
+    return (long int)(si.freeram / 4096UL);
+}
+
 static struct mntent akaos_static_mntent;
 static char akaos_static_mntent_buffer[1024];
 
@@ -746,6 +887,26 @@ int setrlimit(int resource, const struct rlimit *limit) {
     return -1;
 }
 
+int getrusage(int who, struct rusage *usage) {
+    if (!usage) {
+        errno = EFAULT;
+        return -1;
+    }
+    if (who != RUSAGE_SELF && who != RUSAGE_CHILDREN) {
+        errno = EINVAL;
+        return -1;
+    }
+    memset(usage, 0, sizeof(*usage));
+    if (who == RUSAGE_SELF) {
+        struct timespec now;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
+            usage->ru_utime.tv_sec = now.tv_sec;
+            usage->ru_utime.tv_usec = now.tv_nsec / 1000L;
+        }
+    }
+    return 0;
+}
+
 int prctl(int option, ...) {
     va_list ap;
     va_start(ap, option);
@@ -829,6 +990,43 @@ ssize_t readlink(const char *path, char *buffer, size_t size) {
     (void)path;
     (void)buffer;
     (void)size;
+    errno = ENOSYS;
+    return -1;
+}
+
+ssize_t readlinkat(int dirfd, const char *path, char *buffer, size_t size) {
+    if (dirfd == AT_FDCWD) return readlink(path, buffer, size);
+    errno = ENOSYS;
+    return -1;
+}
+
+int symlinkat(const char *target, int newdirfd, const char *linkpath) {
+    if (newdirfd == AT_FDCWD) return symlink(target, linkpath);
+    errno = ENOSYS;
+    return -1;
+}
+
+int fchownat(int dirfd, const char *path, uid_t uid, gid_t gid, int flags) {
+    if ((flags & AT_EMPTY_PATH) && (!path || !*path)) return fchown(dirfd, uid, gid);
+    if (dirfd == AT_FDCWD) return chown(path, uid, gid);
+    errno = ENOSYS;
+    return -1;
+}
+
+int utimensat(int dirfd, const char *path, const struct timespec times[2], int flags) {
+    if ((flags & AT_EMPTY_PATH) && (!path || !*path)) return futimens(dirfd, times);
+    errno = ENOSYS;
+    return -1;
+}
+
+int mkfifoat(int dirfd, const char *path, mode_t mode) {
+    if (dirfd == AT_FDCWD) return mkfifo(path, mode);
+    errno = ENOSYS;
+    return -1;
+}
+
+int mknodat(int dirfd, const char *path, mode_t mode, dev_t dev) {
+    (void)dirfd; (void)path; (void)mode; (void)dev;
     errno = ENOSYS;
     return -1;
 }
@@ -1850,6 +2048,45 @@ int ftruncate64(int descriptor, off_t length) {
 #include <sys/ipc.h>
 #include <sys/shm.h>
 
+/* Raw native syscall bridge shared with the pthread layer. */
+extern long akaos_thread_syscall(uint64_t number, uint64_t argument0,
+                                 uint64_t argument1, uint64_t argument2);
+
+_Static_assert(sizeof(struct akaos_shmid_ds) == sizeof(struct shmid_ds),
+               "System V shmid_ds ABI size mismatch");
+_Static_assert(offsetof(struct akaos_shmid_ds, shm_perm) ==
+                   offsetof(struct shmid_ds, shm_perm),
+               "System V shm_perm ABI offset mismatch");
+_Static_assert(offsetof(struct akaos_shmid_ds, shm_segsz) ==
+                   offsetof(struct shmid_ds, shm_segsz),
+               "System V shm_segsz ABI offset mismatch");
+_Static_assert(offsetof(struct akaos_shmid_ds, shm_atime) ==
+                   offsetof(struct shmid_ds, shm_atime),
+               "System V shm_atime ABI offset mismatch");
+_Static_assert(offsetof(struct akaos_shmid_ds, shm_dtime) ==
+                   offsetof(struct shmid_ds, shm_dtime),
+               "System V shm_dtime ABI offset mismatch");
+_Static_assert(offsetof(struct akaos_shmid_ds, shm_ctime) ==
+                   offsetof(struct shmid_ds, shm_ctime),
+               "System V shm_ctime ABI offset mismatch");
+_Static_assert(offsetof(struct akaos_shmid_ds, shm_cpid) ==
+                   offsetof(struct shmid_ds, shm_cpid),
+               "System V shm_cpid ABI offset mismatch");
+_Static_assert(offsetof(struct akaos_shmid_ds, shm_lpid) ==
+                   offsetof(struct shmid_ds, shm_lpid),
+               "System V shm_lpid ABI offset mismatch");
+_Static_assert(offsetof(struct akaos_shmid_ds, shm_nattch) ==
+                   offsetof(struct shmid_ds, shm_nattch),
+               "System V shm_nattch ABI offset mismatch");
+
+static int sysv_shm_translate_result(long result) {
+    if (result < 0 && result >= -4095) {
+        errno = (int)-result;
+        return -1;
+    }
+    return 0;
+}
+
 key_t ftok(const char *pathname, int proj_id) {
     (void)pathname;
     (void)proj_id;
@@ -1857,33 +2094,35 @@ key_t ftok(const char *pathname, int proj_id) {
 }
 
 int shmget(key_t key, size_t size, int shmflg) {
-    (void)key;
-    (void)size;
-    (void)shmflg;
-    errno = ENOSYS;
-    return -1;
+    long result = akaos_thread_syscall(
+        AKAOS_SYSCALL_SHMGET, (uint32_t)key, (uint64_t)size,
+        (uint32_t)shmflg);
+    if (sysv_shm_translate_result(result) != 0) return -1;
+    return (int)result;
 }
 
 void *shmat(int shmid, const void *shmaddr, int shmflg) {
-    (void)shmid;
-    (void)shmaddr;
-    (void)shmflg;
-    errno = ENOSYS;
-    return (void *)-1;
+    long result = akaos_thread_syscall(
+        AKAOS_SYSCALL_SHMAT, (uint32_t)shmid,
+        (uint64_t)(uintptr_t)shmaddr, (uint32_t)shmflg);
+    if (result < 0 && result >= -4095) {
+        errno = (int)-result;
+        return (void *)-1;
+    }
+    return (void *)(intptr_t)result;
 }
 
 int shmdt(const void *shmaddr) {
-    (void)shmaddr;
-    errno = ENOSYS;
-    return -1;
+    long result = akaos_thread_syscall(
+        AKAOS_SYSCALL_SHMDT, (uint64_t)(uintptr_t)shmaddr, 0, 0);
+    return sysv_shm_translate_result(result);
 }
 
 int shmctl(int shmid, int cmd, struct shmid_ds *buf) {
-    (void)shmid;
-    (void)cmd;
-    (void)buf;
-    errno = ENOSYS;
-    return -1;
+    long result = akaos_thread_syscall(
+        AKAOS_SYSCALL_SHMCTL, (uint32_t)shmid, (uint32_t)cmd,
+        (uint64_t)(uintptr_t)buf);
+    return sysv_shm_translate_result(result);
 }
 
 void __assert_fail(const char *assertion, const char *file,
@@ -2003,6 +2242,19 @@ long long __isoc23_strtoll(const char *nptr, char **endptr, int base) {
     return strtoll(nptr, endptr, base);
 }
 
+void swab(const void *from, void *to, ssize_t n) {
+    if (!from || !to || n < 2) return;
+    const unsigned char *src = (const unsigned char *)from;
+    unsigned char *dst = (unsigned char *)to;
+    ssize_t pairs = n & ~(ssize_t)1;
+    for (ssize_t i = 0; i < pairs; i += 2) {
+        unsigned char a = src[i];
+        unsigned char b = src[i + 1];
+        dst[i] = b;
+        dst[i + 1] = a;
+    }
+}
+
 unsigned long long __isoc23_strtoull(const char *nptr, char **endptr, int base) {
     return strtoull(nptr, endptr, base);
 }
@@ -2107,9 +2359,10 @@ const uint16_t **__ctype_b_loc(void) {
     return (const uint16_t **)&ctype_b_table_ptr;
 }
 
-char *__progname = NULL;
-char *program_invocation_name = NULL;
-char *program_invocation_short_name = NULL;
+static char akaos_default_progname[] = "";
+char *__progname = akaos_default_progname;
+char *program_invocation_name = akaos_default_progname;
+char *program_invocation_short_name = akaos_default_progname;
 
 void vwarn(const char *fmt, va_list args) {
     int saved_errno = errno;
@@ -2434,6 +2687,47 @@ done:
 int posix_fallocate(int fd, off_t offset, off_t len) {
     if (offset < 0 || len <= 0) return EINVAL;
     return ftruncate(fd, offset + len) == 0 ? 0 : errno;
+}
+
+int posix_fadvise(int fd, off_t offset, off_t len, int advice) {
+    (void)offset;
+    (void)len;
+    (void)advice;
+    if (fd < 0) return EBADF;
+    return 0;
+}
+
+int sync_file_range(int fd, off_t offset, off_t nbytes, unsigned int flags) {
+    (void)offset;
+    (void)nbytes;
+    if (fd < 0) {
+        errno = EBADF;
+        return -1;
+    }
+    if (flags & SYNC_FILE_RANGE_WAIT_AFTER) {
+        return fsync(fd);
+    }
+    return 0;
+}
+
+int syncfs(int fd) {
+    if (fd < 0) {
+        errno = EBADF;
+        return -1;
+    }
+    return sync();
+}
+
+ssize_t copy_file_range(int fd_in, off_t *off_in, int fd_out, off_t *off_out,
+                        size_t len, unsigned int flags) {
+    (void)fd_in;
+    (void)off_in;
+    (void)fd_out;
+    (void)off_out;
+    (void)len;
+    (void)flags;
+    errno = ENOSYS;
+    return -1;
 }
 
 

@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -2852,6 +2853,130 @@ if (strcmp(argv[0], "break") == 0) {
         return 1;
     }
 
+    if (strcmp(argv[0], "getopts") == 0) {
+        static int optchar_pos = 0;
+        if (argc < 3 || argv[2][0] == '\0') {
+            last_exit_status = 2;
+            return 1;
+        }
+        const char *optstring = argv[1];
+        const char *varname = argv[2];
+        int silent = (optstring[0] == ':');
+        if (silent) ++optstring;
+
+        const char *optind_str = get_shell_var("OPTIND");
+        int optind_val = (optind_str && optind_str[0]) ? atoi(optind_str) : 1;
+        if (optind_val <= 1) {
+            if (optind_val < 1) optind_val = 1;
+            if (!optind_str || !optind_str[0] || optind_val == 1) {
+                if (optchar_pos == 0) optchar_pos = 0;
+            }
+        }
+        if (optind_str && atoi(optind_str) == 1 && optchar_pos > 1) {
+            /* OPTIND=1 resets mid-word scanning if no options consumed yet */
+        }
+
+        const char *arg_ptrs[64];
+        int n_args = 0;
+        if (argc > 3) {
+            for (int k = 3; k < argc && n_args < 64; ++k) arg_ptrs[n_args++] = argv[k];
+        } else {
+            for (int k = 0; k < script_argc && n_args < 64; ++k) arg_ptrs[n_args++] = script_args[k];
+        }
+
+        int arg_idx = optind_val - 1;
+        if (arg_idx < 0) arg_idx = 0;
+        if (arg_idx >= n_args || !arg_ptrs[arg_idx] ||
+            strcmp(arg_ptrs[arg_idx], "--") == 0 ||
+            arg_ptrs[arg_idx][0] != '-' || arg_ptrs[arg_idx][1] == '\0') {
+            if (arg_idx < n_args && arg_ptrs[arg_idx] && strcmp(arg_ptrs[arg_idx], "--") == 0) {
+                char next_buf[16];
+                snprintf(next_buf, sizeof(next_buf), "%d", optind_val + 1);
+                set_shell_var("OPTIND", next_buf);
+            }
+            optchar_pos = 0;
+            set_shell_var(varname, "?");
+            set_shell_var("OPTARG", "");
+            last_exit_status = 1;
+            return 1;
+        }
+
+        int pos = optchar_pos > 0 ? optchar_pos : 1;
+        const char *cur = arg_ptrs[arg_idx];
+        char c = cur[pos];
+        if (c == '\0') {
+            optchar_pos = 0;
+            char next_buf[16];
+            snprintf(next_buf, sizeof(next_buf), "%d", optind_val + 1);
+            set_shell_var("OPTIND", next_buf);
+            set_shell_var(varname, "?");
+            set_shell_var("OPTARG", "");
+            last_exit_status = 1;
+            return 1;
+        }
+
+        const char *spec = NULL;
+        for (const char *p = optstring; *p; ++p) {
+            if (*p != ':' && *p == c) { spec = p; break; }
+        }
+        char ch_str[2] = {c, '\0'};
+        if (!spec) {
+            if (cur[pos + 1] != '\0') {
+                optchar_pos = pos + 1;
+            } else {
+                optchar_pos = 0;
+                char next_buf[16];
+                snprintf(next_buf, sizeof(next_buf), "%d", optind_val + 1);
+                set_shell_var("OPTIND", next_buf);
+            }
+            set_shell_var(varname, "?");
+            set_shell_var("OPTARG", silent ? ch_str : "");
+            last_exit_status = 0;
+            return 1;
+        }
+
+        if (spec[1] == ':') {
+            optchar_pos = 0;
+            if (cur[pos + 1] != '\0') {
+                set_shell_var(varname, ch_str);
+                set_shell_var("OPTARG", &cur[pos + 1]);
+                char next_buf[16];
+                snprintf(next_buf, sizeof(next_buf), "%d", optind_val + 1);
+                set_shell_var("OPTIND", next_buf);
+            } else if (arg_idx + 1 < n_args) {
+                set_shell_var(varname, ch_str);
+                set_shell_var("OPTARG", arg_ptrs[arg_idx + 1]);
+                char next_buf[16];
+                snprintf(next_buf, sizeof(next_buf), "%d", optind_val + 2);
+                set_shell_var("OPTIND", next_buf);
+            } else {
+                char next_buf[16];
+                snprintf(next_buf, sizeof(next_buf), "%d", optind_val + 1);
+                set_shell_var("OPTIND", next_buf);
+                if (silent) {
+                    set_shell_var(varname, ":");
+                    set_shell_var("OPTARG", ch_str);
+                } else {
+                    set_shell_var(varname, "?");
+                    set_shell_var("OPTARG", "");
+                }
+            }
+        } else {
+            set_shell_var(varname, ch_str);
+            set_shell_var("OPTARG", "");
+            if (cur[pos + 1] != '\0') {
+                optchar_pos = pos + 1;
+            } else {
+                optchar_pos = 0;
+                char next_buf[16];
+                snprintf(next_buf, sizeof(next_buf), "%d", optind_val + 1);
+                set_shell_var("OPTIND", next_buf);
+            }
+        }
+        last_exit_status = 0;
+        return 1;
+    }
+
     if (strcmp(argv[0], "caller") == 0) {
         if (call_depth <= 0) {
             last_exit_status = 1;
@@ -2991,7 +3116,7 @@ static int execute_single_stage(struct command_stage *stage) {
 
     int pid = fork();
     if (pid == 0) {
-        if (isatty(STDIN_FILENO)) { (void)setpgid(0, 0); if (!background) (void)tcsetpgrp(STDIN_FILENO, getpid()); }
+        if (opt_interactive_shell > 0 && isatty(STDIN_FILENO)) { (void)setpgid(0, 0); if (!background) (void)tcsetpgrp(STDIN_FILENO, getpid()); }
 
 
 
@@ -3018,7 +3143,7 @@ static int execute_single_stage(struct command_stage *stage) {
             last_exit_status = 1;
         }
     } else if (background) {
-        if (isatty(STDIN_FILENO)) (void)setpgid(pid, pid);
+        if (opt_interactive_shell > 0 && isatty(STDIN_FILENO)) (void)setpgid(pid, pid);
         int j = add_shell_job(pid, 1, stage->argv[0]);
         write_str(STDOUT_FILENO, "[");
         print_num(STDOUT_FILENO, j);
@@ -3027,11 +3152,11 @@ static int execute_single_stage(struct command_stage *stage) {
         write_str(STDOUT_FILENO, "\n");
         last_exit_status = 0;
     } else {
-        if (isatty(STDIN_FILENO)) { (void)setpgid(pid, pid); (void)tcsetpgrp(STDIN_FILENO, pid); }
+        if (opt_interactive_shell > 0 && isatty(STDIN_FILENO)) { (void)setpgid(pid, pid); (void)tcsetpgrp(STDIN_FILENO, pid); }
 
         int status = 0;
         waitpid(pid, &status, 0);
-        if (isatty(STDIN_FILENO)) (void)tcsetpgrp(STDIN_FILENO, getpgrp());
+        if (opt_interactive_shell > 0 && isatty(STDIN_FILENO)) (void)tcsetpgrp(STDIN_FILENO, getpgrp());
         if (WIFSTOPPED(status)) {
             int j = add_shell_job(pid, 2, stage->argv[0]);
             write_str(STDOUT_FILENO, "\n[");
@@ -3124,7 +3249,7 @@ static int execute_pipeline(struct command_stage stages[], int num_stages) {
             }
             close(saved_in);
             close(saved_out);
-            (void)setpgid(0, pipeline_pgid);
+            if (opt_interactive_shell > 0) (void)setpgid(0, pipeline_pgid);
             shell_execvp(stages[i].argv[0], stages[i].argv);
             int exec_error = errno;
             write_str(STDERR_FILENO, stages[i].argv[0]);
@@ -3143,7 +3268,7 @@ static int execute_pipeline(struct command_stage stages[], int num_stages) {
         }
         if (pids[i] > 0) {
             if (pipeline_pgid == 0) pipeline_pgid = pids[i];
-            (void)setpgid(pids[i], pipeline_pgid);
+            if (opt_interactive_shell > 0) (void)setpgid(pids[i], pipeline_pgid);
         }
 
         dup2(saved_in, STDIN_FILENO);
@@ -3172,7 +3297,7 @@ static int execute_pipeline(struct command_stage stages[], int num_stages) {
         return 1;
     }
 
-    if (pipeline_pgid > 0 && isatty(STDIN_FILENO)) {
+    if (opt_interactive_shell > 0 && pipeline_pgid > 0 && isatty(STDIN_FILENO)) {
         (void)tcsetpgrp(STDIN_FILENO, pipeline_pgid);
     }
 
@@ -3192,7 +3317,7 @@ static int execute_pipeline(struct command_stage stages[], int num_stages) {
         }
     }
 
-    if (isatty(STDIN_FILENO)) (void)tcsetpgrp(STDIN_FILENO, getpgrp());
+    if (opt_interactive_shell > 0 && isatty(STDIN_FILENO)) (void)tcsetpgrp(STDIN_FILENO, getpgrp());
 
     if (pipeline_stopped) {
         int job = add_pipeline_job(pids, num_stages, pipeline_pgid, 2,
@@ -3804,10 +3929,14 @@ static int execute_statements(struct statement_list *list, int start, int end) {
                 return 1;
             }
 
+            int body_ran = 0;
+            int body_status = 0;
             while (1) {
                 execute_command_line(cond);
                 if (last_exit_status != 0) break;
+                body_ran = 1;
                 execute_statements(list, do_idx + 1, done_idx);
+                body_status = last_exit_status;
                 if (loop_break_count > 0) {
                     loop_break_count--;
                     break;
@@ -3820,6 +3949,7 @@ static int execute_statements(struct statement_list *list, int start, int end) {
                     continue;
                 }
             }
+            last_exit_status = body_ran ? body_status : 0;
 
             i = done_idx + 1;
             continue;
@@ -4116,6 +4246,7 @@ int main(int argc, char **argv) {
 
     /* Check for -c "commands" */
     if (command_string) {
+        if (opt_interactive_shell < 0) opt_interactive_shell = 0;
         if (script_file_index > 0 && script_file_index < argc) {
             strncpy(script_arg0, argv[script_file_index], sizeof(script_arg0) - 1);
             script_arg0[sizeof(script_arg0) - 1] = '\0';
@@ -4137,6 +4268,7 @@ int main(int argc, char **argv) {
 
     /* Check for script file execution: bash script.sh [arg1 arg2 ...] */
     if (script_file_index > 0 && script_file_index < argc && !opt_stdin_explicit) {
+        if (opt_interactive_shell < 0) opt_interactive_shell = 0;
         const char *script_file = argv[script_file_index];
         int fd = open(script_file, O_RDONLY);
         if (fd < 0) {
@@ -4176,8 +4308,11 @@ int main(int argc, char **argv) {
     }
 
     /* Become interactive job-control group for login session */
-    (void)setpgid(0, 0);
-    (void)tcsetpgrp(STDIN_FILENO, getpgrp());
+    if (opt_interactive_shell < 0) opt_interactive_shell = isatty(STDIN_FILENO);
+    if (opt_interactive_shell > 0 && isatty(STDIN_FILENO)) {
+        (void)setpgid(0, 0);
+        (void)tcsetpgrp(STDIN_FILENO, getpgrp());
+    }
 
     /* Profile and rc execution */
     if (opt_login_shell && !opt_noprofile) {
@@ -4267,6 +4402,15 @@ int main(int argc, char **argv) {
             prompt_needed = 0;
         }
 
+        if (opt_interactive_shell > 0 && isatty(STDIN_FILENO)) {
+            struct pollfd pfd = {STDIN_FILENO, POLLIN, 0};
+            if (poll(&pfd, 1, -1) < 0) {
+                if (errno == EINTR) {
+                    check_completed_jobs();
+                    continue;
+                }
+            }
+        }
         char input[64];
         ssize_t n = read(STDIN_FILENO, input, sizeof(input));
         if (n < 0) {

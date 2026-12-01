@@ -1,0 +1,64 @@
+diff --git a/librsvg-c/Cargo.toml b/librsvg-c/Cargo.toml
+--- a/librsvg-c/Cargo.toml
++++ b/librsvg-c/Cargo.toml
+@@ -29,6 +29,11 @@
+ capi = ["librsvg/capi"]
+ pixbuf = ["dep:gdk-pixbuf"]
+ 
++[lib]
++name = "rsvg_2"
++crate-type = ["staticlib"]
++doctest = false
++
+ [package.metadata.capi]
+ min_version = "0.9.19"
+ 
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -24,7 +24,6 @@
+ msrv = '1.77.2'
+ cargo = find_program('cargo', version:'>= @0@'.format(msrv))
+ cargo_wrapper = find_program('meson/cargo_wrapper.py', native: true)
+-cargo_c = find_program('cargo-cbuild', version:'>= 0.9.19') # https://github.com/lu-zero/cargo-c
+ rustc = find_program('rustc', version:'>= @0@'.format(msrv))
+ makedef = find_program('meson/makedef.py', native: true)
+ 
+@@ -513,7 +512,9 @@
+ if build_tests
+   subdir('librsvg-c/tests-c')
+ endif
+-subdir('rsvg_convert')
++if get_option('rsvg-convert')
++  subdir('rsvg_convert')
++endif
+ if build_pixbuf_loader.allowed()
+   subdir('gdk-pixbuf-loader')
+ endif
+diff --git a/meson/cargo_wrapper.py b/meson/cargo_wrapper.py
+--- a/meson/cargo_wrapper.py
++++ b/meson/cargo_wrapper.py
+@@ -143,10 +143,7 @@
+         cargo_cmd.extend(["+%s-%s" % (args.toolchain_version, args.target)])
+ 
+ if args.command == "cbuild":
+-    cargo_cmd.extend(["cbuild", "--locked"])
+-    library_type = "staticlib" if args.extension in ("a", "lib") else "cdylib"
+-    cargo_cmd.extend(cargo_prefixes)
+-    cargo_cmd.extend(["--library-type", library_type])
++    cargo_cmd.extend(["build", "--locked", "--lib"])
+ elif args.command == "test":
+     cargo_cmd.extend(["test", "--locked", "--no-fail-fast", "--color=always"])
+     if 'librsvg' in args.packages:
+diff --git a/meson_options.txt b/meson_options.txt
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -52,3 +52,8 @@
+        type: 'string',
+        value: '',
+        description: 'Installed RustC version to use (if needed; currently only supported for Windows builds)')
++
++option('rsvg-convert',
++       type: 'boolean',
++       value: true,
++       description: 'Build the rsvg-convert command line tool')

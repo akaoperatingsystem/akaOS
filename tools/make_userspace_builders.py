@@ -1,6 +1,6 @@
 import os
 
-script_template = """#!/usr/bin/env bash
+script_template = r"""#!/usr/bin/env bash
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${{BASH_SOURCE[0]}}")/.." && pwd)"
@@ -56,7 +56,7 @@ for source in "${{USER_LIBC_SOURCES[@]}}"; do
     fi
     clang --target={TARGET_TRIPLE} \\
         -std=c17 -Os -Wall -Wextra -Werror \\
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \\
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \\
         -ffunction-sections -fdata-sections \\
         -DXSCORE_BUILD_TIMESTAMP="\\"$BUILD_TIMESTAMP\\"" \\
         {EXTRA_FLAGS} "${{source_extra_flags[@]}}" \\
@@ -68,12 +68,12 @@ done
 llvm-ar rcs "$BUILD_DIR/libc.a" "${{USER_LIBC_OBJECTS[@]}}"
 
 clang --target={TARGET_TRIPLE} \\
-    -ffreestanding -fpie \\
+    -ffreestanding -fstack-protector-strong -fPIE \\
     -c "$ROOT_DIR/userspace/libc/crt/{CRT_ARCH}/crt0.S" \\
     -o "$BUILD_DIR/user-crt0.o"
 
 clang --target={TARGET_TRIPLE} \\
-    -ffreestanding -fpie \\
+    -ffreestanding -fstack-protector-strong -fPIE \\
     -c "$ROOT_DIR/userspace/libc/crt/{DYNAMIC_CRT}" \\
     -o "$BUILD_DIR/user-dynamic-crt0.o"
 
@@ -93,7 +93,7 @@ build_xserver() {{
         local object="$BUILD_DIR/user-$name-$unit.o"
         clang --target={TARGET_TRIPLE} \
             -std=c17 -Os -Wall -Wextra -Werror \
-            -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+            -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
             -ffunction-sections -fdata-sections \
             -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
             {EXTRA_FLAGS} \
@@ -101,8 +101,8 @@ build_xserver() {{
             -c "$source_dir/$unit.c" -o "$object"
         objects+=("$object")
     done
-    ld.lld -m {LLD_EMUL} -nostdlib -pie -static --gc-sections -s -z max-page-size=0x1000 \
-        -T "$ROOT_DIR/userspace/linker/user.ld" \
+    ld.lld -m {LLD_EMUL} -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
+        -T "$ROOT_DIR/userspace/linker/{LINKER_LD}" \
         "$BUILD_DIR/user-crt0.o" "${{objects[@]}}" \
         --whole-archive "$BUILD_DIR/libc-crt_init.o" --no-whole-archive \
         "$BUILD_DIR/libc.a" \
@@ -121,7 +121,7 @@ build_bzip2() {{
         local object="$BUILD_DIR/bzip2-$unit.o"
         clang --target={TARGET_TRIPLE} \
             -std=c17 -Os -Wall -Wextra \
-            -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+            -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
             -ffunction-sections -fdata-sections \
             {EXTRA_FLAGS} "${{bzip_extra_flags[@]}}" \
             -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$source_dir" \
@@ -129,8 +129,8 @@ build_bzip2() {{
             -c "$source_dir/$unit.c" -o "$object"
         objects+=("$object")
     done
-    ld.lld -m {LLD_EMUL} -nostdlib -pie -static --gc-sections -s -z max-page-size=0x1000 \
-        -T "$ROOT_DIR/userspace/linker/user.ld" \
+    ld.lld -m {LLD_EMUL} -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
+        -T "$ROOT_DIR/userspace/linker/{LINKER_LD}" \
         "$BUILD_DIR/user-crt0.o" "${{objects[@]}}" \
         --whole-archive "$BUILD_DIR/libc-crt_init.o" --no-whole-archive \
         "$BUILD_DIR/libc.a" \
@@ -149,13 +149,13 @@ build_user_program() {{
     fi
     clang --target={TARGET_TRIPLE} \\
         -std=c17 -Os -Wall -Wextra -Werror \\
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -ffunction-sections -fdata-sections \\
         -DXSCORE_BUILD_TIMESTAMP="\\"$BUILD_TIMESTAMP\\"" \\
         {EXTRA_FLAGS} "${{user_extra_flags[@]}}" \\
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \\
         -c "$source" -o "$main_object"
-    ld.lld -m {LLD_EMUL} -nostdlib -static --gc-sections -s -z max-page-size=0x1000 \\
+    ld.lld -m {LLD_EMUL} -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \\
         -T "$ROOT_DIR/userspace/linker/{LINKER_LD}" \\
         "$BUILD_DIR/user-crt0.o" "$main_object" \\
         --whole-archive "$BUILD_DIR/libc-crt_init.o" --no-whole-archive \\
@@ -173,15 +173,15 @@ build_user_cpp_program() {{
     bash "$ROOT_DIR/tools/build-libunwind.sh" --arch {ARCH_KEY}
     clang++ --target={TARGET_TRIPLE} \\
         -std=c++17 -O2 -Wall -Wextra -Werror \\
-        -ffreestanding -fno-builtin -fstack-protector-strong -fpie \\
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \\
         -fexceptions -frtti -D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE \\
         {CXX_EXTRA_FLAGS} \\
         -I"$cxx_runtime_dir/include/c++/v1" -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \\
         -c "$source" -o "$main_object"
     # PIE segments are link-relative (starting at zero); XSCore supplies the
     # per-process architecture-specific load bias at exec time.
-    ld.lld -m {LLD_EMUL} -nostdlib -pie -static --eh-frame-hdr -z max-page-size=0x1000 \\
-        -T "$ROOT_DIR/userspace/linker/user.ld" \\
+    ld.lld -m {LLD_EMUL} -nostdlib -s -pie -static --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \\
+        -T "$ROOT_DIR/userspace/linker/{LINKER_LD}" \\
         "$BUILD_DIR/user-crt0.o" "${{USER_LIBC_OBJECTS[@]}}" "$main_object" \\
         {CXX_FRAME_REGISTER_FLAG} \\
         "$cxx_runtime_dir/libc++.a" "$cxx_runtime_dir/libc++abi.a" \\
@@ -201,15 +201,15 @@ build_user_pie_program() {{
     fi
     clang --target={TARGET_TRIPLE} \\
         -std=c17 -O2 -Wall -Wextra -Werror \\
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \\
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \\
         -DXSCORE_BUILD_TIMESTAMP="\\"$BUILD_TIMESTAMP\\"" \\
         {EXTRA_FLAGS} "${{user_extra_flags[@]}}" \\
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \\
         -c "$source" -o "$main_object"
     # ET_DYN static PIE images use zero-based segments; XSCore applies their
     # bounded REL/RELA relative relocations at the native user load base.
-    ld.lld -m {LLD_EMUL} -nostdlib -pie -static --gc-sections -s -z max-page-size=0x1000 \\
-        -T "$ROOT_DIR/userspace/linker/user.ld" \\
+    ld.lld -m {LLD_EMUL} -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \\
+        -T "$ROOT_DIR/userspace/linker/{LINKER_LD}" \\
         "$BUILD_DIR/user-crt0.o" "$main_object" \\
         --whole-archive "$BUILD_DIR/libc-crt_init.o" --no-whole-archive \\
         "$BUILD_DIR/libc.a" \\
@@ -224,12 +224,12 @@ build_account_program() {{
     local main_object="$BUILD_DIR/user-$name-main.o"
     clang --target={TARGET_TRIPLE} \\
         -std=c17 -O2 -Wall -Wextra -Werror \\
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \\
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \\
         -DXSCORE_BUILD_TIMESTAMP="\\"$BUILD_TIMESTAMP\\"" \\
         {EXTRA_FLAGS} \\
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \\
         -c "$source" -o "$main_object"
-    ld.lld -m {LLD_EMUL} -nostdlib -static --gc-sections -s -z max-page-size=0x1000 \\
+    ld.lld -m {LLD_EMUL} -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \\
         -T "$ROOT_DIR/userspace/linker/{LINKER_LD}" \\
         "$BUILD_DIR/user-crt0.o" "$main_object" \\
         --whole-archive "$BUILD_DIR/libc-crt_init.o" --no-whole-archive \\
@@ -243,10 +243,10 @@ build_shared_object() {{
     local object="$BUILD_DIR/shared-answer.o"
     clang --target={TARGET_TRIPLE} \\
         -std=c17 -O2 -Wall -Wextra -Werror \\
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \\
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \\
         {EXTRA_FLAGS} \\
         -c "$ROOT_DIR/userspace/libc/tests/shared_answer.c" -o "$object"
-    ld.lld -m {LLD_EMUL} -nostdlib -shared -soname libakaos-demo.so --hash-style=gnu -z max-page-size=0x1000 \\
+    ld.lld -m {LLD_EMUL} -nostdlib -s -shared -soname libakaos-demo.so --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \\
         "$object" -o "$BUILD_DIR/$output"
 }}
 
@@ -255,12 +255,12 @@ build_static_shared_object() {{
     local object="$BUILD_DIR/shared-static.o"
     clang --target={TARGET_TRIPLE} \\
         -std=c17 -O2 -Wall -Wextra -Werror \\
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \\
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \\
         -ftls-model=initial-exec \\
         {EXTRA_FLAGS} \\
         -c "$ROOT_DIR/userspace/libc/tests/shared_static.c" -o "$object"
-    ld.lld -m {LLD_EMUL} -nostdlib -shared -soname libakaos-static.so \\
-        --hash-style=gnu -z max-page-size=0x1000 \\
+    ld.lld -m {LLD_EMUL} -nostdlib -s -shared -soname libakaos-static.so \\
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \\
         "$object" -o "$BUILD_DIR/$output"
 }}
 
@@ -269,11 +269,11 @@ build_versioned_shared_object() {{
     local object="$BUILD_DIR/shared-versioned.o"
     clang --target={TARGET_TRIPLE} \\
         -std=c17 -O2 -Wall -Wextra -Werror \\
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \\
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \\
         {EXTRA_FLAGS} \\
         -c "$ROOT_DIR/userspace/libc/tests/shared_versioned.c" -o "$object"
-    ld.lld -m {LLD_EMUL} -nostdlib -shared -soname libakaos-versioned.so \\
-        --hash-style=gnu -z max-page-size=0x1000 \\
+    ld.lld -m {LLD_EMUL} -nostdlib -s -shared -soname libakaos-versioned.so \\
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \\
         --version-script "$ROOT_DIR/userspace/libc/tests/shared_versioned.map" \\
         "$object" -o "$BUILD_DIR/$output"
 }}
@@ -291,7 +291,7 @@ build_shared_libc() {{
         fi
         clang --target={TARGET_TRIPLE} \\
             -std=c17 -O2 -Wall -Wextra -Werror \\
-            -ffreestanding -fno-builtin -fno-stack-protector -fPIC \\
+            -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \\
             -DXSCORE_BUILD_TIMESTAMP="\\"$BUILD_TIMESTAMP\\"" \\
             {EXTRA_FLAGS} "${{shared_source_extra_flags[@]}}" \\
             -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \\
@@ -303,8 +303,8 @@ build_shared_libc() {{
         {EXTRA_FLAGS} \\
         -c "$ROOT_DIR/userspace/libc/tests/shared_signal.S" \\
         -o "$signal_object"
-    ld.lld -m {LLD_EMUL} -nostdlib -shared -soname "$output" \\
-        --hash-style=gnu -z max-page-size=0x1000 --no-undefined \\
+    ld.lld -m {LLD_EMUL} -nostdlib -s -shared -soname "$output" \\
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all --no-undefined \\
         "${{shared_objects[@]}}" "$signal_object" "${{COMPILER_BUILTINS[@]}}" \\
         -o "$BUILD_DIR/$output"
 }}
@@ -312,8 +312,8 @@ build_shared_libc() {{
 build_shared_libm() {{
     local output="$1"
     local runtime_dir="$ROOT_DIR/build/cxx-runtime/llvm-21.1.8/{ARCH_KEY}"
-    ld.lld -m {LLD_EMUL} -nostdlib -shared -soname "$output" \\
-        --hash-style=gnu -z max-page-size=0x1000 --no-undefined \\
+    ld.lld -m {LLD_EMUL} -nostdlib -s -shared -soname "$output" \\
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all --no-undefined \\
         "$BUILD_DIR/shared-libc-math.o" "${{COMPILER_BUILTINS[@]}}" \\
         "$BUILD_DIR/libc.so.6" -o "$BUILD_DIR/$output"
     ln -sf "$output" "$BUILD_DIR/libm.so"
@@ -321,19 +321,19 @@ build_shared_libm() {{
 
 build_shared_cxx_runtime() {{
     local runtime_dir="$ROOT_DIR/build/cxx-runtime/llvm-21.1.8/{ARCH_KEY}"
-    ld.lld -m {LLD_EMUL} -nostdlib -shared --eh-frame-hdr \\
-        -soname libunwind.so.1 --hash-style=gnu -z max-page-size=0x1000 \\
+    ld.lld -m {LLD_EMUL} -nostdlib -s -shared --eh-frame-hdr \\
+        -soname libunwind.so.1 --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \\
         --no-undefined --whole-archive "$runtime_dir/libunwind.a" \\
         --no-whole-archive "${{COMPILER_BUILTINS[@]}}" \\
         "$BUILD_DIR/libc.so.6" -o "$BUILD_DIR/libunwind.so.1"
-    ld.lld -m {LLD_EMUL} -nostdlib -shared --eh-frame-hdr \\
-        -soname libc++abi.so.1 --hash-style=gnu -z max-page-size=0x1000 \\
+    ld.lld -m {LLD_EMUL} -nostdlib -s -shared --eh-frame-hdr \\
+        -soname libc++abi.so.1 --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \\
         --no-undefined --whole-archive "$runtime_dir/libc++abi.a" \\
         --no-whole-archive "${{COMPILER_BUILTINS[@]}}" \\
         "$BUILD_DIR/libunwind.so.1" "$BUILD_DIR/libc.so.6" \\
         -o "$BUILD_DIR/libc++abi.so.1"
-    ld.lld -m {LLD_EMUL} -nostdlib -shared --eh-frame-hdr \\
-        -soname libc++.so.1 --hash-style=gnu -z max-page-size=0x1000 \\
+    ld.lld -m {LLD_EMUL} -nostdlib -s -shared --eh-frame-hdr \\
+        -soname libc++.so.1 --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \\
         --no-undefined --whole-archive "$runtime_dir/libc++.a" \\
         --no-whole-archive "${{COMPILER_BUILTINS[@]}}" \\
         "$BUILD_DIR/libc++abi.so.1" "$BUILD_DIR/libunwind.so.1" \\
@@ -347,12 +347,12 @@ build_dynamic_cpp_program() {{
     local object="$BUILD_DIR/user-cxx-dynamic-main.o"
     clang++ --target={TARGET_TRIPLE} \\
         -std=c++17 -O2 -Wall -Wextra -Werror \\
-        -ffreestanding -fno-builtin -fstack-protector-strong -fpie \\
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \\
         -fexceptions -frtti -D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE \\
         {CXX_EXTRA_FLAGS} \\
         -I"$runtime_dir/include/c++/v1" -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \\
         -c "$source" -o "$object"
-    ld.lld -m {LLD_EMUL} -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \\
+    ld.lld -m {LLD_EMUL} -nostdlib -s -pie --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \\
         --dynamic-linker /lib/ld-akaos.so \\
         -T "$ROOT_DIR/userspace/linker/{DYNAMIC_LINKER_LD}" \\
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" --no-as-needed \\
@@ -367,18 +367,18 @@ build_cxx_shared_object() {{
     local fini_object="$BUILD_DIR/shared-cxx-fini.o"
     clang++ --target={TARGET_TRIPLE} \\
         -std=c++17 -O2 -Wall -Wextra -Werror \\
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \\
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \\
         -fno-exceptions -fno-rtti \\
         {EXTRA_FLAGS} \\
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \\
         -c "$ROOT_DIR/userspace/libc/tests/shared_cxx.cpp" -o "$object"
     clang --target={TARGET_TRIPLE} -O2 -Wall -Wextra -Werror \\
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \\
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \\
         {EXTRA_FLAGS} \\
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \\
         -c "$ROOT_DIR/userspace/libc/crt/cxx-dso-fini.c" -o "$fini_object"
-    ld.lld -m {LLD_EMUL} -nostdlib -shared -soname "$output" \\
-        --hash-style=gnu -z max-page-size=0x1000 --no-undefined \\
+    ld.lld -m {LLD_EMUL} -nostdlib -s -shared -soname "$output" \\
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all --no-undefined \\
         "$object" "$fini_object" --no-as-needed "$BUILD_DIR/libc.so.6" \\
         -o "$BUILD_DIR/$output"
 }}
@@ -388,10 +388,10 @@ build_dependent_shared_object() {{
     local object="$BUILD_DIR/shared-dependent.o"
     clang --target={TARGET_TRIPLE} \\
         -std=c17 -O2 -Wall -Wextra -Werror \\
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \\
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \\
         {EXTRA_FLAGS} \\
         -c "$ROOT_DIR/userspace/libc/tests/shared_dependent.c" -o "$object"
-    ld.lld -m {LLD_EMUL} -nostdlib -shared -soname libakaos-dependent.so -z max-page-size=0x1000 \\
+    ld.lld -m {LLD_EMUL} -nostdlib -s -shared -soname libakaos-dependent.so -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \\
         "$object" "$BUILD_DIR/libakaos-demo.so" \\
         "$BUILD_DIR/libakaos-versioned.so" -o "$BUILD_DIR/$output"
 }}
@@ -403,26 +403,26 @@ build_loader_fanout_objects() {{
         local provider_output="$BUILD_DIR/libakaos-loader-dep-$index.so"
         clang --target={TARGET_TRIPLE} \\
             -std=c17 -O2 -Wall -Wextra -Werror \\
-            -ffreestanding -fno-builtin -fno-stack-protector -fPIC \\
+            -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \\
             {EXTRA_FLAGS} \\
             -DAKAOS_LOADER_DEPENDENCY_INDEX=$index \\
             -c "$ROOT_DIR/userspace/libc/tests/shared_loader_leaf.c" \\
             -o "$provider_object"
-        ld.lld -m {LLD_EMUL} -nostdlib -shared \\
+        ld.lld -m {LLD_EMUL} -nostdlib -s -shared \\
             -soname "libakaos-loader-dep-$index.so" \\
-            -z max-page-size=0x1000 "$provider_object" \\
+            -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all "$provider_object" \\
             -o "$provider_output"
         provider_objects+=("$provider_output")
     done
     local fanout_object="$BUILD_DIR/shared-loader-fanout.o"
     clang --target={TARGET_TRIPLE} \\
         -std=c17 -O2 -Wall -Wextra -Werror \\
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \\
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \\
         {EXTRA_FLAGS} \\
         -c "$ROOT_DIR/userspace/libc/tests/shared_loader_fanout.c" \\
         -o "$fanout_object"
-    ld.lld -m {LLD_EMUL} -nostdlib -shared \\
-        -soname libakaos-loader-fanout.so -z max-page-size=0x1000 \\
+    ld.lld -m {LLD_EMUL} -nostdlib -s -shared \\
+        -soname libakaos-loader-fanout.so -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \\
         --no-undefined "$fanout_object" --no-as-needed \\
         "${{provider_objects[@]}}" -o "$BUILD_DIR/libakaos-loader-fanout.so"
 }}
@@ -433,12 +433,12 @@ build_runtime_library() {{
     local object="$BUILD_DIR/runtime-${{runtime_id}}.o"
     clang --target={TARGET_TRIPLE} \\
         -std=c17 -Os -Wall -Wextra -Werror \\
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \\
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \\
         {EXTRA_FLAGS} \\
         -DAKAOS_RUNTIME_ID="${{runtime_id}}" \\
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \\
         -c "$ROOT_DIR/userspace/libc/tests/desktop_runtime.c" -o "$object"
-    ld.lld -m {LLD_EMUL} -nostdlib -shared -soname "$output" -z max-page-size=0x1000 \\
+    ld.lld -m {LLD_EMUL} -nostdlib -s -shared -soname "$output" -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \\
         "$object" "$BUILD_DIR/runtime-io.o" -o "$BUILD_DIR/$output"
 }}
 
@@ -449,7 +449,7 @@ build_dynamic_program() {{
     local main_object="$BUILD_DIR/user-$name-main.o"
     clang --target={TARGET_TRIPLE} \\
         -std=c17 -O2 -Wall -Wextra -Werror \\
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \\
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \\
         -DXSCORE_BUILD_TIMESTAMP="\\"$BUILD_TIMESTAMP\\"" \\
         {EXTRA_FLAGS} \\
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \\
@@ -458,7 +458,7 @@ build_dynamic_program() {{
     # libc plus the demo provider contribute DT_NEEDED entries and symbol
     # relocations.  No libc object is linked into the executable; startup,
     # memory, string, and I/O calls must resolve through libc.so.6.
-    ld.lld -m {LLD_EMUL} -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \\
+    ld.lld -m {LLD_EMUL} -nostdlib -s -pie --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \\
         --dynamic-linker /lib/ld-akaos.so \\
         -T "$ROOT_DIR/userspace/linker/{DYNAMIC_LINKER_LD}" \\
         "$BUILD_DIR/user-dynamic-crt0.o" "$main_object" \\
@@ -469,7 +469,7 @@ build_dynamic_program() {{
 
 clang --target={TARGET_TRIPLE} \\
     -std=c17 -O2 -Wall -Wextra -Werror \\
-    -ffreestanding -fno-builtin -fno-stack-protector -fPIC \\
+    -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \\
     {EXTRA_FLAGS} \\
     -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \\
     -c "$ROOT_DIR/userspace/libc/tests/desktop_io.c" \\
@@ -933,6 +933,13 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$ROOT_DIR/build/{INITRAMFS_NAME}" \\
 
 echo "[DONE] Built $ROOT_DIR/build/{INITRAMFS_NAME}"
 """
+
+# Normalize the template's inherited escape styles while keeping shell line
+# continuations intact in every generated script.
+script_template = script_template.replace(r"\\\n", "\\" + "\n")
+script_template = script_template.replace(r"\\" + "\n", "\\" + "\n")
+script_template = script_template.replace(r'\\"', r'\"')
+script_template = script_template.replace(r"\\n", r"\n")
 
 configs = {
     "x86_32": {

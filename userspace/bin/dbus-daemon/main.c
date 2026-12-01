@@ -19,13 +19,13 @@
 
 #define AKAOS_DBUS_PORT 8765U
 #define AKAOS_DBUS_MAX_MESSAGE 512U
-#define AKAOS_DBUS_MAX_FRAME 4096U
-#define AKAOS_DBUS_MAX_NAMES 8U
-#define AKAOS_DBUS_MAX_MATCHES 64U
+#define AKAOS_DBUS_MAX_FRAME 32768U
+#define AKAOS_DBUS_MAX_NAMES 128U
+#define AKAOS_DBUS_MAX_MATCHES 512U
 #define AKAOS_DBUS_MAX_MATCH_RULE_LENGTH 512U
-#define AKAOS_DBUS_MAX_CLIENTS 8U
-#define AKAOS_DBUS_MAX_PENDING 8U
-#define AKAOS_DBUS_MAX_ACTIVATIONS 8U
+#define AKAOS_DBUS_MAX_CLIENTS 128U
+#define AKAOS_DBUS_MAX_PENDING 512U
+#define AKAOS_DBUS_MAX_ACTIVATIONS 32U
 #define AKAOS_DBUS_MAX_UNIX_FDS 4U
 #define AKAOS_DBUS_USER_REGISTRY "/run/user/0/dbus-services.conf"
 #define AKAOS_DBUS_DEFAULT_ACTIVATION_TIMEOUT 5000U
@@ -36,6 +36,9 @@ static int byte_order_valid(int byte_order);
 static uint32_t read_order32(const unsigned char *value, int byte_order);
 static size_t align8(size_t value);
 static void dbus_close_fds(int *fds, size_t *fd_count);
+static int find_string_field(const unsigned char *fields, size_t fields_length,
+                             unsigned char wanted, char *value,
+                             size_t capacity);
 
 static char dbus_guid[33] = "00000000000000000000000000000001";
 static char dbus_machine_id[33] = "akaos000000000000000000000000001";
@@ -76,6 +79,8 @@ static struct dbus_match_rule dbus_matches[AKAOS_DBUS_MAX_MATCHES];
 
 struct dbus_client_context {
     int used;
+    int closing;
+    int refcount;
     int fd;
     char unique[32];
     struct ucred peer_credentials;
@@ -85,23 +90,17 @@ struct dbus_client_context {
 
 struct dbus_pending_route {
     int used;
-    int delivered;
-    int completed;
-    int success;
-    struct dbus_client_context *caller;
-    struct dbus_client_context *target;
+    uint64_t order;
     uint32_t target_serial;
-    unsigned char frame[AKAOS_DBUS_MAX_FRAME];
-    size_t frame_length;
-    size_t fd_count;
-    int fds[AKAOS_DBUS_MAX_UNIX_FDS];
+    char caller_unique[32];
+    char target_unique[32];
 };
 
 static struct dbus_client_context dbus_clients[AKAOS_DBUS_MAX_CLIENTS];
-static struct dbus_pending_route dbus_routes[AKAOS_DBUS_MAX_PENDING];
+static struct dbus_pending_route *dbus_routes;
+static uint64_t dbus_route_sequence = 1U;
 static pthread_mutex_t dbus_state_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t dbus_route_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t dbus_route_condition = PTHREAD_COND_INITIALIZER;
 /* Activation entries are loaded from the read-only image registry.  The
  * bounded table keeps concurrent first-use requests deterministic while still
  * allowing desktop services to be added without changing the broker. */
@@ -133,16 +132,25 @@ static void usage(void) {
          "akaOS native D-Bus bus (line bootstrap + bounded wire/name ABI)");
 }
 
+static int wait_socket_io(int fd, short events, int timeout_ms) {
+    struct pollfd pfd = {fd, events, 0};
+    int ready = poll(&pfd, 1, timeout_ms);
+    return ready > 0 && (pfd.revents & (events | POLLERR | POLLHUP)) != 0;
+}
+
 static int send_all(int fd, const char *text) {
     size_t length = strlen(text);
     size_t sent = 0;
+    unsigned retries = 0;
     while (sent < length) {
         ssize_t result = send(fd, text + sent, length - sent, 0);
         if (result < 0 && (errno == EAGAIN || errno == EINTR)) {
-            (void)sched_yield();
+            if (++retries > 100U || !wait_socket_io(fd, POLLOUT, 50))
+                return 0;
             continue;
         }
         if (result <= 0) return 0;
+        retries = 0;
         sent += (size_t)result;
     }
     return 1;
@@ -150,13 +158,16 @@ static int send_all(int fd, const char *text) {
 
 static int send_bytes(int fd, const unsigned char *buffer, size_t length) {
     size_t sent = 0;
+    unsigned retries = 0;
     while (sent < length) {
         ssize_t result = send(fd, buffer + sent, length - sent, 0);
         if (result < 0 && (errno == EAGAIN || errno == EINTR)) {
-            (void)sched_yield();
+            if (++retries > 100U || !wait_socket_io(fd, POLLOUT, 50))
+                return 0;
             continue;
         }
         if (result <= 0) return 0;
+        retries = 0;
         sent += (size_t)result;
     }
     return 1;
@@ -182,7 +193,7 @@ static int recv_exact(int fd, unsigned char *buffer, size_t length) {
     while (received < length) {
         ssize_t result = recv(fd, buffer + received, length - received, 0);
         if (result < 0 && (errno == EAGAIN || errno == EINTR)) {
-            (void)sched_yield();
+            if (!wait_socket_io(fd, POLLIN, 5000)) return 0;
             continue;
         }
         if (result <= 0) return 0;
@@ -214,11 +225,14 @@ static int recv_dbus_frame(int fd, unsigned char *frame, size_t capacity,
     message.msg_control = control;
     message.msg_controllen = sizeof(control);
     ssize_t received;
-    do {
+    for (;;) {
         received = recvmsg(fd, &message, 0);
-        if (received < 0 && (errno == EAGAIN || errno == EINTR))
-            (void)sched_yield();
-    } while (received < 0 && (errno == EAGAIN || errno == EINTR));
+        if (received < 0 && (errno == EAGAIN || errno == EINTR)) {
+            if (!wait_socket_io(fd, POLLIN, 5000)) return -1;
+            continue;
+        }
+        break;
+    }
     if (received == 0) return 0;
     if (received < 0) return -1;
     size_t header_received = (size_t)received;
@@ -285,7 +299,7 @@ static int recv_line(int fd, char *buffer, size_t capacity) {
         char character;
         ssize_t result = recv(fd, &character, 1, 0);
         if (result < 0 && (errno == EAGAIN || errno == EINTR)) {
-            (void)sched_yield();
+            if (!wait_socket_io(fd, POLLIN, 5000)) return 0;
             continue;
         }
         if (result <= 0) return 0;
@@ -430,7 +444,7 @@ static int create_unix_listener(const char *path) {
     address.sun_family = AF_UNIX;
     memcpy(address.sun_path, path, strlen(path) + 1U);
     if (bind(listener, (const struct sockaddr *)&address, sizeof(address)) < 0 ||
-        listen(listener, 8) < 0) {
+        listen(listener, 64) < 0) {
         close(listener);
         return -1;
     }
@@ -1250,7 +1264,7 @@ static int send_names_return(int client, uint32_t serial, const char *unique) {
     names[count++] = unique;
     for (unsigned index = 0; index < AKAOS_DBUS_MAX_NAMES; ++index)
         if (dbus_names[index].used) names[count++] = dbus_names[index].name;
-    unsigned char body[1024];
+    unsigned char body[4096];
     size_t offset = 4;
     for (unsigned index = 0; index < count; ++index) {
         size_t length = strlen(names[index]);
@@ -1272,8 +1286,8 @@ static int send_names_return(int client, uint32_t serial, const char *unique) {
 static int send_string_array_return(int client, uint32_t serial,
                                     const char *const *values,
                                     size_t count) {
-    unsigned char body[2048];
-    if (count > 32U) return 0;
+    unsigned char body[4096];
+    if (count > 64U) return 0;
     size_t offset = 4U;
     for (size_t index = 0U; index < count; ++index) {
         if (!values[index]) return 0;
@@ -1355,11 +1369,37 @@ static int body_string_dictionary(const unsigned char *body, size_t length) {
     return offset == end;
 }
 
+static int client_retain_locked(struct dbus_client_context *client) {
+    if (!client || !client->used || client->closing || client->fd < 0)
+        return 0;
+    ++client->refcount;
+    return 1;
+}
+
+static void client_release(struct dbus_client_context *client) {
+    if (!client) return;
+    int close_fd = -1;
+    pthread_mutex_lock(&dbus_state_lock);
+    if (client->refcount > 0)
+        --client->refcount;
+    if (client->closing && client->refcount == 0) {
+        close_fd = client->fd;
+        client->used = 0;
+        client->closing = 0;
+        client->fd = -1;
+        client->unique[0] = '\0';
+        memset(&client->peer_credentials, 0, sizeof(client->peer_credentials));
+    }
+    pthread_mutex_unlock(&dbus_state_lock);
+    if (close_fd >= 0) (void)close(close_fd);
+}
+
 static int send_client_bytes(struct dbus_client_context *client,
                              const unsigned char *frame, size_t length) {
-    if (!client || !client->used || client->fd < 0) return 0;
+    if (!client || !client->used || client->closing || client->fd < 0) return 0;
     pthread_mutex_lock(&client->write_lock);
-    int result = send_bytes(client->fd, frame, length);
+    int result = (!client->closing && client->fd >= 0)
+        ? send_bytes(client->fd, frame, length) : 0;
     pthread_mutex_unlock(&client->write_lock);
     return result;
 }
@@ -1374,14 +1414,18 @@ static void dbus_close_fds(int *fds, size_t *fd_count) {
 }
 
 static int send_client_bytes_with_fds(struct dbus_client_context *client,
-                                     const unsigned char *frame,
-                                     size_t length, const int *fds,
-                                     size_t fd_count) {
+                                      const unsigned char *frame,
+                                      size_t length, const int *fds,
+                                      size_t fd_count) {
     if (fd_count == 0U) return send_client_bytes(client, frame, length);
-    if (!client || !client->used || client->fd < 0 || !frame || !fds ||
-        length == 0U || fd_count > AKAOS_DBUS_MAX_UNIX_FDS)
+    if (!client || !client->used || client->closing || client->fd < 0 ||
+        !frame || !fds || length == 0U || fd_count > AKAOS_DBUS_MAX_UNIX_FDS)
         return 0;
     pthread_mutex_lock(&client->write_lock);
+    if (client->closing || client->fd < 0) {
+        pthread_mutex_unlock(&client->write_lock);
+        return 0;
+    }
     struct iovec vector = {(void *)frame, length};
     unsigned char control[CMSG_SPACE(AKAOS_DBUS_MAX_UNIX_FDS * sizeof(int))];
     memset(control, 0, sizeof(control));
@@ -1398,23 +1442,20 @@ static int send_client_bytes_with_fds(struct dbus_client_context *client,
         header->cmsg_type = SCM_RIGHTS;
         header->cmsg_len = CMSG_LEN(fd_count * sizeof(int));
         memcpy(CMSG_DATA(header), fds, fd_count * sizeof(int));
-        ssize_t sent = sendmsg(client->fd, &message, 0);
+        ssize_t sent = -1;
+        for (unsigned retries = 0; retries < 100U; ++retries) {
+            sent = sendmsg(client->fd, &message, 0);
+            if (sent < 0 && (errno == EAGAIN || errno == EINTR)) {
+                if (!wait_socket_io(client->fd, POLLOUT, 50)) break;
+                continue;
+            }
+            break;
+        }
         if (sent > 0) {
             size_t written = (size_t)sent;
-            result = 1;
-            while (written < length) {
-                ssize_t next = send(client->fd, frame + written,
-                                    length - written, 0);
-                if (next < 0 && (errno == EAGAIN || errno == EINTR)) {
-                    (void)sched_yield();
-                    continue;
-                }
-                if (next <= 0) {
-                    result = 0;
-                    break;
-                }
-                written += (size_t)next;
-            }
+            result = written < length
+                ? send_bytes(client->fd, frame + written, length - written)
+                : 1;
         }
     }
     pthread_mutex_unlock(&client->write_lock);
@@ -1460,10 +1501,12 @@ static void broadcast_name_owner_changed(const char *name,
                                          const char *old_owner,
                                          const char *new_owner) {
     if (!name || !old_owner || !new_owner) return;
+    struct dbus_client_context *targets[AKAOS_DBUS_MAX_CLIENTS];
+    unsigned target_count = 0;
     pthread_mutex_lock(&dbus_state_lock);
     for (unsigned index = 0; index < AKAOS_DBUS_MAX_CLIENTS; ++index) {
         struct dbus_client_context *receiver = &dbus_clients[index];
-        if (!receiver->used) continue;
+        if (!receiver->used || receiver->closing) continue;
         int matched = 0;
         for (unsigned rule_index = 0;
              rule_index < AKAOS_DBUS_MAX_MATCHES; ++rule_index) {
@@ -1480,23 +1523,27 @@ static void broadcast_name_owner_changed(const char *name,
                 break;
             }
         }
-        if (matched) (void)send_name_owner_changed(receiver, name, old_owner,
-                                                     new_owner);
+        if (matched && client_retain_locked(receiver))
+            targets[target_count++] = receiver;
     }
     pthread_mutex_unlock(&dbus_state_lock);
+    for (unsigned index = 0; index < target_count; ++index) {
+        (void)send_name_owner_changed(targets[index], name, old_owner, new_owner);
+        client_release(targets[index]);
+    }
 }
 
-static struct dbus_client_context *find_client_for_name(const char *name) {
+static struct dbus_client_context *find_client_for_name_retained(
+    const char *name) {
     if (!name || name[0] == '\0') return 0;
     pthread_mutex_lock(&dbus_state_lock);
     for (unsigned index = 0; index < AKAOS_DBUS_MAX_CLIENTS; ++index) {
         struct dbus_client_context *client = &dbus_clients[index];
-        if (!client->used || strcmp(client->unique, name) == 0) {
-            if (client->used && strcmp(client->unique, name) == 0) {
-                pthread_mutex_unlock(&dbus_state_lock);
-                return client;
-            }
-            continue;
+        if (client->used && !client->closing &&
+            strcmp(client->unique, name) == 0 &&
+            client_retain_locked(client)) {
+            pthread_mutex_unlock(&dbus_state_lock);
+            return client;
         }
     }
     for (unsigned index = 0; index < AKAOS_DBUS_MAX_NAMES; ++index) {
@@ -1506,7 +1553,9 @@ static struct dbus_client_context *find_client_for_name(const char *name) {
         for (unsigned client_index = 0; client_index < AKAOS_DBUS_MAX_CLIENTS;
              ++client_index) {
             struct dbus_client_context *client = &dbus_clients[client_index];
-            if (client->used && strcmp(client->unique, owner) == 0) {
+            if (client->used && !client->closing &&
+                strcmp(client->unique, owner) == 0 &&
+                client_retain_locked(client)) {
                 pthread_mutex_unlock(&dbus_state_lock);
                 return client;
             }
@@ -1515,6 +1564,15 @@ static struct dbus_client_context *find_client_for_name(const char *name) {
     pthread_mutex_unlock(&dbus_state_lock);
     return 0;
 }
+
+static int find_client_for_name(const char *name) {
+    struct dbus_client_context *client = find_client_for_name_retained(name);
+    if (!client) return 0;
+    client_release(client);
+    return 1;
+}
+
+
 
 static int activate_service(const char *destination) {
     if (!destination || destination[0] == '\0') return 0;
@@ -1760,136 +1818,120 @@ static void *activation_supervisor(void *argument) {
     }
 }
 
-static int queue_route(struct dbus_client_context *caller,
-                       struct dbus_client_context *target,
-                       const unsigned char *frame, size_t frame_length,
-                       uint32_t target_serial, const int *fds,
-                       size_t fd_count) {
-    if (!caller || !target || !frame || frame_length > AKAOS_DBUS_MAX_FRAME ||
-        fd_count > AKAOS_DBUS_MAX_UNIX_FDS || (fd_count != 0U && !fds))
+static int stamp_sender_frame(const unsigned char *in, size_t in_len,
+                              const char *sender_unique, unsigned char *out,
+                              size_t out_cap, size_t *out_len) {
+    if (!in || in_len < 16U || !sender_unique || !out || !out_len)
         return 0;
-    int route_fds[AKAOS_DBUS_MAX_UNIX_FDS] = {-1, -1, -1, -1};
-    size_t route_fd_count = 0U;
-    for (; route_fd_count < fd_count; ++route_fd_count) {
-        route_fds[route_fd_count] = dup(fds[route_fd_count]);
-        if (route_fds[route_fd_count] < 0) {
-            dbus_close_fds(route_fds, &route_fd_count);
-            return 0;
-        }
-    }
-    pthread_mutex_lock(&dbus_route_lock);
-    struct dbus_pending_route *route = 0;
-    for (unsigned index = 0; index < AKAOS_DBUS_MAX_PENDING; ++index) {
-        if (!dbus_routes[index].used) {
-            route = &dbus_routes[index];
-            break;
-        }
-    }
-    if (!route) {
-        pthread_mutex_unlock(&dbus_route_lock);
-        dbus_close_fds(route_fds, &route_fd_count);
+    uint32_t body_len = read_le32(in + 4U);
+    uint32_t old_fields_len = read_le32(in + 12U);
+    size_t old_padded = align8((size_t)old_fields_len);
+    if (16U + old_padded + (size_t)body_len != in_len)
         return 0;
+    char existing_sender[64];
+    int has_sender = find_string_field(in + 16U, (size_t)old_fields_len, 7U,
+                                       existing_sender, sizeof(existing_sender));
+    if (has_sender < 0) return 0;
+    if (has_sender > 0) {
+        if (in_len > out_cap) return 0;
+        memcpy(out, in, in_len);
+        *out_len = in_len;
+        return 1;
     }
-    route->used = 1;
-    route->delivered = 0;
-    route->completed = 0;
-    route->success = 0;
-    route->caller = caller;
-    route->target = target;
-    route->target_serial = target_serial;
-    route->frame_length = frame_length;
-    memcpy(route->frame, frame, frame_length);
-    route->fd_count = route_fd_count;
-    for (size_t index = 0; index < route_fd_count; ++index) {
-        route->fds[index] = route_fds[index];
-        route_fds[index] = -1;
-    }
-    route_fd_count = 0U;
-    pthread_cond_broadcast(&dbus_route_condition);
-    while (route->used && !route->completed)
-        (void)pthread_cond_wait(&dbus_route_condition, &dbus_route_lock);
-    int success = route->completed && route->success;
-    dbus_close_fds(route->fds, &route->fd_count);
-    route->used = 0;
-    pthread_mutex_unlock(&dbus_route_lock);
-    return success;
+    size_t sender_len = strlen(sender_unique);
+    size_t new_fields_len = old_padded + 8U + sender_len + 1U;
+    size_t new_padded = align8(new_fields_len);
+    size_t total = 16U + new_padded + (size_t)body_len;
+    if (total > out_cap) return 0;
+    memcpy(out, in, 16U + (size_t)old_fields_len);
+    if (old_padded > (size_t)old_fields_len)
+        memset(out + 16U + old_fields_len, 0, old_padded - (size_t)old_fields_len);
+    size_t appended = append_string_field(out + 16U, old_padded, 7U, 's',
+                                          sender_unique);
+    if (appended != new_fields_len) return 0;
+    if (new_padded > new_fields_len)
+        memset(out + 16U + new_fields_len, 0, new_padded - new_fields_len);
+    if (body_len > 0U)
+        memcpy(out + 16U + new_padded, in + 16U + old_padded, body_len);
+    write_le32(out + 12U, (uint32_t)new_fields_len);
+    *out_len = total;
+    return 1;
 }
 
-static void fail_routes_for_client(struct dbus_client_context *client) {
+static void record_route(const char *caller_unique, const char *target_unique,
+                         uint32_t target_serial) {
+    if (!caller_unique || !target_unique || target_serial == 0U) return;
+    pthread_mutex_lock(&dbus_route_lock);
+    struct dbus_pending_route *slot = 0;
+    struct dbus_pending_route *oldest = &dbus_routes[0];
+    for (unsigned index = 0; index < AKAOS_DBUS_MAX_PENDING; ++index) {
+        struct dbus_pending_route *candidate = &dbus_routes[index];
+        if (!candidate->used) {
+            slot = candidate;
+            break;
+        }
+        if (candidate->order < oldest->order)
+            oldest = candidate;
+    }
+    if (!slot) slot = oldest;
+    slot->used = 1;
+    slot->order = dbus_route_sequence++;
+    slot->target_serial = target_serial;
+    strncpy(slot->caller_unique, caller_unique, sizeof(slot->caller_unique) - 1U);
+    slot->caller_unique[sizeof(slot->caller_unique) - 1U] = '\0';
+    strncpy(slot->target_unique, target_unique, sizeof(slot->target_unique) - 1U);
+    slot->target_unique[sizeof(slot->target_unique) - 1U] = '\0';
+    pthread_mutex_unlock(&dbus_route_lock);
+}
+
+static void clear_route(const char *target_unique, uint32_t target_serial) {
+    if (!target_unique || target_serial == 0U) return;
     pthread_mutex_lock(&dbus_route_lock);
     for (unsigned index = 0; index < AKAOS_DBUS_MAX_PENDING; ++index) {
         struct dbus_pending_route *route = &dbus_routes[index];
-        /* A successful reply can race with the target disconnecting (common
-         * for one-shot activated services).  Never replace an already
-         * completed success with disconnect failure. */
-        if (!route->used || route->completed ||
-            (route->caller != client && route->target != client))
-            continue;
-        route->completed = 1;
-        route->success = 0;
-        pthread_cond_broadcast(&dbus_route_condition);
-    }
-    pthread_mutex_unlock(&dbus_route_lock);
-}
-
-static int deliver_queued_route(struct dbus_client_context *target) {
-    unsigned char frame[AKAOS_DBUS_MAX_FRAME];
-    size_t frame_length = 0;
-    int fds[AKAOS_DBUS_MAX_UNIX_FDS] = {-1, -1, -1, -1};
-    size_t fd_count = 0U;
-    struct dbus_pending_route *route = 0;
-    pthread_mutex_lock(&dbus_route_lock);
-    for (unsigned index = 0; index < AKAOS_DBUS_MAX_PENDING; ++index) {
-        if (dbus_routes[index].used && dbus_routes[index].target == target &&
-            !dbus_routes[index].delivered) {
-            route = &dbus_routes[index];
-            frame_length = route->frame_length;
-            memcpy(frame, route->frame, frame_length);
-            fd_count = route->fd_count;
-            for (size_t index = 0; index < fd_count; ++index)
-                fds[index] = route->fds[index];
-            route->delivered = 1;
+        if (route->used &&
+            route->target_serial == target_serial &&
+            strcmp(route->target_unique, target_unique) == 0) {
+            route->used = 0;
             break;
         }
     }
     pthread_mutex_unlock(&dbus_route_lock);
-    if (!route) return 0;
-    if (send_client_bytes_with_fds(target, frame, frame_length, fds,
-                                   fd_count)) return 1;
-    pthread_mutex_lock(&dbus_route_lock);
-    route->completed = 1;
-    route->success = 0;
-    pthread_cond_broadcast(&dbus_route_condition);
-    pthread_mutex_unlock(&dbus_route_lock);
-    return 1;
 }
 
-static int forward_route_reply(struct dbus_client_context *target,
-                               uint32_t target_serial,
-                               const unsigned char *frame, size_t frame_length,
-                               const int *fds, size_t fd_count) {
+static void fail_routes_for_client(struct dbus_client_context *client) {
+    if (!client || client->unique[0] == '\0') return;
     pthread_mutex_lock(&dbus_route_lock);
-    struct dbus_pending_route *route = 0;
     for (unsigned index = 0; index < AKAOS_DBUS_MAX_PENDING; ++index) {
-        if (dbus_routes[index].used && dbus_routes[index].target == target &&
-            dbus_routes[index].delivered &&
-            dbus_routes[index].target_serial == target_serial) {
-            route = &dbus_routes[index];
-            break;
-        }
+        struct dbus_pending_route *route = &dbus_routes[index];
+        if (!route->used) continue;
+        if (strcmp(route->caller_unique, client->unique) == 0 ||
+            strcmp(route->target_unique, client->unique) == 0)
+            route->used = 0;
     }
-    if (!route) {
-        pthread_mutex_unlock(&dbus_route_lock);
+    pthread_mutex_unlock(&dbus_route_lock);
+}
+
+static int take_route_caller(const char *target_unique, uint32_t reply_serial,
+                             char *caller_unique, size_t capacity) {
+    if (!target_unique || !caller_unique || capacity == 0U || reply_serial == 0U)
         return 0;
+    caller_unique[0] = '\0';
+    pthread_mutex_lock(&dbus_route_lock);
+    for (unsigned index = 0; index < AKAOS_DBUS_MAX_PENDING; ++index) {
+        struct dbus_pending_route *route = &dbus_routes[index];
+        if (route->used &&
+            route->target_serial == reply_serial &&
+            strcmp(route->target_unique, target_unique) == 0) {
+            strncpy(caller_unique, route->caller_unique, capacity - 1U);
+            caller_unique[capacity - 1U] = '\0';
+            route->used = 0;
+            pthread_mutex_unlock(&dbus_route_lock);
+            return 1;
+        }
     }
-    struct dbus_client_context *caller = route->caller;
-    int sent = send_client_bytes_with_fds(caller, frame, frame_length,
-                                          fds, fd_count);
-    route->completed = 1;
-    route->success = sent;
-    pthread_cond_broadcast(&dbus_route_condition);
     pthread_mutex_unlock(&dbus_route_lock);
-    return 1;
+    return 0;
 }
 
 static int find_string_field(const unsigned char *fields, size_t fields_length,
@@ -2003,10 +2045,10 @@ static int handle_binary_client(struct dbus_client_context *context) {
     const char *unique = context->unique;
     unsigned binary_frames = 0U;
     for (;;) {
-        (void)deliver_queued_route(context);
         struct pollfd descriptor = {client, POLLIN, 0};
-        int ready = poll(&descriptor, 1, 50);
+        int ready = poll(&descriptor, 1, -1);
         if (ready < 0) {
+            if (errno == EINTR) continue;
             return 0;
         }
         if (ready == 0) continue;
@@ -2037,7 +2079,11 @@ static int handle_binary_client(struct dbus_client_context *context) {
         uint32_t fields_length = read_order32(frame + 12U, frame[0]);
         if (akaos_dbus_message_normalize_little_endian(
                 frame, frame_length) != 0) {
-            fprintf(stderr, "dbus-daemon: malformed D-Bus frame\n");
+            fprintf(stderr,
+                    "dbus-daemon: malformed D-Bus frame (len=%zu order=0x%02x type=%u ver=%u body=%u fields=%u)\n",
+                    frame_length, (unsigned)frame[0], (unsigned)frame[1],
+                    (unsigned)frame[3], (unsigned)body_length,
+                    (unsigned)fields_length);
             dbus_close_fds(received_fds, &received_fd_count);
             return 0;
         }
@@ -2050,13 +2096,37 @@ static int handle_binary_client(struct dbus_client_context *context) {
         }
         uint32_t serial = read_le32(frame + 8);
         if (frame[1] == 2 || frame[1] == 3) {
-            int forwarded = forward_route_reply(
-                context, serial, frame, frame_length, received_fds,
-                received_fd_count);
-            dbus_close_fds(received_fds, &received_fd_count);
-            if (!forwarded) {
+            uint32_t reply_serial = 0U;
+            char destination[96] = {0};
+            char caller_unique[64] = {0};
+            int has_reply_serial = find_uint32_field(
+                frame + 16U, (size_t)fields_length, 5U, &reply_serial);
+            if (find_string_field(frame + 16U, (size_t)fields_length, 6U,
+                                  destination, sizeof(destination)) < 0) {
+                dbus_close_fds(received_fds, &received_fd_count);
                 return 0;
             }
+            int resolved = (has_reply_serial > 0) &&
+                take_route_caller(context->unique, reply_serial,
+                                  caller_unique, sizeof(caller_unique));
+            const char *dest_name = resolved
+                ? caller_unique
+                : (destination[0] != '\0' ? destination : "");
+            struct dbus_client_context *caller = dest_name[0]
+                ? find_client_for_name_retained(dest_name)
+                : NULL;
+            if (caller) {
+                unsigned char stamped[AKAOS_DBUS_MAX_FRAME];
+                size_t stamped_len = 0;
+                if (stamp_sender_frame(frame, frame_length, unique, stamped,
+                                       sizeof(stamped), &stamped_len)) {
+                    (void)send_client_bytes_with_fds(
+                        caller, stamped, stamped_len, received_fds,
+                        received_fd_count);
+                }
+                client_release(caller);
+            }
+            dbus_close_fds(received_fds, &received_fd_count);
             continue;
         }
         if (frame[1] != 1 && frame[1] != 4) {
@@ -2082,34 +2152,47 @@ static int handle_binary_client(struct dbus_client_context *context) {
             fprintf(stderr, "[dbus] method member='%s' interface='%s' destination='%s' signature='%s'\n",
                     member, interface, destination, signature);
         if (frame[1] == 4) {
-            /* Signals are delivered to clients that registered a compatible
-             * bounded match rule.  The payload is copied as-is. */
-            pthread_mutex_lock(&dbus_state_lock);
-            for (unsigned index = 0; index < AKAOS_DBUS_MAX_CLIENTS; ++index) {
-                struct dbus_client_context *receiver = &dbus_clients[index];
-                if (!receiver->used || receiver == context) continue;
-                int matched = 0;
-                for (unsigned rule_index = 0;
-                     rule_index < AKAOS_DBUS_MAX_MATCHES; ++rule_index) {
-                    struct dbus_match_rule *rule = &dbus_matches[rule_index];
-                    if (!rule->used || strcmp(rule->unique, receiver->unique) != 0)
+            unsigned char stamped[AKAOS_DBUS_MAX_FRAME];
+            size_t stamped_len = 0;
+            int valid_frame = stamp_sender_frame(frame, frame_length, unique,
+                                                 stamped, sizeof(stamped),
+                                                 &stamped_len);
+            if (valid_frame) {
+                struct dbus_client_context *targets[AKAOS_DBUS_MAX_CLIENTS];
+                unsigned target_count = 0;
+                pthread_mutex_lock(&dbus_state_lock);
+                for (unsigned index = 0; index < AKAOS_DBUS_MAX_CLIENTS; ++index) {
+                    struct dbus_client_context *receiver = &dbus_clients[index];
+                    if (!receiver->used || receiver->closing || receiver == context)
                         continue;
-                    if (strstr(rule->rule, "type='signal'") != NULL &&
-                        (strstr(rule->rule, "member='") == NULL ||
-                         strstr(rule->rule, member) != NULL) &&
-                        (strstr(rule->rule, "interface='") == NULL ||
-                         (interface[0] != '\0' &&
-                          strstr(rule->rule, interface) != NULL))) {
-                        matched = 1;
-                        break;
+                    int matched = 0;
+                    for (unsigned rule_index = 0;
+                         rule_index < AKAOS_DBUS_MAX_MATCHES; ++rule_index) {
+                        struct dbus_match_rule *rule = &dbus_matches[rule_index];
+                        if (!rule->used ||
+                            strcmp(rule->unique, receiver->unique) != 0)
+                            continue;
+                        if (strstr(rule->rule, "type='signal'") != NULL &&
+                            (strstr(rule->rule, "member='") == NULL ||
+                             strstr(rule->rule, member) != NULL) &&
+                            (strstr(rule->rule, "interface='") == NULL ||
+                             (interface[0] != '\0' &&
+                              strstr(rule->rule, interface) != NULL))) {
+                            matched = 1;
+                            break;
+                        }
                     }
+                    if (matched && client_retain_locked(receiver))
+                        targets[target_count++] = receiver;
                 }
-                if (matched)
+                pthread_mutex_unlock(&dbus_state_lock);
+                for (unsigned index = 0; index < target_count; ++index) {
                     (void)send_client_bytes_with_fds(
-                        receiver, frame, frame_length, received_fds,
+                        targets[index], stamped, stamped_len, received_fds,
                         received_fd_count);
+                    client_release(targets[index]);
+                }
             }
-            pthread_mutex_unlock(&dbus_state_lock);
             dbus_close_fds(received_fds, &received_fd_count);
             continue;
         }
@@ -2123,34 +2206,51 @@ static int handle_binary_client(struct dbus_client_context *context) {
         int sent = 0;
         if (destination[0] != '\0' &&
             strcmp(destination, "org.freedesktop.DBus") != 0) {
-            struct dbus_client_context *target = find_client_for_name(destination);
+            struct dbus_client_context *target =
+                find_client_for_name_retained(destination);
             if (!target && activate_service(destination)) {
-                /* Give the newly spawned provider a bounded scheduling window
-                 * to connect, complete Hello, and claim its well-known name.
-                 * The original method remains queued until that happens. */
-                unsigned wait_budget = activation_wait_budget(destination);
-                for (unsigned wait = 0; wait < wait_budget && !target; ++wait) {
-                    (void)sched_yield();
-                    target = find_client_for_name(destination);
+                unsigned wait_ms = activation_wait_budget(destination);
+                if (wait_ms < 500U) wait_ms = 500U;
+                for (unsigned elapsed = 0; elapsed < wait_ms && !target;
+                     elapsed += 5U) {
+                    (void)usleep(5000);
+                    target = find_client_for_name_retained(destination);
                 }
             }
-            int queued = target &&
-                queue_route(context, target, frame, frame_length, serial,
-                            received_fds, received_fd_count);
-            dbus_close_fds(received_fds, &received_fd_count);
-            if (!queued) {
-                if (!target) {
-                    sent = send_error_return(
-                        client, serial,
-                        "org.freedesktop.DBus.Error.ServiceUnknown",
-                        "The requested D-Bus destination has no registered owner");
-                    if (dbus_trace_enabled())
-                        fprintf(stderr,
-                                "[dbus] unknown destination '%s' error reply sent=%d\n",
-                                destination, sent);
-                    if (sent) continue;
-                }
+            if (!target) {
+                dbus_close_fds(received_fds, &received_fd_count);
+                sent = send_error_return(
+                    client, serial,
+                    "org.freedesktop.DBus.Error.ServiceUnknown",
+                    "The requested D-Bus destination has no registered owner");
+                if (dbus_trace_enabled())
+                    fprintf(stderr,
+                            "[dbus] unknown destination '%s' error reply sent=%d\n",
+                            destination, sent);
+                if (sent) continue;
                 return 0;
+            }
+            unsigned char stamped[AKAOS_DBUS_MAX_FRAME];
+            size_t stamped_len = 0;
+            int delivered = 0;
+            int expects_reply = (frame[2] & 0x01U) == 0U;
+            if (stamp_sender_frame(frame, frame_length, unique, stamped,
+                                   sizeof(stamped), &stamped_len)) {
+                if (expects_reply)
+                    record_route(unique, target->unique, serial);
+                delivered = send_client_bytes_with_fds(
+                    target, stamped, stamped_len, received_fds,
+                    received_fd_count);
+                if (!delivered && expects_reply)
+                    clear_route(target->unique, serial);
+            }
+            client_release(target);
+            dbus_close_fds(received_fds, &received_fd_count);
+            if (!delivered && expects_reply) {
+                (void)send_error_return(
+                    client, serial,
+                    "org.freedesktop.DBus.Error.Disconnected",
+                    "The destination disconnected before receiving the message");
             }
             continue;
         }
@@ -2395,26 +2495,17 @@ static int handle_binary_client(struct dbus_client_context *context) {
             }
         } else if (strcmp(member, "UpdateActivationEnvironment") == 0) {
             if (strcmp(signature, "a{ss}") != 0) {
-                fprintf(stderr,
-                        "[dbus] UpdateActivationEnvironment signature '%s'\n",
-                        signature);
                 sent = send_error_return(
                     client, serial, "org.freedesktop.DBus.Error.InvalidArgs",
                     "UpdateActivationEnvironment requires a string dictionary");
             } else {
                 int valid = body_string_dictionary(body, body_size);
-                fprintf(stderr,
-                        "[dbus] UpdateActivationEnvironment bytes=%zu valid=%d\n",
-                        body_size, valid);
                 sent = valid
                     ? send_method_return(client, serial, NULL, NULL, 0)
                     : send_error_return(
                         client, serial,
                         "org.freedesktop.DBus.Error.InvalidArgs",
                         "invalid activation environment dictionary");
-                if (!sent)
-                    fprintf(stderr,
-                            "[dbus] UpdateActivationEnvironment reply failed\n");
             }
         } else if (strcmp(member, "ReloadConfig") == 0 &&
                    signature[0] == '\0') {
@@ -2449,6 +2540,8 @@ static struct dbus_client_context *register_binary_client(
     }
     if (client) {
         client->used = 1;
+        client->closing = 0;
+        client->refcount = 1;
         client->fd = fd;
         client->peer_credentials = *peer_credentials;
         (void)snprintf(client->unique, sizeof(client->unique), ":1.%u",
@@ -2466,6 +2559,11 @@ static void *binary_client_worker(void *argument) {
     if (dbus_trace_enabled())
         fprintf(stderr, "[dbus] standard client worker ended (result=%d)\n",
                 result);
+    pthread_mutex_lock(&dbus_state_lock);
+    client->closing = 1;
+    int fd = client->fd;
+    pthread_mutex_unlock(&dbus_state_lock);
+    if (fd >= 0) (void)shutdown(fd, SHUT_RDWR);
     fail_routes_for_client(client);
     release_connection_names(client->unique);
     release_connection_matches(client->unique);
@@ -2478,20 +2576,8 @@ static void *binary_client_worker(void *argument) {
         }
     }
     pthread_mutex_unlock(&dbus_activation_lock);
-    close(client->fd);
-    pthread_mutex_lock(&dbus_state_lock);
-    client->used = 0;
-    client->fd = -1;
-    client->unique[0] = '\0';
-    memset(&client->peer_credentials, 0, sizeof(client->peer_credentials));
-    pthread_mutex_unlock(&dbus_state_lock);
+    client_release(client);
     return 0;
-}
-
-static void daemon_backoff(void) {
-    /* Keep the resident service out of the shell's input path while allowing
-     * the kernel to schedule the login shell and other user processes. */
-    for (unsigned count = 0; count < 4U; ++count) (void)sched_yield();
 }
 
 static void handle_client(int client, int unix_transport) {
@@ -2531,22 +2617,14 @@ static void handle_client(int client, int unix_transport) {
         if (authenticated) {
             struct dbus_client_context *context = register_binary_client(
                 client, &peer_credentials);
-            if (!context || pthread_create(&context->thread, NULL,
-                                           binary_client_worker, context) != 0) {
+            if (!context) {
                 if (dbus_trace_enabled())
-                    fprintf(stderr, "[dbus] standard client worker creation failed\n");
-                if (context) {
-                    pthread_mutex_lock(&dbus_state_lock);
-                    context->used = 0;
-                    context->fd = -1;
-                    memset(&context->peer_credentials, 0,
-                           sizeof(context->peer_credentials));
-                    pthread_mutex_unlock(&dbus_state_lock);
-                }
+                    fprintf(stderr, "[dbus] standard client registration failed\n");
                 close(client);
                 return;
             }
-            (void)pthread_detach(context->thread);
+            context->thread = pthread_self();
+            (void)binary_client_worker(context);
             return;
         }
     } else if (count > 0) {
@@ -2576,19 +2654,53 @@ static void handle_client(int client, int unix_transport) {
     close(client);
 }
 
+struct dbus_accept_args {
+    int client;
+    int unix_transport;
+};
+
+static void *accept_client_worker(void *argument) {
+    struct dbus_accept_args *args = argument;
+    if (!args) return NULL;
+    int client = args->client;
+    int unix_transport = args->unix_transport;
+    free(args);
+    handle_client(client, unix_transport);
+    return NULL;
+}
+
+static void dispatch_accepted_client(int client, int unix_transport) {
+    struct dbus_accept_args *args = malloc(sizeof(*args));
+    if (!args) {
+        close(client);
+        return;
+    }
+    args->client = client;
+    args->unix_transport = unix_transport;
+    pthread_t worker = 0;
+    if (pthread_create(&worker, NULL, accept_client_worker, args) != 0) {
+        free(args);
+        close(client);
+        return;
+    }
+    (void)pthread_detach(worker);
+}
+
 static void *unix_accept_worker(void *argument) {
     int listener = argument ? *(const int *)argument : -1;
     if (listener < 0) return NULL;
     for (;;) {
-        int client = accept(listener, NULL, NULL);
-        if (client < 0) {
-            if (errno == EINTR || errno == EAGAIN) {
-                daemon_backoff();
-                continue;
-            }
+        struct pollfd pfd = {listener, POLLIN, 0};
+        if (poll(&pfd, 1, -1) < 0) {
+            if (errno == EINTR) continue;
             return NULL;
         }
-        handle_client(client, 1);
+        int client = accept(listener, NULL, NULL);
+        if (client < 0) {
+            if (errno == EINTR || errno == EAGAIN) continue;
+            return NULL;
+        }
+        dispatch_accepted_client(client, 1);
     }
 }
 
@@ -2608,6 +2720,13 @@ int main(int argc, char **argv) {
             usage();
             return 2;
         }
+    }
+
+    dbus_routes = (struct dbus_pending_route *)calloc(
+        AKAOS_DBUS_MAX_PENDING, sizeof(*dbus_routes));
+    if (!dbus_routes) {
+        fprintf(stderr, "dbus-daemon: route table allocation failed\n");
+        return 1;
     }
 
     dbus_session_bus = session;
@@ -2632,7 +2751,7 @@ int main(int argc, char **argv) {
     address.sin_port = htons((uint16_t)(session ? AKAOS_DBUS_PORT : AKAOS_DBUS_PORT + 1U));
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (bind(listener, (const struct sockaddr *)&address, sizeof(address)) < 0 ||
-        listen(listener, 8) < 0) {
+        listen(listener, 64) < 0) {
         fprintf(stderr, "dbus-daemon: bind/listen failed (errno=%d)\n", errno);
         close(listener);
         return 1;
@@ -2669,15 +2788,17 @@ int main(int argc, char **argv) {
     (void)pthread_detach(unix_accept_thread);
 
     for (;;) {
-        int client = accept(listener, NULL, NULL);
-        if (client < 0) {
-            if (errno == EINTR || errno == EAGAIN) {
-                daemon_backoff();
-                continue;
-            }
+        struct pollfd pfd = {listener, POLLIN, 0};
+        if (poll(&pfd, 1, -1) < 0) {
+            if (errno == EINTR) continue;
             break;
         }
-        handle_client(client, 0);
+        int client = accept(listener, NULL, NULL);
+        if (client < 0) {
+            if (errno == EINTR || errno == EAGAIN) continue;
+            break;
+        }
+        dispatch_accepted_client(client, 0);
     }
     close(listener);
     close(unix_listener);

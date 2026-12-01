@@ -457,7 +457,21 @@ int64_t xscore_framebuffer_write(uint64_t offset, const void *buffer,
     volatile uint8_t *destination =
         (volatile uint8_t *)(void *)g_boot_canvas.pixels + offset;
     const uint8_t *source = buffer;
-    for (uint64_t index = 0; index < length; ++index) {
+    uint64_t index = 0;
+    if ((((uintptr_t)destination | (uintptr_t)source) & 7U) == 0U) {
+        volatile uint64_t *d64 = (volatile uint64_t *)(void *)destination;
+        const uint64_t *s64 = (const uint64_t *)(const void *)source;
+        uint64_t qwords = length >> 3;
+        for (uint64_t q = 0; q < qwords; ++q) d64[q] = s64[q];
+        index = qwords << 3;
+    } else if ((((uintptr_t)destination | (uintptr_t)source) & 3U) == 0U) {
+        volatile uint32_t *d32 = (volatile uint32_t *)(void *)destination;
+        const uint32_t *s32 = (const uint32_t *)(const void *)source;
+        uint64_t dwords = length >> 2;
+        for (uint64_t d = 0; d < dwords; ++d) d32[d] = s32[d];
+        index = dwords << 2;
+    }
+    for (; index < length; ++index) {
         destination[index] = source[index];
     }
     return (int64_t)length;

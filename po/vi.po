@@ -1,0 +1,127 @@
+# Vietnamese translation for Onyx.
+# This file is distributed under the same license as Onyx.
+msgid ""
+msgstr ""
+"Project-Id-Version: Onyx\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-11-25 00:00+0000\n"
+"PO-Revision-Date: 2026-11-25 00:00+0000\n"
+"Last-Translator: Onyx contributors\n"
+"Language-Team: Vietnamese\n"
+"Language: vi\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Onyx"
+msgstr "Onyx"
+
+msgid "akaOS"
+msgstr "akaOS"
+
+msgid "Terminal"
+msgstr "Terminal"
+
+msgid "Files"
+msgstr "Tệp"
+
+msgid "Settings"
+msgstr "Cài đặt"
+
+msgid "Text Editor"
+msgstr "Trình soạn thảo văn bản"
+
+msgid "Calculator"
+msgstr "Máy tính"
+
+msgid "Calendar"
+msgstr "Lịch"
+
+msgid "System Monitor"
+msgstr "Trình giám sát hệ thống"
+
+msgid "Video Player"
+msgstr "Trình phát video"
+
+msgid "Preview"
+msgstr "Xem trước"
+
+msgid "Search"
+msgstr "Tìm kiếm"
+
+msgid "Open"
+msgstr "Mở"
+
+msgid "Save"
+msgstr "Lưu"
+
+msgid "Cancel"
+msgstr "Hủy"
+
+msgid "Apply"
+msgstr "Áp dụng"
+
+msgid "Back"
+msgstr "Quay lại"
+
+msgid "Close"
+msgstr "Đóng"
+
+msgid "Minimize"
+msgstr "Thu nhỏ"
+
+msgid "Maximize"
+msgstr "Phóng to"
+
+msgid "Lock Screen"
+msgstr "Khóa màn hình"
+
+msgid "Log Out"
+msgstr "Đăng xuất"
+
+msgid "Shut Down"
+msgstr "Tắt máy"
+
+msgid "Restart"
+msgstr "Khởi động lại"
+
+msgid "Sleep"
+msgstr "Ngủ"
+
+msgid "Display"
+msgstr "Hiển thị"
+
+msgid "Audio"
+msgstr "Âm thanh"
+
+msgid "Theme"
+msgstr "Chủ đề"
+
+msgid "Network"
+msgstr "Mạng"
+
+msgid "Language"
+msgstr "Ngôn ngữ"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "VPN"
+msgstr "VPN"
+
+msgid "PID"
+msgstr "PID"
+
+msgid "MiB"
+msgstr "MiB"
+
+msgid "Welcome, {name}!"
+msgstr "Chào mừng, {name}!"
+
+msgid "{n} process"
+msgid_plural "{n} processes"
+msgstr[0] "{n} tiến trình"

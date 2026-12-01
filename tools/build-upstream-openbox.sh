@@ -27,6 +27,7 @@ URL="https://deb.debian.org/debian/pool/main/o/openbox/openbox_3.6.1.orig.tar.gz
 WORKROOT="${AKAOS_OPENBOX_WORKROOT:-$HOME/.cache/akaos/openbox}"
 SRC_DIR="$WORKROOT/src"
 BUILD_ROOT="$WORKROOT/build"
+HARDENING_MARKER="$BUILD_ROOT/.akaos-userspace-hardening-v2"
 STAGE="$WORKROOT/stage"
 LOG_DIR="$WORKROOT/logs"
 STAGE_PREFIX="$STAGE/usr/local"
@@ -106,7 +107,7 @@ if [[ ! -f "$SOURCE_DIR/.akaos-extracted" ]]; then
 fi
 
 BUILD_DIR_PATH="$BUILD_ROOT/openbox-$VERSION"
-if [[ -f "$STAGE/usr/local/bin/openbox" ]] &&
+if [[ -f "$HARDENING_MARKER" && -f "$STAGE/usr/local/bin/openbox" ]] &&
    llvm-readelf -l "$STAGE/usr/local/bin/openbox" 2>/dev/null |
        grep -c "/lib/ld-akaos.so" >/dev/null; then
     echo "[openbox] already staged"
@@ -118,9 +119,9 @@ else
         cd "$BUILD_DIR_PATH" || exit 1
         env \
             CC="$CC_WRAPPER" \
-            CFLAGS="-Os -ffunction-sections -fdata-sections -O2 -g0 -fno-strict-aliasing" \
+            CFLAGS="-Os -O2 -g0 -fno-strict-aliasing -ffunction-sections -fdata-sections -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2" \
             CPPFLAGS="-I$GRAPHICS_SYSROOT/usr/local/include -I$GRAPHICS_SYSROOT/usr/local/include/freetype2" \
-            LDFLAGS="-Wl,--gc-sections -s -nostdlib -fuse-ld=lld -Wl,--allow-shlib-undefined -Wl,--as-needed -L$SHARED_LIB_DIR -L$GRAPHICS_SYSROOT/usr/local/lib -L$GRAPHICS_SYSROOT/usr/lib -L$BUILD_DIR -Wl,-l:libm.so.6 -Wl,-l:libc.so.6" \
+            LDFLAGS="-Wl,--gc-sections -Wl,-s -Wl,--strip-all -nostdlib -fuse-ld=lld -Wl,--allow-shlib-undefined -Wl,--as-needed -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -L$SHARED_LIB_DIR -L$GRAPHICS_SYSROOT/usr/local/lib -L$GRAPHICS_SYSROOT/usr/lib -L$BUILD_DIR -Wl,-l:libm.so.6 -Wl,-l:libc.so.6" \
             LIBS="" \
             PKG_CONFIG_LIBDIR="$GRAPHICS_SYSROOT/usr/local/lib/pkgconfig:$GRAPHICS_SYSROOT/usr/local/share/pkgconfig:$GRAPHICS_SYSROOT/usr/lib/pkgconfig" \
             PKG_CONFIG_SYSROOT_DIR="$GRAPHICS_SYSROOT" \
@@ -143,8 +144,9 @@ else
     # A shared library that carries the startup object keeps a reference to the
     # program entry point, which no loader can satisfy for a library.
     make -C "$BUILD_DIR_PATH" -j1 \
-        LDFLAGS="-Wl,--gc-sections -s -nostdlib -fuse-ld=lld -Wl,--allow-shlib-undefined -Wl,--as-needed -L$SHARED_LIB_DIR -L$GRAPHICS_SYSROOT/usr/local/lib -L$GRAPHICS_SYSROOT/usr/lib -L$BUILD_DIR -Wl,-l:libm.so.6 -Wl,-l:libc.so.6" \
-        openbox_openbox_LDFLAGS="-Wl,--gc-sections -s -export-dynamic -pie -Wl,--eh-frame-hdr -Wl,-z,max-page-size=0x1000 -Wl,--dynamic-linker,/lib/ld-akaos.so -Wl,-T,$ROOT_DIR/userspace/linker/user-dynamic.ld $BUILD_DIR/user-dynamic-crt0.o" \
+        LDFLAGS="-Wl,--gc-sections -Wl,-s -Wl,--strip-all -nostdlib -fuse-ld=lld -Wl,--allow-shlib-undefined -Wl,--as-needed -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -L$SHARED_LIB_DIR -L$GRAPHICS_SYSROOT/usr/local/lib -L$GRAPHICS_SYSROOT/usr/lib -L$BUILD_DIR -Wl,-l:libm.so.6 -Wl,-l:libc.so.6" \
+        openbox_openbox_CFLAGS="-Os -O2 -g0 -fno-strict-aliasing -ffunction-sections -fdata-sections -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2" \
+        openbox_openbox_LDFLAGS="-Wl,--gc-sections -Wl,-s -Wl,--strip-all -export-dynamic -pie -Wl,--eh-frame-hdr -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,-z,max-page-size=0x1000 -Wl,--dynamic-linker,/lib/ld-akaos.so -Wl,-T,$ROOT_DIR/userspace/linker/user-dynamic.ld $BUILD_DIR/user-dynamic-crt0.o" \
         >"$LOG_DIR/openbox-build.log" 2>&1 || {
         echo "[openbox] build failed" >&2
         tail -40 "$LOG_DIR/openbox-build.log" >&2
@@ -170,6 +172,7 @@ if ! llvm-readelf -l "$STAGE/usr/local/bin/openbox" 2>/dev/null |
     echo "[openbox] the window manager does not use the akaOS loader" >&2
     exit 1
 fi
+touch "$HARDENING_MARKER"
 
 # Publish into the graphics sysroot.
 mkdir -p "$GRAPHICS_SYSROOT/usr/local"

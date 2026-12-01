@@ -1,0 +1,181 @@
+--- a/absl/base/config.h
++++ b/absl/base/config.h
+@@ -354,9 +354,7 @@
+ // functions as defined in POSIX.1-2001.
+ #ifdef ABSL_HAVE_PTHREAD_GETSCHEDPARAM
+ #error ABSL_HAVE_PTHREAD_GETSCHEDPARAM cannot be directly set
+-#elif defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__) || \
+-    defined(_AIX) || defined(__ros__) || defined(__OpenBSD__) ||          \
+-    defined(__NetBSD__) || defined(__VXWORKS__)
++#elif (defined(__linux__) && !defined(__AKAOS__)) || defined(__APPLE__) || defined(__FreeBSD__) || defined(_AIX) || defined(__ros__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__VXWORKS__)
+ #define ABSL_HAVE_PTHREAD_GETSCHEDPARAM 1
+ #endif
+ 
+@@ -365,7 +363,7 @@
+ // Checks whether sched_getcpu is available.
+ #ifdef ABSL_HAVE_SCHED_GETCPU
+ #error ABSL_HAVE_SCHED_GETCPU cannot be directly set
+-#elif defined(__linux__)
++#elif defined(__linux__) && !defined(__AKAOS__)
+ #define ABSL_HAVE_SCHED_GETCPU 1
+ #endif
+ 
+--- a/absl/base/internal/sysinfo.cc
++++ b/absl/base/internal/sysinfo.cc
+@@ -45,7 +45,7 @@
+ #include <unistd.h>
+ #endif
+ 
+-#ifdef __linux__
++#if defined(__linux__) && !defined(__AKAOS__)
+ #include <sys/syscall.h>
+ #endif
+ 
+@@ -391,7 +391,7 @@
+ 
+ pid_t GetTID() { return pid_t{GetCurrentThreadId()}; }
+ 
+-#elif defined(__linux__)
++#elif defined(__linux__) && !defined(__AKAOS__)
+ #ifdef __ANDROID__
+ #if __ANDROID_API__ >= 21
+ #define ABSL_INTERNAL_HAVE_GETTID 1
+--- a/absl/base/internal/raw_logging.cc
++++ b/absl/base/internal/raw_logging.cc
+@@ -41,9 +41,7 @@
+ //
+ // This preprocessor token is also defined in raw_io.cc.  If you need to copy
+ // this, consider moving both to config.h instead.
+-#if defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__) ||     \
+-    defined(__hexagon__) || defined(__Fuchsia__) || defined(__OpenBSD__) || \
+-    defined(__EMSCRIPTEN__) || defined(__ASYLO__)
++#if defined(__linux__) || defined(__AKAOS__) || defined(__APPLE__) || defined(__FreeBSD__) || defined(__hexagon__) || defined(__Fuchsia__) || defined(__OpenBSD__) || defined(__EMSCRIPTEN__) || defined(__ASYLO__)
+ 
+ #include <unistd.h>
+ 
+@@ -56,7 +54,7 @@
+ // ABSL_HAVE_SYSCALL_WRITE is defined when the platform provides the syscall
+ //   syscall(SYS_write, /*int*/ fd, /*char* */ buf, /*size_t*/ len);
+ // for low level operations that want to avoid libc.
+-#if (defined(__linux__) || defined(__FreeBSD__)) && !defined(__ANDROID__)
++#if (defined(__linux__) || defined(__FreeBSD__)) && !defined(__ANDROID__) && !defined(__AKAOS__)
+ #include <sys/syscall.h>
+ #define ABSL_HAVE_SYSCALL_WRITE 1
+ #define ABSL_LOW_LEVEL_WRITE_SUPPORTED 1
+--- a/absl/base/internal/direct_mmap.h
++++ b/absl/base/internal/direct_mmap.h
+@@ -24,7 +24,7 @@
+ 
+ #include <sys/mman.h>
+ 
+-#ifdef __linux__
++#if defined(__linux__) && !defined(__AKAOS__)
+ 
+ #include <sys/types.h>
+ #ifdef __BIONIC__
+--- a/absl/base/internal/spinlock_wait.cc
++++ b/absl/base/internal/spinlock_wait.cc
+@@ -25,7 +25,7 @@
+ 
+ #if defined(_WIN32)
+ #include "absl/base/internal/spinlock_win32.inc"
+-#elif defined(__linux__)
++#elif defined(__linux__) && !defined(__AKAOS__)
+ #include "absl/base/internal/spinlock_linux.inc"
+ #elif defined(__akaros__)
+ #include "absl/base/internal/spinlock_akaros.inc"
+--- a/absl/synchronization/internal/futex.h
++++ b/absl/synchronization/internal/futex.h
+@@ -31,7 +31,7 @@
+ #include <unistd.h>
+ #endif
+ 
+-#ifdef __linux__
++#if defined(__linux__) && !defined(__AKAOS__)
+ #include <linux/futex.h>
+ #include <sys/syscall.h>
+ #endif
+@@ -42,7 +42,7 @@
+ // Bionic supports all the futex operations we need even when some of the futex
+ // definitions are missing.
+ #define ABSL_INTERNAL_HAVE_FUTEX
+-#elif defined(__linux__) && defined(FUTEX_CLOCK_REALTIME)
++#elif defined(__linux__) && !defined(__AKAOS__) && defined(FUTEX_CLOCK_REALTIME)
+ // FUTEX_CLOCK_REALTIME requires Linux >= 2.6.28.
+ #define ABSL_INTERNAL_HAVE_FUTEX
+ #endif
+--- a/absl/debugging/internal/address_is_readable.cc
++++ b/absl/debugging/internal/address_is_readable.cc
+@@ -21,7 +21,7 @@
+ 
+ #include "absl/base/config.h"
+ 
+-#if !defined(__linux__) || defined(__ANDROID__)
++#if !defined(__linux__) || defined(__ANDROID__) || defined(__AKAOS__)
+ 
+ namespace absl {
+ ABSL_NAMESPACE_BEGIN
+--- a/absl/debugging/internal/stacktrace_config.h
++++ b/absl/debugging/internal/stacktrace_config.h
+@@ -53,7 +53,7 @@
+   "absl/debugging/internal/stacktrace_generic-inl.inc"
+ #endif  // defined(ABSL_HAVE_THREAD_LOCAL)
+ 
+-#elif defined(__linux__) && !defined(__ANDROID__)
++#elif defined(__linux__) && !defined(__ANDROID__) && !defined(__AKAOS__)
+ 
+ #if defined(NO_FRAME_POINTER) && \
+     (defined(__i386__) || defined(__x86_64__) || defined(__aarch64__))
+--- a/absl/debugging/internal/examine_stack.cc
++++ b/absl/debugging/internal/examine_stack.cc
+@@ -39,7 +39,7 @@
+ #endif
+ #endif
+ 
+-#if defined(__linux__) || defined(__APPLE__)
++#if (defined(__linux__) && !defined(__AKAOS__)) || defined(__APPLE__)
+ #include <sys/ucontext.h>
+ #endif
+ 
+@@ -156,7 +156,7 @@
+ // unknown. vuc is a ucontext_t*. We use void* to avoid the use of
+ // ucontext_t on non-POSIX systems.
+ void* GetProgramCounter(void* const vuc) {
+-#ifdef __linux__
++#if defined(__linux__) && !defined(__AKAOS__)
+   if (vuc != nullptr) {
+     ucontext_t* context = reinterpret_cast<ucontext_t*>(vuc);
+ #if defined(__aarch64__)
+--- a/absl/debugging/failure_signal_handler.cc
++++ b/absl/debugging/failure_signal_handler.cc
+@@ -60,7 +60,7 @@
+ // Apple macOS has sigaltstack, but using it makes backtrace() unusable.
+ #if !(defined(TARGET_OS_OSX) && TARGET_OS_OSX) &&     \
+     !(defined(TARGET_OS_WATCH) && TARGET_OS_WATCH) && \
+-    !(defined(TARGET_OS_TV) && TARGET_OS_TV) && !defined(__QNX__)
++    !(defined(TARGET_OS_TV) && TARGET_OS_TV) && !defined(__QNX__) && !defined(__AKAOS__)
+ #define ABSL_HAVE_SIGALTSTACK
+ #endif
+ #endif
+--- a/absl/debugging/internal/stack_consumption.h
++++ b/absl/debugging/internal/stack_consumption.h
+@@ -24,7 +24,7 @@
+ // Use this feature test macro to detect its availability.
+ #ifdef ABSL_INTERNAL_HAVE_DEBUGGING_STACK_CONSUMPTION
+ #error ABSL_INTERNAL_HAVE_DEBUGGING_STACK_CONSUMPTION cannot be set directly
+-#elif !defined(__APPLE__) && !defined(_WIN32) && !defined(__Fuchsia__) && \
++#elif !defined(__APPLE__) && !defined(_WIN32) && !defined(__Fuchsia__) && !defined(__AKAOS__) && \
+     (defined(__i386__) || defined(__x86_64__) || defined(__ppc__) || \
+      defined(__aarch64__) || defined(__riscv))
+ #define ABSL_INTERNAL_HAVE_DEBUGGING_STACK_CONSUMPTION 1
+--- a/absl/random/internal/nanobenchmark.cc
++++ b/absl/random/internal/nanobenchmark.cc
+@@ -41,7 +41,7 @@
+ #elif defined(__ANDROID__)
+ #define ABSL_OS_ANDROID
+ 
+-#elif defined(__linux__)
++#elif defined(__linux__) && !defined(__AKAOS__)
+ #define ABSL_OS_LINUX
+ #include <sched.h>        // NOLINT
+ #include <sys/syscall.h>  // NOLINT

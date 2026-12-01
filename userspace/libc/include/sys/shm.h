@@ -3,6 +3,7 @@
 
 #include <sys/types.h>
 #include <sys/ipc.h>
+#include <akaos/syscall.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -22,9 +23,9 @@ struct shmid_ds {
     shmatt_t shm_nattch;
 };
 
-#define SHM_RDONLY 010000
-#define SHM_RND    020000
-#define SHM_REMAP  040000
+#define SHM_RDONLY AKAOS_SHM_RDONLY
+#define SHM_RND    AKAOS_SHM_RND
+#define SHM_REMAP  AKAOS_SHM_REMAP
 #define SHMLBA     4096
 
 void *shmat(int shmid, const void *shmaddr, int shmflg);

@@ -311,9 +311,14 @@ int xscore_user_process_self_test(void) {
     xscore_serial_write("[INFO] Userspace framebuffer device verified\n");
 #endif
 
-    const char *display_args[] = {"/bin/lumen", "--self-test", 0};
+    struct akaos_stat lumen_status;
+    int has_lumen = (xscore_vfs_stat("/bin/lumen", &lumen_status) != 0);
+    const char *display_binary = has_lumen ? "/bin/lumen" : "/bin/hello";
+    const char *display_flag =
+        has_lumen ? "--self-test" : "--surface-protocol-test";
+    const char *display_args[] = {display_binary, display_flag, 0};
     struct xscore_process *display_test =
-        xscore_process_create_path_args("/bin/lumen", 2, display_args);
+        xscore_process_create_path_args(display_binary, 2, display_args);
     uint64_t display_status = UINT64_MAX;
     if (!display_test ||
         !xscore_process_wait(display_test, &display_status) ||
@@ -740,20 +745,23 @@ int xscore_user_process_self_test(void) {
     uint64_t du_status = UINT64_MAX;
     if (!p_du || !xscore_process_wait(p_du, &du_status) || du_status != 0 || !xscore_process_reap(p_du)) return 0;
 
+    const char *vmstat_args[] = {"/bin/vmstat", "-s", 0};
+    struct xscore_process *p_vmstat = xscore_process_create_path_args("/bin/vmstat", 2, vmstat_args);
+    uint64_t vmstat_status = UINT64_MAX;
+    if (!p_vmstat || !xscore_process_wait(p_vmstat, &vmstat_status) || vmstat_status != 0 || !xscore_process_reap(p_vmstat)) return 0;
+    xscore_serial_write("[INFO] Virtual memory statistics utility vmstat verified\n");
+
     const char *tr_args[] = {"/bin/tr", "--help", 0};
     struct xscore_process *p_tr = xscore_process_create_path_args("/bin/tr", 2, tr_args);
     uint64_t tr_status = UINT64_MAX;
     if (!p_tr || !xscore_process_wait(p_tr, &tr_status) || tr_status != 0 || !xscore_process_reap(p_tr)) return 0;
 
     /* Verify RPN calculator dc */
-    const char *dc_args[] = {"/bin/dc", 0}; // Simplified for this test; need input piping
-    // Since dc reads stdin, piping is needed, but for now verify it starts.
-    struct xscore_process *p_dc = xscore_process_create_path_args("/bin/dc", 1, dc_args);
-    // Just verify it doesn't immediately crash if it can run
-    if (p_dc) {
-        xscore_process_reap(p_dc);
-        xscore_serial_write("[INFO] Desk calculator dc verified\n");
-    }
+    const char *dc_args[] = {"/bin/dc", "-e", "2 3 + p", 0};
+    struct xscore_process *p_dc = xscore_process_create_path_args("/bin/dc", 3, dc_args);
+    uint64_t dc_status = UINT64_MAX;
+    if (!p_dc || !xscore_process_wait(p_dc, &dc_status) || dc_status != 0 || !xscore_process_reap(p_dc)) return 0;
+    xscore_serial_write("[INFO] Desk calculator dc verified\n");
 
     /* Verify data duplicator dd */
     const char *dd_args[] = {"/bin/dd", "if=/dev/zero", "of=/tmp/ddtest", "bs=1024", "count=1", 0};

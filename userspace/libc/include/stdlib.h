@@ -40,14 +40,20 @@ void *malloc(size_t size);
 void free(void *ptr);
 void qsort(void *base, size_t nmemb, size_t size,
            int (*compare)(const void *, const void *));
+void qsort_s(void *base, size_t nmemb, size_t size,
+             int (*compare)(const void *, const void *, void *), void *arg);
+void qsort_r(void *base, size_t nmemb, size_t size,
+             int (*compare)(const void *, const void *, void *), void *arg);
 void *bsearch(const void *key, const void *base, size_t nmemb, size_t size,
               int (*compare)(const void *, const void *));
 char *realpath(const char *path, char *resolved_path);
 void *calloc(size_t nmemb, size_t size);
 void *realloc(void *ptr, size_t size);
+void *reallocarray(void *ptr, size_t nmemb, size_t size);
 void *aligned_alloc(size_t alignment, size_t size);
 int posix_memalign(void **memptr, size_t alignment, size_t size);
 int mkstemp(char *template_path);
+int mkostemp(char *template_path, int flags);
 char *mkdtemp(char *template_path);
 
 int atoi(const char *nptr);
@@ -79,6 +85,7 @@ div_t div(int numerator, int denominator);
 ldiv_t ldiv(long numerator, long denominator);
 lldiv_t lldiv(long long numerator, long long denominator);
 char *getenv(const char *name);
+char *secure_getenv(const char *name);
 int setenv(const char *name, const char *value, int overwrite);
 int unsetenv(const char *name);
 int putenv(char *string);
@@ -108,6 +115,10 @@ size_t wcstombs(char *multibyte, const wchar_t *wide, size_t count);
 
 #ifdef __cplusplus
 }
+#endif
+
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || !defined(__STRICT_ANSI__)
+#include <alloca.h>
 #endif
 
 #ifndef MB_CUR_MAX

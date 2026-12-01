@@ -1,0 +1,220 @@
+diff --git a/include/EGL/eglplatform.h b/include/EGL/eglplatform.h
+--- a/include/EGL/eglplatform.h
++++ b/include/EGL/eglplatform.h
+@@ -119,7 +119,7 @@
+ typedef Pixmap   EGLNativePixmapType;
+ typedef Window   EGLNativeWindowType;
+ 
+-#elif defined(__unix__)
++#elif defined(__unix__) || defined(__AKAOS__)
+ 
+ typedef void             *EGLNativeDisplayType;
+ typedef khronos_uintptr_t EGLNativePixmapType;
+diff --git a/src/egl/meson.build b/src/egl/meson.build
+--- a/src/egl/meson.build
++++ b/src/egl/meson.build
+@@ -168,7 +168,8 @@
+ if not with_glvnd
+   egl_lib_name = 'EGL' + get_option('egl-lib-suffix')
+   egl_lib_version = '1.0.0'
+-  egl_lib_soversion = host_machine.system() == 'windows' ? '' : '1'
++  # akaOS installs the EGL vendor library under the libEGL.so.2 ABI name.
++  egl_lib_soversion = host_machine.system() == 'windows' ? '' : '2'
+ else
+   egl_lib_name = 'EGL_@0@'.format(glvnd_vendor_name)
+   egl_lib_version = '0.0.0'
+diff --git a/src/util/u_thread.c b/src/util/u_thread.c
+--- a/src/util/u_thread.c
++++ b/src/util/u_thread.c
+@@ -37,7 +37,11 @@
+ int
+ util_get_current_cpu(void)
+ {
+-#if DETECT_OS_LINUX && !DETECT_OS_ANDROID
++#if defined(__AKAOS__)
++   /* akaOS does not expose Linux sched_getcpu(3). */
++   return -1;
++
++#elif DETECT_OS_LINUX && !DETECT_OS_ANDROID
+    return sched_getcpu();
+ 
+ #elif defined(_WIN32) && !defined(HAVE_PTHREAD)
+@@ -75,7 +79,11 @@
+ void u_thread_setname( const char *name )
+ {
+ #if defined(HAVE_PTHREAD)
+-#if DETECT_OS_LINUX || DETECT_OS_CYGWIN || DETECT_OS_SOLARIS || defined(__GLIBC__) || DETECT_OS_MANAGARM || DETECT_OS_FUCHSIA
++#if defined(__AKAOS__)
++   /* Thread naming is optional and is not part of the akaOS pthread ABI. */
++   (void)name;
++
++#elif DETECT_OS_LINUX || DETECT_OS_CYGWIN || DETECT_OS_SOLARIS || defined(__GLIBC__) || DETECT_OS_MANAGARM || DETECT_OS_FUCHSIA
+    int ret = pthread_setname_np(pthread_self(), name);
+    if (ret == ERANGE) {
+       char buf[16];
+@@ -155,12 +163,22 @@
+ util_thread_get_time_nano(thrd_t thread)
+ {
+ #if defined(HAVE_PTHREAD) && !defined(__APPLE__) && !defined(__HAIKU__) && !defined(__managarm__)
++#if defined(__AKAOS__)
++   struct timespec ts;
++
++   /* pthread_getcpuclockid(3) is unavailable; monotonic time is sufficient. */
++   if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
++      return 0;
++   return (int64_t)ts.tv_sec * 1000000000 + (int64_t)ts.tv_nsec;
++
++#else
+    struct timespec ts;
+    clockid_t cid;
+ 
+    pthread_getcpuclockid(thread, &cid);
+    clock_gettime(cid, &ts);
+    return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
++#endif
+ #elif defined(_WIN32)
+    union {
+       FILETIME time;
+diff --git a/src/util/u_queue.c b/src/util/u_queue.c
+--- a/src/util/u_queue.c
++++ b/src/util/u_queue.c
+@@ -37,6 +37,8 @@
+ #if defined(__linux__)
+ #include <sys/time.h>
+ #include <sys/resource.h>
++#endif
++#if defined(__linux__) && !defined(__AKAOS__)
+ #include <sys/syscall.h>
+ #endif
+ 
+@@ -251,7 +253,7 @@
+                                        util_get_cpu_caps()->num_cpu_mask_bits);
+    }
+ 
+-#if defined(__linux__)
++#if defined(__linux__) && !defined(__AKAOS__)
+    if (queue->flags & UTIL_QUEUE_INIT_USE_MINIMUM_PRIORITY) {
+       /* The nice() function can only set a maximum of 19. */
+       setpriority(PRIO_PROCESS, syscall(SYS_gettid), 19);
+@@ -331,7 +333,7 @@
+    }
+ 
+    if (queue->flags & UTIL_QUEUE_INIT_USE_MINIMUM_PRIORITY) {
+-#if defined(__linux__) && defined(SCHED_BATCH)
++#if defined(__linux__) && !defined(__AKAOS__) && defined(SCHED_BATCH)
+       struct sched_param sched_param = {0};
+ 
+       /* The nice() function can only set a maximum of 19.
+diff --git a/src/util/meson.build b/src/util/meson.build
+--- a/src/util/meson.build
++++ b/src/util/meson.build
+@@ -75,7 +75,6 @@
+   'os_time.c',
+   'os_time.h',
+   'os_file.c',
+-  'os_file_notify.c',
+   'os_memory_fd.c',
+   'os_misc.c',
+   'os_misc.h',
+diff --git a/src/util/u_cpu_detect.c b/src/util/u_cpu_detect.c
+--- a/src/util/u_cpu_detect.c
++++ b/src/util/u_cpu_detect.c
+@@ -67,7 +67,9 @@
+ #endif
+ 
+ #if DETECT_OS_LINUX
++#if !defined(__AKAOS__)
+ #include <sys/auxv.h>
++#endif
+ #include <signal.h>
+ #include <fcntl.h>
+ #include <elf.h>
+@@ -708,7 +710,7 @@
+       available_cpus = MAX2(1, system_info.dwNumberOfProcessors);
+    }
+ #elif DETECT_OS_POSIX
+-#  if defined(HAS_SCHED_GETAFFINITY)
++#  if defined(HAS_SCHED_GETAFFINITY) && !defined(__AKAOS__)
+    {
+       /* sched_setaffinity() can be used to further restrict the number of
+        * CPUs on which the process can run.  Use sched_getaffinity() to
+diff --git a/src/gallium/drivers/softpipe/sp_context.c b/src/gallium/drivers/softpipe/sp_context.c
+--- a/src/gallium/drivers/softpipe/sp_context.c
++++ b/src/gallium/drivers/softpipe/sp_context.c
+@@ -185,7 +185,7 @@
+ {
+    struct softpipe_screen *sp_screen = softpipe_screen(screen);
+    struct softpipe_context *softpipe = CALLOC_STRUCT(softpipe_context);
+-   uint i, sh;
++   uint i;
+ 
+    util_init_math();
+ 
+@@ -238,14 +238,7 @@
+       softpipe->cbuf_cache[i] = sp_create_tile_cache( &softpipe->pipe );
+    softpipe->zsbuf_cache = sp_create_tile_cache( &softpipe->pipe );
+ 
+-   /* Allocate texture caches */
+-   for (sh = 0; sh < ARRAY_SIZE(softpipe->tex_cache); sh++) {
+-      for (i = 0; i < ARRAY_SIZE(softpipe->tex_cache[0]); i++) {
+-         softpipe->tex_cache[sh][i] = sp_create_tex_tile_cache(&softpipe->pipe);
+-         if (!softpipe->tex_cache[sh][i])
+-            goto fail;
+-      }
+-   }
++   /* Texture tile caches are allocated lazily on sampler-view bind. */
+ 
+    softpipe->fs_machine = tgsi_exec_machine_create(PIPE_SHADER_FRAGMENT);
+ 
+diff --git a/src/gallium/drivers/softpipe/sp_flush.c b/src/gallium/drivers/softpipe/sp_flush.c
+--- a/src/gallium/drivers/softpipe/sp_flush.c
++++ b/src/gallium/drivers/softpipe/sp_flush.c
+@@ -58,7 +58,8 @@
+ 
+       for (sh = 0; sh < ARRAY_SIZE(softpipe->tex_cache); sh++) {
+          for (i = 0; i < softpipe->num_sampler_views[sh]; i++) {
+-            sp_flush_tex_tile_cache(softpipe->tex_cache[sh][i]);
++            if (softpipe->tex_cache[sh][i])
++               sp_flush_tex_tile_cache(softpipe->tex_cache[sh][i]);
+          }
+       }
+    }
+@@ -176,7 +177,8 @@
+ 
+    for (sh = 0; sh < ARRAY_SIZE(softpipe->tex_cache); sh++) {
+       for (i = 0; i < softpipe->num_sampler_views[sh]; i++) {
+-         sp_flush_tex_tile_cache(softpipe->tex_cache[sh][i]);
++         if (softpipe->tex_cache[sh][i])
++            sp_flush_tex_tile_cache(softpipe->tex_cache[sh][i]);
+       }
+    }
+ 
+diff --git a/src/gallium/drivers/softpipe/sp_state_sampler.c b/src/gallium/drivers/softpipe/sp_state_sampler.c
+--- a/src/gallium/drivers/softpipe/sp_state_sampler.c
++++ b/src/gallium/drivers/softpipe/sp_state_sampler.c
+@@ -119,8 +119,11 @@
+       struct pipe_sampler_view **pview = &softpipe->sampler_views[shader][start + i];
+ 
+       pipe_sampler_view_reference(pview, views[i]);
+-      sp_tex_tile_cache_set_sampler_view(softpipe->tex_cache[shader][start + i],
+-                                         views[i]);
++      if (views[i] && !softpipe->tex_cache[shader][start + i])
++         softpipe->tex_cache[shader][start + i] = sp_create_tex_tile_cache(&softpipe->pipe);
++      if (softpipe->tex_cache[shader][start + i])
++         sp_tex_tile_cache_set_sampler_view(softpipe->tex_cache[shader][start + i],
++                                            views[i]);
+       /*
+        * We don't really have variants, however some bits are different per shader,
+        * so just copy?
+@@ -139,8 +142,9 @@
+    for (; i < num + unbind_num_trailing_slots; i++) {
+       struct pipe_sampler_view **pview = &softpipe->sampler_views[shader][start + i];
+       pipe_sampler_view_reference(pview, NULL);
+-      sp_tex_tile_cache_set_sampler_view(softpipe->tex_cache[shader][start + i],
+-                                         NULL);
++      if (softpipe->tex_cache[shader][start + i])
++         sp_tex_tile_cache_set_sampler_view(softpipe->tex_cache[shader][start + i],
++                                            NULL);
+    }
+ 
+ 

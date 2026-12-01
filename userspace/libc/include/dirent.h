@@ -16,6 +16,10 @@
 #define DT_REG 8
 #define DT_LNK 10
 #define DT_SOCK 12
+#ifndef IFTODT
+#define IFTODT(mode) (((mode) & 0170000) >> 12)
+#define DTTOIF(dirtype) ((dirtype) << 12)
+#endif
 
 struct dirent {
     ino_t d_ino;
@@ -24,6 +28,12 @@ struct dirent {
     unsigned char d_type;
     char d_name[NAME_MAX + 1];
 };
+
+#if defined(_LARGEFILE64_SOURCE) || defined(_GNU_SOURCE)
+#ifndef dirent64
+#define dirent64 dirent
+#endif
+#endif
 
 typedef struct __akaos_DIR DIR;
 

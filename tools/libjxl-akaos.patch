@@ -1,0 +1,86 @@
+diff --git a/lib/CMakeLists.txt b/lib/CMakeLists.txt
+--- a/lib/CMakeLists.txt
++++ b/lib/CMakeLists.txt
+@@ -151,10 +151,14 @@ endif
+ include(CheckCXXSymbolExists)
+ set(PKGCONFIG_CXX_LIB "")
+ check_cxx_symbol_exists(__GLIBCXX__ iostream LIBSTDCXX)
+ check_cxx_symbol_exists(_LIBCPP_VERSION iostream LIBCXX)
+-if(LIBSTDCXX)
++if(AKAOS_CROSS_BUILD)
++  # akaOS provides LLVM's C++ runtime with versioned SONAMEs and no libc++.so
++  # development symlink.  Never let pkg-config select Ubuntu's libstdc++.
++  set(PKGCONFIG_CXX_LIB "-l:libc++.so.1 -l:libc++abi.so.1 -l:libunwind.so.1")
++elseif(LIBSTDCXX)
+   set(PKGCONFIG_CXX_LIB "-lstdc++")
+ elseif(LIBCXX)
+   set(PKGCONFIG_CXX_LIB "-lc++")
+ endif()
+ 
+diff --git a/lib/threads/libjxl_threads.pc.in b/lib/threads/libjxl_threads.pc.in
+--- a/lib/threads/libjxl_threads.pc.in
++++ b/lib/threads/libjxl_threads.pc.in
+@@ -8,6 +8,6 @@
+ Version: @JPEGXL_LIBRARY_VERSION@
+ @JPEGXL_REQUIRES_TYPE@: @JPEGXL_THREADS_LIBRARY_REQUIRES@
+ Libs: -L${libdir} -ljxl_threads
+-Libs.private: -lm
++Libs.private: -lm @PKGCONFIG_CXX_LIB@
+ Cflags: -I${includedir}
+ Cflags.private: -DJXL_THREADS_STATIC_DEFINE
+
+diff --git a/third_party/brotli/CMakeLists.txt b/third_party/brotli/CMakeLists.txt
+index 9e4cf40..a787cec 100644
+--- a/third_party/brotli/CMakeLists.txt
++++ b/third_party/brotli/CMakeLists.txt
+@@ -20,12 +20,17 @@ else()
+ endif()
+ 
+ include(CheckCSourceCompiles)
++if(AKAOS_CROSS_BUILD)
++  # Static try-compiles succeed for an empty test, so do not probe Emscripten.
++  set(BROTLI_EMSCRIPTEN OFF)
++else()
+ check_c_source_compiles(
+   "#if defined(__EMSCRIPTEN__)
+    int main() {return 0;}
+    #endif"
+   BROTLI_EMSCRIPTEN
+ )
++endif()
+ if (BROTLI_EMSCRIPTEN)
+   message("-- Compiler is EMSCRIPTEN")
+ else()
+@@ -206,15 +211,19 @@ if(BROTLI_PARENT_DIRECTORY)
+ endif()
+ 
+ # Build the brotli executable
++if(NOT AKAOS_CROSS_BUILD)
+ add_executable(brotli ${BROTLI_CLI_C})
+ target_link_libraries(brotli ${BROTLI_LIBRARIES})
++endif()
+ 
+ # Installation
+ if(NOT BROTLI_BUNDLED_MODE)
++  if(NOT AKAOS_CROSS_BUILD)
+   install(
+     TARGETS brotli
+     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+   )
++  endif()
+ 
+   install(
+     TARGETS ${BROTLI_LIBRARIES_CORE}
+diff --git a/third_party/brotli/c/common/shared_dictionary.c b/third_party/brotli/c/common/shared_dictionary.c
+index 3ca40c0..7cb9569 100644
+--- a/third_party/brotli/c/common/shared_dictionary.c
++++ b/third_party/brotli/c/common/shared_dictionary.c
+@@ -8,7 +8,7 @@
+ 
+ #include <brotli/shared_dictionary.h>
+ 
+-#include <memory.h>
++#include <string.h>
+ #include <stdlib.h>  /* malloc, free */
+ #include <stdio.h>
+ 

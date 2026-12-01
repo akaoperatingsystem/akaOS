@@ -54,7 +54,7 @@ for source in "${USER_LIBC_SOURCES[@]}"; do
     fi
     clang --target=aarch64-unknown-none-elf \
         -std=c17 -Os -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -ffunction-sections -fdata-sections \
         -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
          "${source_extra_flags[@]}" \
@@ -66,12 +66,12 @@ done
 llvm-ar rcs "$BUILD_DIR/libc.a" "${USER_LIBC_OBJECTS[@]}"
 
 clang --target=aarch64-unknown-none-elf \
-    -ffreestanding -fpie \
+    -ffreestanding -fstack-protector-strong -fPIE \
     -c "$ROOT_DIR/userspace/libc/crt/aarch64/crt0.S" \
     -o "$BUILD_DIR/user-crt0.o"
 
 clang --target=aarch64-unknown-none-elf \
-    -ffreestanding -fpie \
+    -ffreestanding -fstack-protector-strong -fPIE \
     -c "$ROOT_DIR/userspace/libc/crt/aarch64/crt0.S" \
     -o "$BUILD_DIR/user-dynamic-crt0.o"
 
@@ -89,10 +89,23 @@ build_xserver() {
     local objects=()
     for unit in main client window events draw resource input setup xcore; do
         local object="$BUILD_DIR/user-$name-$unit.o"
-        clang --target=aarch64-unknown-none-elf             -std=c17 -Os -Wall -Wextra -Werror             -ffreestanding -fno-builtin -fno-stack-protector -fpie             -ffunction-sections -fdata-sections             -DXSCORE_BUILD_TIMESTAMP=""$BUILD_TIMESTAMP""                          -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/build/generated" -I"$source_dir/include"             -c "$source_dir/$unit.c" -o "$object"
+        clang --target=aarch64-unknown-none-elf \
+            -std=c17 -Os -Wall -Wextra -Werror \
+            -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
+            -ffunction-sections -fdata-sections \
+            -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
+             \
+            -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/build/generated" -I"$source_dir/include" \
+            -c "$source_dir/$unit.c" -o "$object"
         objects+=("$object")
     done
-    ld.lld -m aarch64elf -nostdlib -pie -static --gc-sections -s -z max-page-size=0x1000         -T "$ROOT_DIR/userspace/linker/user.ld"         "$BUILD_DIR/user-crt0.o" "${objects[@]}"         --whole-archive "$BUILD_DIR/libc-crt_init.o" --no-whole-archive         "$BUILD_DIR/libc.a"         "${COMPILER_BUILTINS[@]}"         -o "$BUILD_DIR/$output"
+    ld.lld -m aarch64elf -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
+        -T "$ROOT_DIR/userspace/linker/aarch64.ld" \
+        "$BUILD_DIR/user-crt0.o" "${objects[@]}" \
+        --whole-archive "$BUILD_DIR/libc-crt_init.o" --no-whole-archive \
+        "$BUILD_DIR/libc.a" \
+        "${COMPILER_BUILTINS[@]}" \
+        -o "$BUILD_DIR/$output"
 }
 
 build_bzip2() {
@@ -104,10 +117,23 @@ build_bzip2() {
     fi
     for unit in blocksort huffman crctable randtable compress decompress bzlib bzip2; do
         local object="$BUILD_DIR/bzip2-$unit.o"
-        clang --target=aarch64-unknown-none-elf             -std=c17 -Os -Wall -Wextra             -ffreestanding -fno-builtin -fno-stack-protector -fpie             -ffunction-sections -fdata-sections              "${bzip_extra_flags[@]}"             -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$source_dir"             -D_FILE_OFFSET_BITS=64             -c "$source_dir/$unit.c" -o "$object"
+        clang --target=aarch64-unknown-none-elf \
+            -std=c17 -Os -Wall -Wextra \
+            -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
+            -ffunction-sections -fdata-sections \
+             "${bzip_extra_flags[@]}" \
+            -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$source_dir" \
+            -D_FILE_OFFSET_BITS=64 \
+            -c "$source_dir/$unit.c" -o "$object"
         objects+=("$object")
     done
-    ld.lld -m aarch64elf -nostdlib -pie -static --gc-sections -s -z max-page-size=0x1000         -T "$ROOT_DIR/userspace/linker/user.ld"         "$BUILD_DIR/user-crt0.o" "${objects[@]}"         --whole-archive "$BUILD_DIR/libc-crt_init.o" --no-whole-archive         "$BUILD_DIR/libc.a"         "${COMPILER_BUILTINS[@]}"         -o "$BUILD_DIR/BZIP2.ELF"
+    ld.lld -m aarch64elf -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
+        -T "$ROOT_DIR/userspace/linker/aarch64.ld" \
+        "$BUILD_DIR/user-crt0.o" "${objects[@]}" \
+        --whole-archive "$BUILD_DIR/libc-crt_init.o" --no-whole-archive \
+        "$BUILD_DIR/libc.a" \
+        "${COMPILER_BUILTINS[@]}" \
+        -o "$BUILD_DIR/BZIP2.ELF"
 }
 
 build_user_program() {
@@ -121,12 +147,13 @@ build_user_program() {
     fi
     clang --target=aarch64-unknown-none-elf \
         -std=c17 -Os -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie         -ffunction-sections -fdata-sections \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
+        -ffunction-sections -fdata-sections \
         -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
          "${user_extra_flags[@]}" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
         -c "$source" -o "$main_object"
-    ld.lld -m aarch64elf -nostdlib -static --gc-sections -s -z max-page-size=0x1000 \
+    ld.lld -m aarch64elf -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         -T "$ROOT_DIR/userspace/linker/aarch64.ld" \
         "$BUILD_DIR/user-crt0.o" "$main_object" \
         --whole-archive "$BUILD_DIR/libc-crt_init.o" --no-whole-archive \
@@ -144,15 +171,15 @@ build_user_cpp_program() {
     bash "$ROOT_DIR/tools/build-libunwind.sh" --arch aarch64
     clang++ --target=aarch64-unknown-none-elf \
         -std=c++17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fstack-protector-strong -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -fexceptions -frtti -D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE \
          \
         -I"$cxx_runtime_dir/include/c++/v1" -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
         -c "$source" -o "$main_object"
     # PIE segments are link-relative (starting at zero); XSCore supplies the
     # per-process architecture-specific load bias at exec time.
-    ld.lld -m aarch64elf -nostdlib -pie -static --eh-frame-hdr -z max-page-size=0x1000 \
-        -T "$ROOT_DIR/userspace/linker/user.ld" \
+    ld.lld -m aarch64elf -nostdlib -s -pie -static --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
+        -T "$ROOT_DIR/userspace/linker/aarch64.ld" \
         "$BUILD_DIR/user-crt0.o" "${USER_LIBC_OBJECTS[@]}" "$main_object" \
         --undefined=__register_frame \
         "$cxx_runtime_dir/libc++.a" "$cxx_runtime_dir/libc++abi.a" \
@@ -172,15 +199,15 @@ build_user_pie_program() {
     fi
     clang --target=aarch64-unknown-none-elf \
         -std=c17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
          "${user_extra_flags[@]}" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
         -c "$source" -o "$main_object"
     # ET_DYN static PIE images use zero-based segments; XSCore applies their
     # bounded REL/RELA relative relocations at the native user load base.
-    ld.lld -m aarch64elf -nostdlib -pie -static --gc-sections -s -z max-page-size=0x1000 \
-        -T "$ROOT_DIR/userspace/linker/user.ld" \
+    ld.lld -m aarch64elf -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
+        -T "$ROOT_DIR/userspace/linker/aarch64.ld" \
         "$BUILD_DIR/user-crt0.o" "$main_object" \
         --whole-archive "$BUILD_DIR/libc-crt_init.o" --no-whole-archive \
         "$BUILD_DIR/libc.a" \
@@ -195,12 +222,12 @@ build_account_program() {
     local main_object="$BUILD_DIR/user-$name-main.o"
     clang --target=aarch64-unknown-none-elf \
         -std=c17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
          \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
         -c "$source" -o "$main_object"
-    ld.lld -m aarch64elf -nostdlib -static --gc-sections -s -z max-page-size=0x1000 \
+    ld.lld -m aarch64elf -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         -T "$ROOT_DIR/userspace/linker/aarch64.ld" \
         "$BUILD_DIR/user-crt0.o" "$main_object" \
         --whole-archive "$BUILD_DIR/libc-crt_init.o" --no-whole-archive \
@@ -214,10 +241,10 @@ build_shared_object() {
     local object="$BUILD_DIR/shared-answer.o"
     clang --target=aarch64-unknown-none-elf \
         -std=c17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
          \
         -c "$ROOT_DIR/userspace/libc/tests/shared_answer.c" -o "$object"
-    ld.lld -m aarch64elf -nostdlib -shared -soname libakaos-demo.so --hash-style=gnu -z max-page-size=0x1000 \
+    ld.lld -m aarch64elf -nostdlib -s -shared -soname libakaos-demo.so --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         "$object" -o "$BUILD_DIR/$output"
 }
 
@@ -226,12 +253,12 @@ build_static_shared_object() {
     local object="$BUILD_DIR/shared-static.o"
     clang --target=aarch64-unknown-none-elf \
         -std=c17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
         -ftls-model=initial-exec \
          \
         -c "$ROOT_DIR/userspace/libc/tests/shared_static.c" -o "$object"
-    ld.lld -m aarch64elf -nostdlib -shared -soname libakaos-static.so \
-        --hash-style=gnu -z max-page-size=0x1000 \
+    ld.lld -m aarch64elf -nostdlib -s -shared -soname libakaos-static.so \
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         "$object" -o "$BUILD_DIR/$output"
 }
 
@@ -240,11 +267,11 @@ build_versioned_shared_object() {
     local object="$BUILD_DIR/shared-versioned.o"
     clang --target=aarch64-unknown-none-elf \
         -std=c17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
          \
         -c "$ROOT_DIR/userspace/libc/tests/shared_versioned.c" -o "$object"
-    ld.lld -m aarch64elf -nostdlib -shared -soname libakaos-versioned.so \
-        --hash-style=gnu -z max-page-size=0x1000 \
+    ld.lld -m aarch64elf -nostdlib -s -shared -soname libakaos-versioned.so \
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --version-script "$ROOT_DIR/userspace/libc/tests/shared_versioned.map" \
         "$object" -o "$BUILD_DIR/$output"
 }
@@ -262,7 +289,7 @@ build_shared_libc() {
         fi
         clang --target=aarch64-unknown-none-elf \
             -std=c17 -O2 -Wall -Wextra -Werror \
-            -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+            -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
             -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
              "${shared_source_extra_flags[@]}" \
             -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
@@ -274,8 +301,8 @@ build_shared_libc() {
          \
         -c "$ROOT_DIR/userspace/libc/tests/shared_signal.S" \
         -o "$signal_object"
-    ld.lld -m aarch64elf -nostdlib -shared -soname "$output" \
-        --hash-style=gnu -z max-page-size=0x1000 --no-undefined \
+    ld.lld -m aarch64elf -nostdlib -s -shared -soname "$output" \
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all --no-undefined \
         "${shared_objects[@]}" "$signal_object" "${COMPILER_BUILTINS[@]}" \
         -o "$BUILD_DIR/$output"
 }
@@ -283,8 +310,8 @@ build_shared_libc() {
 build_shared_libm() {
     local output="$1"
     local runtime_dir="$ROOT_DIR/build/cxx-runtime/llvm-21.1.8/aarch64"
-    ld.lld -m aarch64elf -nostdlib -shared -soname "$output" \
-        --hash-style=gnu -z max-page-size=0x1000 --no-undefined \
+    ld.lld -m aarch64elf -nostdlib -s -shared -soname "$output" \
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all --no-undefined \
         "$BUILD_DIR/shared-libc-math.o" "${COMPILER_BUILTINS[@]}" \
         "$BUILD_DIR/libc.so.6" -o "$BUILD_DIR/$output"
     ln -sf "$output" "$BUILD_DIR/libm.so"
@@ -292,19 +319,19 @@ build_shared_libm() {
 
 build_shared_cxx_runtime() {
     local runtime_dir="$ROOT_DIR/build/cxx-runtime/llvm-21.1.8/aarch64"
-    ld.lld -m aarch64elf -nostdlib -shared --eh-frame-hdr \
-        -soname libunwind.so.1 --hash-style=gnu -z max-page-size=0x1000 \
+    ld.lld -m aarch64elf -nostdlib -s -shared --eh-frame-hdr \
+        -soname libunwind.so.1 --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --no-undefined --whole-archive "$runtime_dir/libunwind.a" \
         --no-whole-archive "${COMPILER_BUILTINS[@]}" \
         "$BUILD_DIR/libc.so.6" -o "$BUILD_DIR/libunwind.so.1"
-    ld.lld -m aarch64elf -nostdlib -shared --eh-frame-hdr \
-        -soname libc++abi.so.1 --hash-style=gnu -z max-page-size=0x1000 \
+    ld.lld -m aarch64elf -nostdlib -s -shared --eh-frame-hdr \
+        -soname libc++abi.so.1 --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --no-undefined --whole-archive "$runtime_dir/libc++abi.a" \
         --no-whole-archive "${COMPILER_BUILTINS[@]}" \
         "$BUILD_DIR/libunwind.so.1" "$BUILD_DIR/libc.so.6" \
         -o "$BUILD_DIR/libc++abi.so.1"
-    ld.lld -m aarch64elf -nostdlib -shared --eh-frame-hdr \
-        -soname libc++.so.1 --hash-style=gnu -z max-page-size=0x1000 \
+    ld.lld -m aarch64elf -nostdlib -s -shared --eh-frame-hdr \
+        -soname libc++.so.1 --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --no-undefined --whole-archive "$runtime_dir/libc++.a" \
         --no-whole-archive "${COMPILER_BUILTINS[@]}" \
         "$BUILD_DIR/libc++abi.so.1" "$BUILD_DIR/libunwind.so.1" \
@@ -318,12 +345,12 @@ build_dynamic_cpp_program() {
     local object="$BUILD_DIR/user-cxx-dynamic-main.o"
     clang++ --target=aarch64-unknown-none-elf \
         -std=c++17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fstack-protector-strong -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -fexceptions -frtti -D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE \
          \
         -I"$runtime_dir/include/c++/v1" -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
         -c "$source" -o "$object"
-    ld.lld -m aarch64elf -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m aarch64elf -nostdlib -s -pie --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/aarch64-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$object" --no-as-needed \
@@ -338,18 +365,18 @@ build_cxx_shared_object() {
     local fini_object="$BUILD_DIR/shared-cxx-fini.o"
     clang++ --target=aarch64-unknown-none-elf \
         -std=c++17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
         -fno-exceptions -fno-rtti \
          \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
         -c "$ROOT_DIR/userspace/libc/tests/shared_cxx.cpp" -o "$object"
     clang --target=aarch64-unknown-none-elf -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
          \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
         -c "$ROOT_DIR/userspace/libc/crt/cxx-dso-fini.c" -o "$fini_object"
-    ld.lld -m aarch64elf -nostdlib -shared -soname "$output" \
-        --hash-style=gnu -z max-page-size=0x1000 --no-undefined \
+    ld.lld -m aarch64elf -nostdlib -s -shared -soname "$output" \
+        --hash-style=gnu -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all --no-undefined \
         "$object" "$fini_object" --no-as-needed "$BUILD_DIR/libc.so.6" \
         -o "$BUILD_DIR/$output"
 }
@@ -359,10 +386,10 @@ build_dependent_shared_object() {
     local object="$BUILD_DIR/shared-dependent.o"
     clang --target=aarch64-unknown-none-elf \
         -std=c17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
          \
         -c "$ROOT_DIR/userspace/libc/tests/shared_dependent.c" -o "$object"
-    ld.lld -m aarch64elf -nostdlib -shared -soname libakaos-dependent.so -z max-page-size=0x1000 \
+    ld.lld -m aarch64elf -nostdlib -s -shared -soname libakaos-dependent.so -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         "$object" "$BUILD_DIR/libakaos-demo.so" \
         "$BUILD_DIR/libakaos-versioned.so" -o "$BUILD_DIR/$output"
 }
@@ -374,26 +401,26 @@ build_loader_fanout_objects() {
         local provider_output="$BUILD_DIR/libakaos-loader-dep-$index.so"
         clang --target=aarch64-unknown-none-elf \
             -std=c17 -O2 -Wall -Wextra -Werror \
-            -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+            -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
              \
             -DAKAOS_LOADER_DEPENDENCY_INDEX=$index \
             -c "$ROOT_DIR/userspace/libc/tests/shared_loader_leaf.c" \
             -o "$provider_object"
-        ld.lld -m aarch64elf -nostdlib -shared \
+        ld.lld -m aarch64elf -nostdlib -s -shared \
             -soname "libakaos-loader-dep-$index.so" \
-            -z max-page-size=0x1000 "$provider_object" \
+            -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all "$provider_object" \
             -o "$provider_output"
         provider_objects+=("$provider_output")
     done
     local fanout_object="$BUILD_DIR/shared-loader-fanout.o"
     clang --target=aarch64-unknown-none-elf \
         -std=c17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
          \
         -c "$ROOT_DIR/userspace/libc/tests/shared_loader_fanout.c" \
         -o "$fanout_object"
-    ld.lld -m aarch64elf -nostdlib -shared \
-        -soname libakaos-loader-fanout.so -z max-page-size=0x1000 \
+    ld.lld -m aarch64elf -nostdlib -s -shared \
+        -soname libakaos-loader-fanout.so -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --no-undefined "$fanout_object" --no-as-needed \
         "${provider_objects[@]}" -o "$BUILD_DIR/libakaos-loader-fanout.so"
 }
@@ -404,12 +431,12 @@ build_runtime_library() {
     local object="$BUILD_DIR/runtime-${runtime_id}.o"
     clang --target=aarch64-unknown-none-elf \
         -std=c17 -Os -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
          \
         -DAKAOS_RUNTIME_ID="${runtime_id}" \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
         -c "$ROOT_DIR/userspace/libc/tests/desktop_runtime.c" -o "$object"
-    ld.lld -m aarch64elf -nostdlib -shared -soname "$output" -z max-page-size=0x1000 \
+    ld.lld -m aarch64elf -nostdlib -s -shared -soname "$output" -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         "$object" "$BUILD_DIR/runtime-io.o" -o "$BUILD_DIR/$output"
 }
 
@@ -420,7 +447,7 @@ build_dynamic_program() {
     local main_object="$BUILD_DIR/user-$name-main.o"
     clang --target=aarch64-unknown-none-elf \
         -std=c17 -O2 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -fpie \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
          \
         -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
@@ -429,7 +456,7 @@ build_dynamic_program() {
     # libc plus the demo provider contribute DT_NEEDED entries and symbol
     # relocations.  No libc object is linked into the executable; startup,
     # memory, string, and I/O calls must resolve through libc.so.6.
-    ld.lld -m aarch64elf -nostdlib -pie --eh-frame-hdr -z max-page-size=0x1000 \
+    ld.lld -m aarch64elf -nostdlib -s -pie --eh-frame-hdr -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         --dynamic-linker /lib/ld-akaos.so \
         -T "$ROOT_DIR/userspace/linker/aarch64-dynamic.ld" \
         "$BUILD_DIR/user-dynamic-crt0.o" "$main_object" \
@@ -440,7 +467,7 @@ build_dynamic_program() {
 
 clang --target=aarch64-unknown-none-elf \
     -std=c17 -O2 -Wall -Wextra -Werror \
-    -ffreestanding -fno-builtin -fno-stack-protector -fPIC \
+    -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
      \
     -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
     -c "$ROOT_DIR/userspace/libc/tests/desktop_io.c" \
@@ -666,7 +693,15 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$ROOT_DIR/build/initramfs_aarch64.img"
     --file "/bin/dynamic-hello:$BUILD_DIR/DYNAMIC_HELLO.ELF:exec" \
     --file "/bin/hello-pie:$BUILD_DIR/HELLO_PIE.ELF:exec" \
     --file "/bin/hello-pi:$BUILD_DIR/HELLO_PIE.ELF:exec" \
-    --file "/bin/make:$BUILD_DIR/MAKE.ELF:exec"     --file "/bin/ar:$BUILD_DIR/AR.ELF:exec"     --file "/bin/nm:$BUILD_DIR/NM.ELF:exec"     --file "/bin/objdump:$BUILD_DIR/OBJDUMP.ELF:exec"     --file "/bin/as:$BUILD_DIR/AS.ELF:exec"     --file "/bin/ld:$BUILD_DIR/LD.ELF:exec"     --file "/bin/cc:$BUILD_DIR/CC.ELF:exec"     --file "/bin/gcc:$BUILD_DIR/GCC.ELF:exec"     --file "/bin/cat:$BUILD_DIR/CAT.ELF:exec" \
+    --file "/bin/make:$BUILD_DIR/MAKE.ELF:exec" \
+    --file "/bin/ar:$BUILD_DIR/AR.ELF:exec" \
+    --file "/bin/nm:$BUILD_DIR/NM.ELF:exec" \
+    --file "/bin/objdump:$BUILD_DIR/OBJDUMP.ELF:exec" \
+    --file "/bin/as:$BUILD_DIR/AS.ELF:exec" \
+    --file "/bin/ld:$BUILD_DIR/LD.ELF:exec" \
+    --file "/bin/cc:$BUILD_DIR/CC.ELF:exec" \
+    --file "/bin/gcc:$BUILD_DIR/GCC.ELF:exec" \
+    --file "/bin/cat:$BUILD_DIR/CAT.ELF:exec" \
     --file "/bin/ls:$BUILD_DIR/LS.ELF:exec" \
     --file "/bin/dir:$BUILD_DIR/DIR.ELF:exec" \
     --file "/bin/d:$BUILD_DIR/DIR.ELF:exec" \
@@ -756,7 +791,10 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$ROOT_DIR/build/initramfs_aarch64.img"
     --file "/bin/batch:$BUILD_DIR/AT.ELF:exec" \
     --file "/bin/awk:$BUILD_DIR/AWK.ELF:exec" \
     --file "/bin/gawk:$BUILD_DIR/AWK.ELF:exec" \
-    --file "/bin/basename:$BUILD_DIR/BASENAME.ELF:exec"     --file "/bin/dirname:$BUILD_DIR/DIRNAME.ELF:exec"     --file "/bin/dirs:$BUILD_DIR/DIRS.ELF:exec"     --file "/bin/dos2unix:$BUILD_DIR/DOS2UNIX.ELF:exec" \
+    --file "/bin/basename:$BUILD_DIR/BASENAME.ELF:exec" \
+    --file "/bin/dirname:$BUILD_DIR/DIRNAME.ELF:exec" \
+    --file "/bin/dirs:$BUILD_DIR/DIRS.ELF:exec" \
+    --file "/bin/dos2unix:$BUILD_DIR/DOS2UNIX.ELF:exec" \
     --file "/bin/dmesg:$BUILD_DIR/DMESG.ELF:exec" \
     --file "/bin/unix2dos:$BUILD_DIR/DOS2UNIX.ELF:exec" \
     --file "/bin/base32:$BUILD_DIR/BASE32.ELF:exec" \
@@ -773,15 +811,35 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$ROOT_DIR/build/initramfs_aarch64.img"
     --file "/bin/cd:$BUILD_DIR/CD.ELF:exec" \
     --file "/bin/cfdisk:$BUILD_DIR/CFDISK.ELF:exec" \
     --file "/bin/chattr:$BUILD_DIR/CHATTR.ELF:exec" \
-    --file "/bin/chgrp:$BUILD_DIR/CHGRP.ELF:exec"     --file "/bin/chpasswd:$BUILD_DIR/CHPASSWD.ELF:exec"     --file "/bin/chroot:$BUILD_DIR/CHROOT.ELF:exec"     --file "/bin/chkconfig:$BUILD_DIR/CHKCONFIG.ELF:exec"     --file "/bin/cksum:$BUILD_DIR/CKSUM.ELF:exec"     --file "/bin/pkill:$BUILD_DIR/PKILL.ELF:exec" \
+    --file "/bin/chgrp:$BUILD_DIR/CHGRP.ELF:exec" \
+    --file "/bin/chpasswd:$BUILD_DIR/CHPASSWD.ELF:exec" \
+    --file "/bin/chroot:$BUILD_DIR/CHROOT.ELF:exec" \
+    --file "/bin/chkconfig:$BUILD_DIR/CHKCONFIG.ELF:exec" \
+    --file "/bin/cksum:$BUILD_DIR/CKSUM.ELF:exec" \
+    --file "/bin/pkill:$BUILD_DIR/PKILL.ELF:exec" \
     --file "/bin/uptime:$BUILD_DIR/UPTIME.ELF:exec" \
-    --file "/bin/free:$BUILD_DIR/FREE.ELF:exec"     --file "/bin/vmstat:$BUILD_DIR/VMSTAT.ELF:exec" \
+    --file "/bin/free:$BUILD_DIR/FREE.ELF:exec" \
+    --file "/bin/vmstat:$BUILD_DIR/VMSTAT.ELF:exec" \
     --file "/bin/watch:$BUILD_DIR/WATCH.ELF:exec" \
     --file "/bin/sed:$BUILD_DIR/SED.ELF:exec" \
-    --file "/bin/diff:$BUILD_DIR/DIFF.ELF:exec"     --file "/bin/diff3:$BUILD_DIR/DIFF3.ELF:exec" \
+    --file "/bin/diff:$BUILD_DIR/DIFF.ELF:exec" \
+    --file "/bin/diff3:$BUILD_DIR/DIFF3.ELF:exec" \
     --file "/bin/cmp:$BUILD_DIR/CMP.ELF:exec" \
     --file "/bin/patch:$BUILD_DIR/PATCH.ELF:exec" \
-    --file "/bin/tar:$BUILD_DIR/TAR.ELF:exec"     --file "/bin/cpio:$BUILD_DIR/CPIO.ELF:exec"     --file "/bin/cron:$BUILD_DIR/CRON.ELF:exec"     --file "/bin/csplit:$BUILD_DIR/CSPLIT.ELF:exec"     --file "/bin/date:$BUILD_DIR/DATE.ELF:exec"     --file "/bin/declare:$BUILD_DIR/DECLARE.ELF:exec"     --file "/bin/typeset:$BUILD_DIR/DECLARE.ELF:exec"     --file "/bin/dc:$BUILD_DIR/DC.ELF:exec"     --file "/bin/dd:$BUILD_DIR/DD.ELF:exec"     --file "/bin/ddrescue:$BUILD_DIR/DDRESCUE.ELF:exec"     --file "/bin/ddrescuelog:$BUILD_DIR/DDRESCUELOG.ELF:exec"     --file "/bin/lsusb:$BUILD_DIR/LSUSB.ELF:exec"     --file "/bin/crond:$BUILD_DIR/CROND.ELF:exec"     --file "/bin/crontab:$BUILD_DIR/CRONTAB.ELF:exec" \
+    --file "/bin/tar:$BUILD_DIR/TAR.ELF:exec" \
+    --file "/bin/cpio:$BUILD_DIR/CPIO.ELF:exec" \
+    --file "/bin/cron:$BUILD_DIR/CRON.ELF:exec" \
+    --file "/bin/csplit:$BUILD_DIR/CSPLIT.ELF:exec" \
+    --file "/bin/date:$BUILD_DIR/DATE.ELF:exec" \
+    --file "/bin/declare:$BUILD_DIR/DECLARE.ELF:exec" \
+    --file "/bin/typeset:$BUILD_DIR/DECLARE.ELF:exec" \
+    --file "/bin/dc:$BUILD_DIR/DC.ELF:exec" \
+    --file "/bin/dd:$BUILD_DIR/DD.ELF:exec" \
+    --file "/bin/ddrescue:$BUILD_DIR/DDRESCUE.ELF:exec" \
+    --file "/bin/ddrescuelog:$BUILD_DIR/DDRESCUELOG.ELF:exec" \
+    --file "/bin/lsusb:$BUILD_DIR/LSUSB.ELF:exec" \
+    --file "/bin/crond:$BUILD_DIR/CROND.ELF:exec" \
+    --file "/bin/crontab:$BUILD_DIR/CRONTAB.ELF:exec" \
     --file "/bin/gzip:$BUILD_DIR/GZIP.ELF:exec" \
     --file "/bin/gunzip:$BUILD_DIR/GUNZIP.ELF:exec" \
     --file "/bin/hostname:$BUILD_DIR/HOSTNAME.ELF:exec" \

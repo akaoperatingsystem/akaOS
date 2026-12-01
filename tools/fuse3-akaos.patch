@@ -1,0 +1,182 @@
+diff --git a/lib/meson.build b/lib/meson.build
+--- a/lib/meson.build
++++ b/lib/meson.build
+@@ -4,7 +4,7 @@
+                    'helper.c', 'modules/subdir.c', 'mount_util.c',
+                    'fuse_log.c', 'compat.c', 'util.c', 'util.h' ]
+ 
+-if host_machine.system().startswith('linux')
++if host_machine.system().startswith('linux') or host_machine.system() == 'akaos'
+    libfuse_sources += [ 'mount.c' ]
+ else
+    libfuse_sources += [ 'mount_bsd.c' ]
+@@ -19,18 +19,8 @@
+    endif
+ endif
+ 
+-libdl = cc.find_library('dl', required: false)
+-if libdl.found()
+-   deps += [ libdl ]
+-endif
+-
+-if host_machine.system().startswith('netbsd')
+-   deps += [ cc.find_library('perfuse'),
+-             cc.find_library('puffs') ]
+-else
+-   # Required for clock_gettime before glibc 2.17
+-   deps += cc.find_library('rt')
+-endif
++# akaOS provides dlopen and clock_gettime in libc.so.6; it has no glibc
++# compatibility DSOs named libdl or librt.
+ 
+ fusermount_path = join_paths(get_option('prefix'), get_option('bindir'))
+ libfuse = library('fuse3',
+@@ -43,12 +33,11 @@
+                   link_depends: 'fuse_versionscript',
+                   c_args: [ '-DFUSE_USE_VERSION=317',
+                             '-DFUSERMOUNT_DIR="@0@"'.format(fusermount_path) ],
+-                  link_args: ['-Wl,--version-script,' + meson.current_source_dir()
++                  link_args: host_machine.system() == 'akaos' ? [] : ['-Wl,--version-script,' + meson.current_source_dir()
+                               + '/fuse_versionscript' ])
+ 
+ pkg = import('pkgconfig')
+-pkg.generate(libraries: [ libfuse, '-lpthread' ],
+-             libraries_private: '-ldl',
++pkg.generate(libraries: [ libfuse ],
+              version: meson.project_version(),
+              name: 'fuse3',
+              description: 'Filesystem in Userspace',
+diff --git a/lib/fuse_i.h b/lib/fuse_i.h
+--- a/lib/fuse_i.h
++++ b/lib/fuse_i.h
+@@ -13,6 +13,12 @@
+ #include <stdint.h>
+ #include <stdbool.h>
+ #include <errno.h>
++#include <pthread.h>
++
++/* Linux errno value; akaOS does not expose ESTALE in its minimal errno.h. */
++#ifndef ESTALE
++#define ESTALE 116
++#endif
+ 
+ #define MIN(a, b) \
+ ({									\
+diff --git a/include/fuse_kernel.h b/include/fuse_kernel.h
+--- a/include/fuse_kernel.h
++++ b/include/fuse_kernel.h
+@@ -226,6 +226,19 @@
+ #include <linux/types.h>
+ #else
+ #include <stdint.h>
++
++/* akaOS exposes ioctl(2) but not the glibc _IOC encoding macros. */
++#ifndef _IOC
++#define _IOC_DIRSHIFT 30
++#define _IOC_TYPESHIFT 8
++#define _IOC_NRSHIFT 0
++#define _IOC_SIZESHIFT 16
++#define _IOC_READ 2U
++#define _IOC_WRITE 1U
++#define _IOC(dir, type, nr, size) (((dir) << _IOC_DIRSHIFT) | ((type) << _IOC_TYPESHIFT) | ((nr) << _IOC_NRSHIFT) | ((size) << _IOC_SIZESHIFT))
++#define _IOR(type, nr, size) _IOC(_IOC_READ, (type), (nr), sizeof(size))
++#define _IOW(type, nr, size) _IOC(_IOC_WRITE, (type), (nr), sizeof(size))
++#endif
+ #endif
+ 
+ /*
+diff --git a/lib/fuse.c b/lib/fuse.c
+--- a/lib/fuse.c
++++ b/lib/fuse.c
+@@ -12,6 +12,10 @@
+ #define _GNU_SOURCE
+ #include "fuse.h"
+ #include <pthread.h>
++
++#ifndef O_ACCMODE
++#define O_ACCMODE 3
++#endif
+ 
+ #include "fuse_config.h"
+ #include "fuse_i.h"
+@@ -1541,7 +1545,9 @@
+ 		struct timeval now;
+ 		struct timespec timeout;
+ 
++#ifndef __AKAOS__
+ 		pthread_kill(d->id, f->conf.intr_signal);
++#endif
+ 		gettimeofday(&now, NULL);
+ 		timeout.tv_sec = now.tv_sec + 1;
+ 		timeout.tv_nsec = now.tv_usec * 1000;
+diff --git a/lib/mount.c b/lib/mount.c
+--- a/lib/mount.c
++++ b/lib/mount.c
+@@ -52,6 +52,21 @@
+ 
+ #ifndef MS_DIRSYNC
+ #define MS_DIRSYNC 128
++#endif
++#ifndef MS_NOATIME
++#define MS_NOATIME 1024
++#endif
++#ifndef MS_NODIRATIME
++#define MS_NODIRATIME 2048
++#endif
++#ifndef MS_RELATIME
++#define MS_RELATIME (1 << 21)
++#endif
++#ifndef MS_STRICTATIME
++#define MS_STRICTATIME (1 << 22)
++#endif
++#ifndef MNT_DETACH
++#define MNT_DETACH 2
+ #endif
+ 
+ enum {
+@@ -77,6 +92,24 @@
+ 	char *kernel_opts;
+ 	unsigned max_read;
+ };
++
++/* akaOS has open/dup2 spawn actions but no addopen action.  Open the file in
++ * the parent, then record a real dup2 and close action for the child. */
++static int fuse_posix_spawn_addopen(posix_spawn_file_actions_t *actions,
++				    int descriptor, const char *path,
++				    int flags, mode_t mode)
++{
++	int opened = open(path, flags, mode);
++	if (opened == -1)
++		return -1;
++
++	int result = posix_spawn_file_actions_adddup2(actions, opened,
++						      descriptor);
++	if (result == 0 && opened != descriptor)
++		result = posix_spawn_file_actions_addclose(actions, opened);
++	close(opened);
++	return result;
++}
+ 
+ #define FUSE_MOUNT_OPT(t, p) { t, offsetof(struct mount_opts, p), 1 }
+ 
+@@ -390,8 +423,8 @@
+ 	posix_spawn_file_actions_init(&action);
+ 
+ 	if (quiet) {
+-		posix_spawn_file_actions_addopen(&action, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+-		posix_spawn_file_actions_addopen(&action, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
++		fuse_posix_spawn_addopen(&action, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
++		fuse_posix_spawn_addopen(&action, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+ 	}
+ 	posix_spawn_file_actions_addclose(&action, fds[1]);
+ 
+@@ -463,8 +496,8 @@
+ 	posix_spawn_file_actions_init(&action);
+ 
+ 	if (quiet) {
+-		posix_spawn_file_actions_addopen(&action, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+-		posix_spawn_file_actions_addopen(&action, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
++		fuse_posix_spawn_addopen(&action, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
++		fuse_posix_spawn_addopen(&action, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+ 	}
+ 	posix_spawn_file_actions_addclose(&action, fds[1]);

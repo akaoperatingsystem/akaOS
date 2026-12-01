@@ -24,6 +24,7 @@ Target Architecture & Firmware:
 Desktop & Session Options:
   --desktop, --desktop-env NAME
                                Upstream desktop selection:
+                                 onyx         : Hardened native Onyx desktop and application suite
                                  hellodesktop : Official helloDesktop (Menu, Dock, Filer, Openbox)
                                  none    : No upstream desktop (headless/console)
   --session-mode NAME          Default boot session mode:
@@ -81,7 +82,8 @@ EOF
 
 trigger_build() {
     bash "$ROOT_DIR/build.sh" --arch "$menu_arch" --firmware "$menu_firmware" \
-        --disk-type "$menu_disk" --desktop "$menu_desktop" --software "$menu_software"
+        --disk-type "$menu_disk" --desktop "$menu_desktop" --session-mode "$menu_session" \
+        --software "$menu_software"
 }
 
 configure_run_interactively() {
@@ -240,7 +242,8 @@ configure_run_interactively() {
             desktop)
                 if selection="$(akaos_ui_menu \
                     "Select Desktop Environment" "Choose desktop environment to bundle:" "$menu_desktop" \
-                    "hellodesktop" "helloDesktop (Menu, Dock, Filer, Openbox) [Recommended]" \
+                    "onyx" "Onyx (Hardened native desktop and full application suite) [Recommended]" \
+                    "hellodesktop" "helloDesktop (Menu, Dock, Filer, Openbox)" \
                     "none" "None (Pure Console / No GUI desktop installed)")"; then
                     menu_desktop="$selection"
                     if [[ "$menu_desktop" == "none" && "$menu_session" == "desktop" ]]; then
@@ -460,14 +463,15 @@ while [[ $# -gt 0 ]]; do
             ;;
         --desktop|--desktop-env)
             if [[ $# -lt 2 ]]; then
-                echo "$1 requires hellodesktop or none" >&2
+                echo "$1 requires onyx, hellodesktop, or none" >&2
                 exit 2
             fi
             menu_desktop="$2"
             case "$menu_desktop" in
                 none) menu_desktop="none" ;;
+                onyx) menu_desktop="onyx" ;;
                 hellodesktop|default) menu_desktop="hellodesktop" ;;
-                *) echo "Unsupported desktop '$menu_desktop'; supported: hellodesktop, none" >&2; exit 2 ;;
+                *) echo "Unsupported desktop '$menu_desktop'; supported: onyx, hellodesktop, none" >&2; exit 2 ;;
             esac
             if [[ "$menu_desktop" != "none" ]]; then
                 menu_session="desktop"
@@ -879,9 +883,9 @@ if [[ "$boot_firmware" == "bios" ]]; then
 fi
 qemu_memory=512M
 if [[ "$menu_desktop" == "hellodesktop" ]]; then
-    # The session of the desktop holds the compositor, the display server, the
-    # window manager and the components of the desktop in memory.
     qemu_memory=1G
+elif [[ "$menu_desktop" == "onyx" ]]; then
+    qemu_memory=2G
 fi
 if [[ -n "$custom_memory" ]]; then
     qemu_memory="$custom_memory"
@@ -898,7 +902,13 @@ if [[ "$enable_kvm" -eq 1 ]]; then
     fi
 fi
 case "$gpu_device" in
-    virtio) QEMU_COMMON_ARGS+=(-device virtio-vga) ;;
+    virtio)
+        if [[ "$menu_desktop" == "onyx" ]]; then
+            QEMU_COMMON_ARGS+=(-device virtio-gpu-pci)
+        else
+            QEMU_COMMON_ARGS+=(-device virtio-vga)
+        fi
+        ;;
     std) QEMU_COMMON_ARGS+=(-vga std) ;;
     cirrus) QEMU_COMMON_ARGS+=(-vga cirrus) ;;
     bochs) QEMU_COMMON_ARGS+=(-device bochs-display) ;;

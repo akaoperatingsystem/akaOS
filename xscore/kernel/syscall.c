@@ -213,6 +213,32 @@ struct xscore_futex_waiter {
 static struct xscore_futex_waiter futex_waiters[XSCORE_FUTEX_WAITERS];
 static xscore_spinlock_t futex_wait_lock = XSCORE_SPINLOCK_INIT;
 
+struct xscore_poll_waiter {
+    uint64_t thread_id;
+    uint64_t deadline_ticks;
+    uint32_t timed;
+    uint32_t is_fd_waiter;
+    uint32_t used;
+};
+
+static struct xscore_poll_waiter poll_waiters[XSCORE_MAX_THREADS];
+static xscore_spinlock_t poll_wait_lock = XSCORE_SPINLOCK_INIT;
+static volatile uint64_t poll_event_epoch;
+
+void xscore_syscall_poll_wake_waiters(void) {
+    __atomic_fetch_add(&poll_event_epoch, 1U, __ATOMIC_SEQ_CST);
+    uintptr_t flags = xscore_spin_lock_irqsave(&poll_wait_lock);
+    for (uint32_t index = 0; index < XSCORE_MAX_THREADS; ++index) {
+        struct xscore_poll_waiter *waiter = &poll_waiters[index];
+        if (!waiter->used || !waiter->is_fd_waiter) continue;
+        if (!xscore_thread_wake(waiter->thread_id) &&
+            xscore_thread_state(waiter->thread_id) == XSCORE_THREAD_UNUSED) {
+            waiter->used = 0U;
+        }
+    }
+    xscore_spin_unlock_irqrestore(&poll_wait_lock, flags);
+}
+
 static uint64_t futex_divide_u64_u32(uint64_t dividend, uint32_t divisor,
                                      uint32_t *remainder_out) {
     uint64_t quotient = 0U;
@@ -392,6 +418,7 @@ static int64_t syscall_futex(struct xscore_process *process, uint64_t address,
 }
 
 void xscore_syscall_futex_timer_tick(void) {
+    if (!xscore_smp_is_bsp()) return;
     uint64_t now = xscore_timer_ticks();
     uintptr_t flags = xscore_spin_lock_irqsave(&futex_wait_lock);
     for (uint32_t index = 0; index < XSCORE_FUTEX_WAITERS; ++index) {
@@ -408,6 +435,24 @@ void xscore_syscall_futex_timer_tick(void) {
         }
     }
     xscore_spin_unlock_irqrestore(&futex_wait_lock, flags);
+
+    int sweep_fds = (now % UINT64_C(5)) == 0U;
+    if (sweep_fds) {
+        __atomic_fetch_add(&poll_event_epoch, 1U, __ATOMIC_SEQ_CST);
+    }
+    uintptr_t pflags = xscore_spin_lock_irqsave(&poll_wait_lock);
+    for (uint32_t index = 0; index < XSCORE_MAX_THREADS; ++index) {
+        struct xscore_poll_waiter *waiter = &poll_waiters[index];
+        if (!waiter->used) continue;
+        if ((sweep_fds && waiter->is_fd_waiter) ||
+            (waiter->timed && now >= waiter->deadline_ticks)) {
+            if (!xscore_thread_wake(waiter->thread_id) &&
+                xscore_thread_state(waiter->thread_id) == XSCORE_THREAD_UNUSED) {
+                waiter->used = 0U;
+            }
+        }
+    }
+    xscore_spin_unlock_irqrestore(&poll_wait_lock, pflags);
 }
 
 static uint64_t check_and_deliver_pending_signals(struct xscore_process *process) {
@@ -1013,7 +1058,7 @@ uint64_t xscore_syscall_dispatch(uint64_t number, uint64_t argument0,
             if ((argument2 & UINT64_C(3)) != AKAOS_O_RDONLY) {
                 return (uint64_t)-AKAOS_EACCES;
             }
-            return (uint64_t)xscore_fd_open_input(table);
+            return (uint64_t)xscore_fd_open_input(table, (uint32_t)argument2);
         }
         if (device == XSCORE_DEVICE_FRAMEBUFFER) {
             if (!process || xscore_process_effective_uid(process) != 0) {
@@ -1115,7 +1160,7 @@ uint64_t xscore_syscall_dispatch(uint64_t number, uint64_t argument0,
                 return (uint64_t)-AKAOS_EACCES;
             if ((args.flags & UINT32_C(3)) != AKAOS_O_RDONLY)
                 return (uint64_t)-AKAOS_EACCES;
-            return (uint64_t)xscore_fd_open_input(table);
+            return (uint64_t)xscore_fd_open_input(table, args.flags);
         }
         if (device == XSCORE_DEVICE_FRAMEBUFFER) {
             if (!process || xscore_process_effective_uid(process) != 0)
@@ -1606,6 +1651,21 @@ uint64_t xscore_syscall_dispatch(uint64_t number, uint64_t argument0,
         }
         return (uint64_t)xscore_process_mmap(&arguments);
     }
+    if (number == AKAOS_SYSCALL_SHMGET) {
+        return (uint64_t)xscore_process_shmget(
+            (int32_t)argument0, argument1, (uint32_t)argument2);
+    }
+    if (number == AKAOS_SYSCALL_SHMAT) {
+        return (uint64_t)xscore_process_shmat(
+            (int32_t)argument0, argument1, (uint32_t)argument2);
+    }
+    if (number == AKAOS_SYSCALL_SHMDT) {
+        return (uint64_t)xscore_process_shmdt(argument0);
+    }
+    if (number == AKAOS_SYSCALL_SHMCTL) {
+        return (uint64_t)xscore_process_shmctl(
+            (int32_t)argument0, (int32_t)argument1, argument2);
+    }
     if (number == AKAOS_SYSCALL_MUNMAP) {
         return (uint64_t)xscore_process_munmap(argument0, argument1);
     }
@@ -1691,7 +1751,9 @@ uint64_t xscore_syscall_dispatch(uint64_t number, uint64_t argument0,
             deadline = poll_clock_now() + poll_clock_delta(timeout);
         }
 
+        uint64_t self_tid = xscore_thread_current_id();
         for (;;) {
+            uint64_t epoch = __atomic_load_n(&poll_event_epoch, __ATOMIC_SEQ_CST);
             xscore_tty_poll_keyboard();
             int ready_count = 0;
             for (uint64_t index = 0; index < argument1; ++index) {
@@ -1715,6 +1777,42 @@ uint64_t xscore_syscall_dispatch(uint64_t number, uint64_t argument0,
             }
             if (xscore_process_signal_pending_current()) {
                 return (uint64_t)-AKAOS_EINTR;
+            }
+            if (self_tid != 0U) {
+                uint32_t slot = XSCORE_MAX_THREADS;
+                uintptr_t pflags = xscore_spin_lock_irqsave(&poll_wait_lock);
+                for (uint32_t i = 0U; i < XSCORE_MAX_THREADS; ++i) {
+                    if (poll_waiters[i].used &&
+                        poll_waiters[i].thread_id == self_tid) {
+                        slot = i;
+                        break;
+                    }
+                    if (!poll_waiters[i].used && slot == XSCORE_MAX_THREADS) {
+                        slot = i;
+                    }
+                }
+                if (slot < XSCORE_MAX_THREADS) {
+                    if (argument1 != 0 &&
+                        __atomic_load_n(&poll_event_epoch, __ATOMIC_SEQ_CST) != epoch) {
+                        xscore_spin_unlock_irqrestore(&poll_wait_lock, pflags);
+                        continue;
+                    }
+                    poll_waiters[slot].thread_id = self_tid;
+                    poll_waiters[slot].deadline_ticks = deadline;
+                    poll_waiters[slot].timed = timeout > 0;
+                    poll_waiters[slot].is_fd_waiter = argument1 != 0;
+                    poll_waiters[slot].used = 1U;
+                    xscore_spin_unlock_irqrestore(&poll_wait_lock, pflags);
+                    (void)xscore_thread_block();
+                    pflags = xscore_spin_lock_irqsave(&poll_wait_lock);
+                    if (poll_waiters[slot].used &&
+                        poll_waiters[slot].thread_id == self_tid) {
+                        poll_waiters[slot].used = 0U;
+                    }
+                    xscore_spin_unlock_irqrestore(&poll_wait_lock, pflags);
+                    continue;
+                }
+                xscore_spin_unlock_irqrestore(&poll_wait_lock, pflags);
             }
 #if defined(__x86_64__) || defined(__i386__)
             __asm__ volatile("sti; pause");

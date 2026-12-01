@@ -1,0 +1,106 @@
+--- a/meson.build
++++ b/meson.build
+@@ -274,8 +274,13 @@
+   cdata.set(h.get(1), cc.has_header(h.get(0)))
+ endforeach
+ 
+-cdata.set('HAVE_PIDFD_OPEN',
+-          cc.get_define('SYS_pidfd_open', prefix: '#include <sys/syscall.h>') != '')
++if host_machine.system() == 'akaos'
++  # akaOS does not expose pidfd_open yet; keep the portable eventfd path.
++  cdata.set('HAVE_PIDFD_OPEN', false)
++else
++  cdata.set('HAVE_PIDFD_OPEN',
++            cc.get_define('SYS_pidfd_open', prefix: '#include <sys/syscall.h>') != '')
++endif
+ 
+ systemd = dependency('systemd', required: get_option('systemd'))
+ systemd_dep = dependency('libsystemd',required: get_option('systemd'))
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -9,6 +9,22 @@
+        description: 'Manual pages',
+        type: 'feature',
+        value: 'disabled')
++option('pipewire-daemon',
++       description: 'Build and install the PipeWire daemon',
++       type: 'feature',
++       value: 'enabled')
++option('pipewire-tools',
++       description: 'Build and install the PipeWire command line tools',
++       type: 'feature',
++       value: 'enabled')
++option('pipewire-modules',
++       description: 'Build and install the PipeWire server modules',
++       type: 'feature',
++       value: 'enabled')
++option('spa-tools',
++       description: 'Build and install the SPA command line tools',
++       type: 'feature',
++       value: 'enabled')
+ option('examples',
+        description: 'Build examples',
+        type: 'feature',
+--- a/spa/meson.build
++++ b/spa/meson.build
+@@ -131,7 +131,11 @@
+   subdir('plugins')
+ endif
+ 
+-subdir('tools')
+-subdir('tests')
++if get_option('spa-tools').allowed()
++  subdir('tools')
++endif
++if get_option('tests').allowed()
++  subdir('tests')
++endif
+ subdir('examples')
+ subdir('lib')
+--- a/spa/include/spa/utils/json-pod.h
++++ b/spa/include/spa/utils/json-pod.h
+@@ -121,7 +121,7 @@
+ 		spa_pod_builder_none(b);
+ 	}
+ 	else {
+-		char *val = (char*)alloca(len+1);
++		char *val = (char*)__builtin_alloca(len+1);
+ 		spa_json_parse_stringn(value, len, val, len+1);
+ 		switch (info ? info->parent : (uint32_t)SPA_TYPE_Struct) {
+ 		case SPA_TYPE_Id:
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -1,9 +1,17 @@
+ 
+ subdir('pipewire')
+-subdir('daemon')
+-subdir('tools')
+-subdir('modules')
+-subdir('examples')
++if get_option('pipewire-daemon').allowed()
++  subdir('daemon')
++endif
++if get_option('pipewire-tools').allowed()
++  subdir('tools')
++endif
++if get_option('pipewire-modules').allowed()
++  subdir('modules')
++endif
++if get_option('examples').allowed()
++  subdir('examples')
++endif
+ if get_option('tests').allowed()
+   subdir('tests')
+ endif
+--- a/src/pipewire/mem.c
++++ b/src/pipewire/mem.c
+@@ -12,7 +12,9 @@
+ #include <fcntl.h>
+ #include <unistd.h>
+ #include <stdlib.h>
++#if !defined(__AKAOS__) || !defined(HAVE_MEMFD_CREATE)
+ #include <sys/syscall.h>
++#endif
+ #include <sys/stat.h>
+ 
+ #include <spa/utils/list.h>

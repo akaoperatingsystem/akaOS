@@ -45,6 +45,7 @@ Thumbs.db
 # Host Environment & Accidental Artifacts
 %SystemDrive%/
 /Microsoft/
+/C:/
 =*
 
 # Upstream Out-of-Tree Build Artifacts
@@ -55,7 +56,6 @@ Thumbs.db
 /icons/
 /libmate-panel-applet/
 /mate-panel/
-/po/
 /libtool
 /stamp-h1
 /confdefs.h

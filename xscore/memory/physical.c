@@ -35,8 +35,6 @@ extern char __text_start[];
 extern char __kernel_end[];
 
 static void refcount_initialize(void);
-struct page_ref_entry;
-static struct page_ref_entry *refcount_entry(uint64_t page, int create);
 
 static void mark_page_used(uint64_t page) {
     allocation_bitmap[page / 64] |= UINT64_C(1) << (page % 64);
@@ -147,6 +145,50 @@ int xscore_pmm_initialize(const struct akaos_boot_info *boot_info,
     return free_page_count != 0;
 }
 
+#if !defined(XSCORE_LOW_MEMORY) && defined(__x86_64__)
+/* Direct O(1) refcount table for x86_64 up to MAX_PHYSICAL_MEMORY (4 GiB).
+ * Uses the exact same 2 MiB .bss footprint as 131,072 hash entries while
+ * tracking every managed page with zero collisions or saturation under
+ * multi-process Onyx desktop workloads. */
+static uint16_t page_ref_direct[MAX_PAGE_COUNT];
+
+static void refcount_initialize(void) {
+    uint64_t limit = managed_page_count;
+    if (limit > MAX_PAGE_COUNT) limit = MAX_PAGE_COUNT;
+    for (uint64_t index = 0; index < limit; ++index) {
+        page_ref_direct[index] = 0;
+    }
+}
+
+static void refcount_set_one(uint64_t page) {
+    if (page < MAX_PAGE_COUNT) page_ref_direct[page] = 1;
+}
+
+static void refcount_clear(uint64_t page) {
+    if (page < MAX_PAGE_COUNT) page_ref_direct[page] = 0;
+}
+
+static void refcount_inc_page(uint64_t page) {
+    if (page < MAX_PAGE_COUNT && page_ref_direct[page] != UINT16_MAX) {
+        page_ref_direct[page]++;
+    }
+}
+
+static int refcount_dec_is_shared(uint64_t page) {
+    if (page < MAX_PAGE_COUNT && page_ref_direct[page] > 1) {
+        page_ref_direct[page]--;
+        return 1;
+    }
+    return 0;
+}
+
+static uint16_t refcount_get_page(uint64_t page) {
+    if (page < MAX_PAGE_COUNT && page_ref_direct[page]) {
+        return page_ref_direct[page];
+    }
+    return 1;
+}
+#else
 #if defined(XSCORE_LOW_MEMORY)
 #define REFCOUNT_TABLE_SLOTS 8192U
 #else
@@ -208,6 +250,36 @@ static struct page_ref_entry *refcount_entry(uint64_t page, int create) {
     return 0;
 }
 
+static void refcount_set_one(uint64_t page) {
+    struct page_ref_entry *entry = refcount_entry(page, 1);
+    if (entry) entry->count = 1;
+}
+
+static void refcount_clear(uint64_t page) {
+    struct page_ref_entry *entry = refcount_entry(page, 0);
+    if (entry) entry->count = 0;
+}
+
+static void refcount_inc_page(uint64_t page) {
+    struct page_ref_entry *entry = refcount_entry(page, 1);
+    if (entry && entry->count != UINT16_MAX) entry->count++;
+}
+
+static int refcount_dec_is_shared(uint64_t page) {
+    struct page_ref_entry *entry = refcount_entry(page, 0);
+    if (entry && entry->count > 1) {
+        entry->count--;
+        return 1;
+    }
+    return 0;
+}
+
+static uint16_t refcount_get_page(uint64_t page) {
+    struct page_ref_entry *entry = refcount_entry(page, 0);
+    return entry && entry->count ? entry->count : 1;
+}
+#endif
+
 #if defined(__i386__)
 static void pmm_debug_hex32(uint32_t value) {
     static const char digits[] = "0123456789abcdef";
@@ -246,8 +318,7 @@ uint64_t xscore_pmm_allocate_page(void) {
             mark_page_used(page);
             --free_page_count;
             next_search_page = page + 1;
-            struct page_ref_entry *entry = refcount_entry(page, 1);
-            if (entry) entry->count = 1;
+            refcount_set_one(page);
             if (pmm_locked) xscore_spin_unlock_irqrestore(&pmm_lock, flags);
             return page * PAGE_SIZE;
         }
@@ -266,8 +337,7 @@ uint64_t xscore_pmm_allocate_page(void) {
             mark_page_used(page);
             --free_page_count;
             next_search_page = page + 1;
-            struct page_ref_entry *entry = refcount_entry(page, 1);
-            if (entry) entry->count = 1;
+            refcount_set_one(page);
             if (pmm_locked) xscore_spin_unlock_irqrestore(&pmm_lock, flags);
             return page * PAGE_SIZE;
         }
@@ -297,8 +367,7 @@ int xscore_pmm_free_page(uint64_t physical_address) {
         if (pmm_locked) xscore_spin_unlock_irqrestore(&pmm_lock, flags);
         return 0;
     }
-    struct page_ref_entry *entry = refcount_entry(page, 0);
-    if (entry) entry->count = 0;
+    refcount_clear(page);
     mark_page_free(page);
     ++free_page_count;
     if (page < next_search_page) next_search_page = page;
@@ -309,9 +378,7 @@ int xscore_pmm_free_page(uint64_t physical_address) {
 void xscore_pmm_refcount_inc(uint64_t physical_address) {
     uintptr_t flags = 0;
     if (pmm_locked) flags = xscore_spin_lock_irqsave(&pmm_lock);
-    uint64_t page = physical_address / PAGE_SIZE;
-    struct page_ref_entry *entry = refcount_entry(page, 1);
-    if (entry && entry->count != UINT16_MAX) entry->count++;
+    refcount_inc_page(physical_address / PAGE_SIZE);
     if (pmm_locked) xscore_spin_unlock_irqrestore(&pmm_lock, flags);
 }
 
@@ -319,9 +386,7 @@ int xscore_pmm_refcount_dec(uint64_t physical_address) {
     uintptr_t flags = 0;
     if (pmm_locked) flags = xscore_spin_lock_irqsave(&pmm_lock);
     uint64_t page = physical_address / PAGE_SIZE;
-    struct page_ref_entry *entry = refcount_entry(page, 0);
-    if (entry && entry->count > 1) {
-        entry->count--;
+    if (refcount_dec_is_shared(page)) {
         if (pmm_locked) xscore_spin_unlock_irqrestore(&pmm_lock, flags);
         return 1;
     }
@@ -332,8 +397,7 @@ int xscore_pmm_refcount_dec(uint64_t physical_address) {
 uint16_t xscore_pmm_refcount_get(uint64_t physical_address) {
     uintptr_t flags = 0;
     if (pmm_locked) flags = xscore_spin_lock_irqsave(&pmm_lock);
-    struct page_ref_entry *entry = refcount_entry(physical_address / PAGE_SIZE, 0);
-    uint16_t count = entry && entry->count ? entry->count : 1;
+    uint16_t count = refcount_get_page(physical_address / PAGE_SIZE);
     if (pmm_locked) xscore_spin_unlock_irqrestore(&pmm_lock, flags);
     return count;
 }
@@ -382,8 +446,7 @@ uint64_t xscore_pmm_allocate_pages(uint32_t order) {
             for (uint64_t i = 0; i < count; ++i) {
                 mark_page_used(page + i);
                 --free_page_count;
-                struct page_ref_entry *entry = refcount_entry(page + i, 1);
-                if (entry) entry->count = 1;
+                refcount_set_one(page + i);
             }
             if (pmm_locked) xscore_spin_unlock_irqrestore(&pmm_lock, flags);
             return page * PAGE_SIZE;
@@ -404,8 +467,7 @@ uint64_t xscore_pmm_allocate_pages(uint32_t order) {
             for (uint64_t i = 0; i < count; ++i) {
                 mark_page_used(page + i);
                 --free_page_count;
-                struct page_ref_entry *entry = refcount_entry(page + i, 1);
-                if (entry) entry->count = 1;
+                refcount_set_one(page + i);
             }
             if (pmm_locked) xscore_spin_unlock_irqrestore(&pmm_lock, flags);
             return page * PAGE_SIZE;
@@ -429,8 +491,7 @@ int xscore_pmm_free_pages(uint64_t physical_address, uint32_t order) {
     for (uint64_t i = 0; i < count; ++i) {
         uint64_t page = first_page + i;
         if (page < managed_page_count && page_is_used(page)) {
-            struct page_ref_entry *entry = refcount_entry(page, 0);
-            if (entry) entry->count = 0;
+            refcount_clear(page);
             mark_page_free(page);
             ++free_page_count;
         }

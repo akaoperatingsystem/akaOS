@@ -1,11 +1,11 @@
 #ifndef AKAOS_ASSERT_H
 #define AKAOS_ASSERT_H
 
-#include <stdlib.h>
-
 #if !defined(__cplusplus) && !defined(static_assert)
 #define static_assert _Static_assert
 #endif
+
+#include <stdlib.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,10 +18,11 @@ void __assert_fail(const char *assertion, const char *file,
 }
 #endif
 
+#endif /* AKAOS_ASSERT_H */
+
+#undef assert
 #ifndef NDEBUG
-#define assert(expression) ((expression) ? (void)0 : abort())
+#define assert(expression) ((expression) ? (void)0 : __assert_fail(#expression, __FILE__, __LINE__, __func__))
 #else
 #define assert(expression) ((void)0)
-#endif
-
 #endif

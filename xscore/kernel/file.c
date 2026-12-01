@@ -8,6 +8,7 @@
 #include <xscore/input.h>
 #include <xscore/framebuffer.h>
 #include <xscore/heap.h>
+#include <xscore/syscall.h>
 #include <xscore/thread.h>
 #include <xscore/audio.h>
 #include <xscore/net.h>
@@ -65,6 +66,7 @@
 #define XSCORE_PTY_BUF_SIZE 1024
 
 struct xscore_pipe {
+    xscore_spinlock_t lock;
     uint8_t buffer[XSCORE_PIPE_BUF_SIZE];
     uint32_t read_pos;
     uint32_t write_pos;
@@ -84,6 +86,7 @@ struct xscore_pty_buffer {
 };
 
 struct xscore_pty {
+    xscore_spinlock_t lock;
     struct xscore_pty_buffer to_master;
     struct xscore_pty_buffer to_slave;
     uint32_t master_descriptions;
@@ -205,6 +208,7 @@ static void file_release(struct xscore_file *file) {
         if (file->flags & FILE_PIPE) {
             struct xscore_pipe *pipe = file->pipe;
             if (pipe) {
+                uintptr_t pflags = xscore_spin_lock_irqsave(&pipe->lock);
                 if (file->flags & FILE_READABLE) {
                     if (pipe->readers > 0) --pipe->readers;
                 }
@@ -217,6 +221,8 @@ static void file_release(struct xscore_file *file) {
                     pipe->read_pos = 0;
                     pipe->write_pos = 0;
                 }
+                xscore_spin_unlock_irqrestore(&pipe->lock, pflags);
+                xscore_syscall_poll_wake_waiters();
             }
         }
         if (file->flags & FILE_SHM) {
@@ -226,19 +232,24 @@ static void file_release(struct xscore_file *file) {
             xscore_vfs_node_release(file->node_id);
         }
         if (file->flags & (FILE_PTY_MASTER | FILE_PTY_SLAVE)) {
-            if (file->pty) {
+            struct xscore_pty *pty = file->pty;
+            if (pty) {
+                uintptr_t pflags = xscore_spin_lock_irqsave(&pty->lock);
                 if ((file->flags & FILE_PTY_MASTER) &&
-                    file->pty->master_descriptions > 0) {
-                    --file->pty->master_descriptions;
+                    pty->master_descriptions > 0) {
+                    --pty->master_descriptions;
                 }
                 if ((file->flags & FILE_PTY_SLAVE) &&
-                    file->pty->slave_descriptions > 0) {
-                    --file->pty->slave_descriptions;
+                    pty->slave_descriptions > 0) {
+                    --pty->slave_descriptions;
                 }
-                if (file->pty->master_descriptions == 0 &&
-                    file->pty->slave_descriptions == 0) {
-                    xscore_vfs_node_release(file->pty->slave_node);
-                    file->pty->in_use = 0;
+                int release_pty = pty->master_descriptions == 0 &&
+                                  pty->slave_descriptions == 0;
+                uint32_t slave_node = pty->slave_node;
+                xscore_spin_unlock_irqrestore(&pty->lock, pflags);
+                if (release_pty) {
+                    xscore_vfs_node_release(slave_node);
+                    pty->in_use = 0;
                 }
             }
         }
@@ -665,7 +676,7 @@ int64_t xscore_fd_open_shm(struct xscore_fd_table *table, uint32_t object_id,
     return descriptor;
 }
 
-int64_t xscore_fd_open_input(struct xscore_fd_table *table) {
+int64_t xscore_fd_open_input(struct xscore_fd_table *table, uint32_t open_flags) {
     if (!table) return -AKAOS_EBADF;
     uintptr_t pool_flags = file_pool_acquire();
     struct xscore_file *file = 0;
@@ -675,8 +686,12 @@ int64_t xscore_fd_open_input(struct xscore_fd_table *table) {
             break;
         }
     }
-    if (!file) return -AKAOS_ENFILE;
-    file->flags = FILE_READABLE | FILE_INPUT;
+    if (!file) {
+        file_pool_release(pool_flags);
+        return -AKAOS_ENFILE;
+    }
+    file->flags = FILE_READABLE | FILE_INPUT |
+        ((open_flags & AKAOS_O_NONBLOCK) ? FILE_NONBLOCK : 0U);
     file->references = 0;
     file->offset = xscore_input_open_cursor();
     file->data = 0;
@@ -932,17 +947,6 @@ int xscore_fd_transfer_acquire(struct xscore_fd_table *table, int descriptor,
         descriptor >= XSCORE_FD_MAX) return -AKAOS_EBADF;
     struct xscore_file *file = fd_lookup_ref(table, descriptor);
     if (!file) return -AKAOS_EBADF;
-    uintptr_t operation_flags = file_operation_acquire(file);
-    uint32_t flags = file->flags;
-    file_operation_release(file, operation_flags);
-    /* Socket-to-socket reference cycles require Unix-socket garbage
-     * collection, which this first descriptor-passing tranche does not yet
-     * provide. Other open-file descriptions retain their normal shared
-     * offset/resource semantics across SCM_RIGHTS. */
-    if (flags & FILE_SOCKET) {
-        file_put(file);
-        return -AKAOS_EOPNOTSUPP;
-    }
     *transfer = file;
     return 0;
 }
@@ -1008,6 +1012,7 @@ int64_t xscore_fd_open_ptmx(struct xscore_fd_table *table) {
     for (uint32_t index = 0; index < XSCORE_PTY_MAX; ++index) {
         if (!pty_pool[index].in_use) {
             pty = &pty_pool[index];
+            xscore_spinlock_init(&pty->lock);
             pty->in_use = 1;
             pty->number = index;
             pty->master_descriptions = 1;
@@ -1406,41 +1411,58 @@ int xscore_fd_shm_state(struct xscore_fd_table *table, int descriptor,
     return 1;
 }
 
-static int64_t pty_buffer_read(struct xscore_pty_buffer *queue,
-                               uint32_t peer_descriptions, void *buffer,
-                               uint64_t length) {
-    while (queue->count == 0) {
-        if (peer_descriptions == 0) return 0;
+static int64_t pty_buffer_read(struct xscore_pty *pty, struct xscore_file *file,
+                               int to_master, void *buffer, uint64_t length) {
+    struct xscore_pty_buffer *queue = to_master ? &pty->to_master : &pty->to_slave;
+    uint8_t *destination = buffer;
+    for (;;) {
+        uintptr_t pflags = xscore_spin_lock_irqsave(&pty->lock);
+        if (queue->count > 0) {
+            uint64_t count = length < queue->count ? length : queue->count;
+            for (uint64_t index = 0; index < count; ++index) {
+                destination[index] = queue->data[queue->read_pos];
+                queue->read_pos = (queue->read_pos + 1) % XSCORE_PTY_BUF_SIZE;
+            }
+            queue->count -= (uint32_t)count;
+            xscore_spin_unlock_irqrestore(&pty->lock, pflags);
+            return (int64_t)count;
+        }
+        uint32_t peer = to_master ? pty->slave_descriptions : pty->master_descriptions;
+        xscore_spin_unlock_irqrestore(&pty->lock, pflags);
+        if (peer == 0) return 0;
+        if (__atomic_load_n(&file->flags, __ATOMIC_RELAXED) & FILE_NONBLOCK)
+            return -AKAOS_EAGAIN;
         if (xscore_process_signal_pending_current()) return -AKAOS_EINTR;
         xscore_thread_yield();
     }
-    uint64_t count = length < queue->count ? length : queue->count;
-    uint8_t *destination = buffer;
-    for (uint64_t index = 0; index < count; ++index) {
-        destination[index] = queue->data[queue->read_pos];
-        queue->read_pos = (queue->read_pos + 1) % XSCORE_PTY_BUF_SIZE;
-    }
-    queue->count -= (uint32_t)count;
-    return (int64_t)count;
 }
 
-static int64_t pty_buffer_write(struct xscore_pty_buffer *queue,
-                                uint32_t peer_descriptions,
+static int64_t pty_buffer_write(struct xscore_pty *pty, int to_slave,
                                 const void *buffer, uint64_t length) {
-    if (peer_descriptions == 0) return -AKAOS_EPIPE;
+    struct xscore_pty_buffer *queue = to_slave ? &pty->to_slave : &pty->to_master;
     uint64_t written = 0;
     const uint8_t *source = buffer;
     while (written < length) {
-        if (queue->count == XSCORE_PTY_BUF_SIZE) {
-            if (xscore_process_signal_pending_current()) {
-                return written ? (int64_t)written : -AKAOS_EINTR;
+        uintptr_t pflags = xscore_spin_lock_irqsave(&pty->lock);
+        uint32_t peer = to_slave ? pty->slave_descriptions : pty->master_descriptions;
+        if (peer == 0) {
+            xscore_spin_unlock_irqrestore(&pty->lock, pflags);
+            return written ? (int64_t)written : -AKAOS_EPIPE;
+        }
+        if (queue->count < XSCORE_PTY_BUF_SIZE) {
+            while (written < length && queue->count < XSCORE_PTY_BUF_SIZE) {
+                queue->data[queue->write_pos] = source[written++];
+                queue->write_pos = (queue->write_pos + 1) % XSCORE_PTY_BUF_SIZE;
+                ++queue->count;
             }
-            xscore_thread_yield();
+            xscore_spin_unlock_irqrestore(&pty->lock, pflags);
             continue;
         }
-        queue->data[queue->write_pos] = source[written++];
-        queue->write_pos = (queue->write_pos + 1) % XSCORE_PTY_BUF_SIZE;
-        ++queue->count;
+        xscore_spin_unlock_irqrestore(&pty->lock, pflags);
+        if (xscore_process_signal_pending_current()) {
+            return written ? (int64_t)written : -AKAOS_EINTR;
+        }
+        xscore_thread_yield();
     }
     return (int64_t)written;
 }
@@ -1450,57 +1472,71 @@ static int64_t pty_master_input(struct xscore_pty *pty, const void *buffer,
     const uint8_t *source = buffer;
     for (uint64_t index = 0; index < length; ++index) {
         uint8_t c = source[index];
+        int signal_to_send = 0;
+        int send_raw_byte = 0;
+        int send_erase = 0;
+        int send_echo = 0;
+        uint8_t canonical_copy[256];
+        uint32_t canonical_copy_len = 0;
+
+        uintptr_t pflags = xscore_spin_lock_irqsave(&pty->lock);
         if (c == '\r' && (pty->termios.c_iflag & AKAOS_ICRNL)) c = '\n';
         if ((pty->termios.c_lflag & AKAOS_ISIG) &&
             c == pty->termios.c_cc[AKAOS_VINTR]) {
-            (void)xscore_process_signal_foreground(AKAOS_SIGINT);
             pty->canonical_length = 0;
-            continue;
-        }
-        if ((pty->termios.c_lflag & AKAOS_ISIG) &&
-            c == pty->termios.c_cc[AKAOS_VSUSP]) {
-            (void)xscore_process_signal_foreground(AKAOS_SIGTSTP);
+            signal_to_send = AKAOS_SIGINT;
+        } else if ((pty->termios.c_lflag & AKAOS_ISIG) &&
+                   c == pty->termios.c_cc[AKAOS_VSUSP]) {
             pty->canonical_length = 0;
-            continue;
-        }
-        if ((pty->termios.c_lflag & AKAOS_ICANON) == 0) {
-            int64_t result = pty_buffer_write(&pty->to_slave,
-                                              pty->slave_descriptions, &c, 1);
-            if (result < 0) return index ? (int64_t)index : result;
+            signal_to_send = AKAOS_SIGTSTP;
+        } else if ((pty->termios.c_lflag & AKAOS_ICANON) == 0) {
+            send_raw_byte = 1;
+            send_echo = (pty->termios.c_lflag & AKAOS_ECHO) != 0;
         } else if (c == pty->termios.c_cc[AKAOS_VERASE] || c == '\b') {
             if (pty->canonical_length > 0) --pty->canonical_length;
-            if ((pty->termios.c_lflag & AKAOS_ECHO) &&
-                (pty->termios.c_lflag & AKAOS_ECHOE)) {
-                static const uint8_t erase[] = {'\b', ' ', '\b'};
-                (void)pty_buffer_write(&pty->to_master,
-                                       pty->master_descriptions, erase,
-                                       sizeof(erase));
-            }
-            continue;
+            send_erase = (pty->termios.c_lflag & AKAOS_ECHO) &&
+                         (pty->termios.c_lflag & AKAOS_ECHOE);
         } else if (c == pty->termios.c_cc[AKAOS_VEOF]) {
             if (pty->canonical_length) {
-                int64_t result = pty_buffer_write(
-                    &pty->to_slave, pty->slave_descriptions, pty->canonical,
-                    pty->canonical_length);
-                if (result < 0) return index ? (int64_t)index : result;
+                canonical_copy_len = pty->canonical_length;
+                for (uint32_t i = 0; i < canonical_copy_len; ++i)
+                    canonical_copy[i] = pty->canonical[i];
                 pty->canonical_length = 0;
             }
-            continue;
+            send_echo = 0;
         } else {
             if (pty->canonical_length < sizeof(pty->canonical)) {
                 pty->canonical[pty->canonical_length++] = c;
             }
             if (c == '\n') {
-                int64_t result = pty_buffer_write(
-                    &pty->to_slave, pty->slave_descriptions, pty->canonical,
-                    pty->canonical_length);
-                if (result < 0) return index ? (int64_t)index : result;
+                canonical_copy_len = pty->canonical_length;
+                for (uint32_t i = 0; i < canonical_copy_len; ++i)
+                    canonical_copy[i] = pty->canonical[i];
                 pty->canonical_length = 0;
             }
+            send_echo = (pty->termios.c_lflag & AKAOS_ECHO) != 0;
         }
-        if (pty->termios.c_lflag & AKAOS_ECHO) {
-            (void)pty_buffer_write(&pty->to_master,
-                                   pty->master_descriptions, &c, 1);
+        xscore_spin_unlock_irqrestore(&pty->lock, pflags);
+
+        if (signal_to_send != 0) {
+            (void)xscore_process_signal_foreground(signal_to_send);
+            continue;
+        }
+        if (send_erase) {
+            static const uint8_t erase[] = {'\b', ' ', '\b'};
+            (void)pty_buffer_write(pty, 0, erase, sizeof(erase));
+            continue;
+        }
+        if (send_raw_byte) {
+            int64_t result = pty_buffer_write(pty, 1, &c, 1);
+            if (result < 0) return index ? (int64_t)index : result;
+        } else if (canonical_copy_len > 0) {
+            int64_t result = pty_buffer_write(pty, 1, canonical_copy,
+                                              canonical_copy_len);
+            if (result < 0) return index ? (int64_t)index : result;
+        }
+        if (send_echo) {
+            (void)pty_buffer_write(pty, 0, &c, 1);
         }
     }
     return (int64_t)length;
@@ -1583,7 +1619,8 @@ static int64_t fd_read_file(struct xscore_file *file, void *buffer,
         while (!xscore_process_signalfd_take(file->signal_mask,
                                              &signal_number, &sender_pid,
                                              &sender_uid)) {
-            if (file->flags & FILE_NONBLOCK) return -AKAOS_EAGAIN;
+            if (__atomic_load_n(&file->flags, __ATOMIC_RELAXED) & FILE_NONBLOCK)
+                return -AKAOS_EAGAIN;
             if (xscore_process_signal_pending_current()) return -AKAOS_EINTR;
             xscore_thread_yield();
         }
@@ -1623,9 +1660,6 @@ static int64_t fd_read_file(struct xscore_file *file, void *buffer,
         file->offset += bytes_read;
         return (int64_t)bytes_read;
     }
-    if (file->flags & FILE_CONSOLE) {
-        return xscore_tty_read(buffer, length);
-    }
     if (file->flags & FILE_NULL) return 0;
     if (file->flags & FILE_ZERO) {
         uint8_t *destination = buffer;
@@ -1636,37 +1670,11 @@ static int64_t fd_read_file(struct xscore_file *file, void *buffer,
     }
     if (file->flags & FILE_RANDOM)
         return xscore_random_read(buffer, (size_t)length);
-    if (file->flags & FILE_PTY_MASTER) {
-        return pty_buffer_read(&file->pty->to_master,
-                               file->pty->slave_descriptions, buffer, length);
-    }
-    if (file->flags & FILE_PTY_SLAVE) {
-        return pty_buffer_read(&file->pty->to_slave,
-                               file->pty->master_descriptions, buffer, length);
-    }
     if (file->flags & FILE_AUDIO) {
         return xscore_audio_read(buffer, length);
     }
     if (file->flags & FILE_NET) {
         return xscore_net_receive(buffer, length);
-    }
-    if (file->flags & FILE_SOCKET) {
-        /* A socket without data does not fail, it waits.  The socket layer
-         * answers with EAGAIN when nothing has arrived yet, and a descriptor
-         * that is not in non blocking mode waits for the data instead of
-         * handing the failure to the program. */
-        int64_t result;
-        for (;;) {
-            result = xscore_socket_receive((int)file->node_id, buffer, length);
-            if (result != -AKAOS_EAGAIN) break;
-            if (file->flags & FILE_NONBLOCK) break;
-            if (xscore_process_signal_pending_current()) return -AKAOS_EINTR;
-            xscore_thread_yield();
-        }
-        return result;
-    }
-    if (file->flags & FILE_INPUT) {
-        return xscore_input_read(&file->offset, buffer, length);
     }
     if (file->flags & FILE_FRAMEBUFFER) {
         if (file->offset != 0) return 0;
@@ -1679,28 +1687,6 @@ static int64_t fd_read_file(struct xscore_file *file, void *buffer,
         file->offset = sizeof(info);
         return (int64_t)sizeof(info);
     }
-    if (file->flags & FILE_PIPE) {
-        struct xscore_pipe *pipe = file->pipe;
-        if (!pipe) return -AKAOS_EBADF;
-        while (pipe->count == 0) {
-            if (pipe->writers == 0) {
-                return 0; /* EOF */
-            }
-            if (file->flags & FILE_NONBLOCK) return -AKAOS_EAGAIN;
-            if (xscore_process_signal_pending_current()) {
-                return -AKAOS_EINTR;
-            }
-            xscore_thread_yield();
-        }
-        uint64_t to_read = length < (uint64_t)pipe->count ? length : (uint64_t)pipe->count;
-        uint8_t *dest = (uint8_t *)buffer;
-        for (uint64_t i = 0; i < to_read; ++i) {
-            dest[i] = pipe->buffer[pipe->read_pos];
-            pipe->read_pos = (pipe->read_pos + 1) % XSCORE_PIPE_BUF_SIZE;
-        }
-        pipe->count -= (uint32_t)to_read;
-        return (int64_t)to_read;
-    }
     (void)buffer;
     return -AKAOS_EAGAIN;
 }
@@ -1709,8 +1695,131 @@ int64_t xscore_fd_read(struct xscore_fd_table *table, int descriptor,
                        void *buffer, uint64_t length) {
     struct xscore_file *file = fd_lookup_ref(table, descriptor);
     if (!file) return -AKAOS_EBADF;
+
+    /* Blocking/yielding device paths MUST NOT hold file->operation_lock
+     * (an irqsave spinlock) across xscore_thread_yield(), otherwise any
+     * sibling or child touching the shared description (e.g., isatty(0),
+     * poll(), or concurrent PTY/socket write) deadlocks with CLI held. */
     uintptr_t operation_flags = file_operation_acquire(file);
-    int64_t result = fd_read_file(file, buffer, length);
+    uint32_t flags = file->flags;
+    if ((flags & FILE_READABLE) == 0) {
+        file_operation_release(file, operation_flags);
+        file_put(file);
+        return -AKAOS_EBADF;
+    }
+    if (length == 0) {
+        file_operation_release(file, operation_flags);
+        file_put(file);
+        return 0;
+    }
+    if (flags & FILE_DIRECTORY) {
+        file_operation_release(file, operation_flags);
+        file_put(file);
+        return -AKAOS_EISDIR;
+    }
+
+    int64_t result;
+    if (flags & FILE_SIGNALFD) {
+        file_operation_release(file, operation_flags);
+        result = fd_read_file(file, buffer, length);
+        file_put(file);
+        return result;
+    }
+    if (flags & FILE_CONSOLE) {
+        file_operation_release(file, operation_flags);
+        result = xscore_tty_read(buffer, length);
+        file_put(file);
+        return result;
+    }
+    if (flags & (FILE_PTY_MASTER | FILE_PTY_SLAVE)) {
+        struct xscore_pty *pty = file->pty;
+        file_operation_release(file, operation_flags);
+        result = pty ? pty_buffer_read(pty, file, (flags & FILE_PTY_MASTER) != 0,
+                                       buffer, length)
+                     : -AKAOS_EBADF;
+        file_put(file);
+        return result;
+    }
+    if (flags & FILE_SOCKET) {
+        int sock_id = (int)file->node_id;
+        file_operation_release(file, operation_flags);
+        for (;;) {
+            result = xscore_socket_receive(sock_id, buffer, length);
+            if (result != -AKAOS_EAGAIN) break;
+            if (__atomic_load_n(&file->flags, __ATOMIC_RELAXED) & FILE_NONBLOCK)
+                break;
+            if (xscore_process_signal_pending_current()) {
+                result = -AKAOS_EINTR;
+                break;
+            }
+            xscore_thread_yield();
+        }
+        file_put(file);
+        return result;
+    }
+    if (flags & FILE_INPUT) {
+        for (;;) {
+            result = xscore_input_read_ready(&file->offset, buffer, length);
+            uint32_t cur_flags = file->flags;
+            file_operation_release(file, operation_flags);
+            if (result != -AKAOS_EAGAIN) {
+                file_put(file);
+                return result;
+            }
+            if (cur_flags & FILE_NONBLOCK) {
+                file_put(file);
+                return -AKAOS_EAGAIN;
+            }
+            if (xscore_process_signal_pending_current()) {
+                file_put(file);
+                return -AKAOS_EINTR;
+            }
+            xscore_thread_yield();
+            operation_flags = file_operation_acquire(file);
+        }
+    }
+    if (flags & FILE_PIPE) {
+        struct xscore_pipe *pipe = file->pipe;
+        file_operation_release(file, operation_flags);
+        if (!pipe) {
+            file_put(file);
+            return -AKAOS_EBADF;
+        }
+        uint8_t *dest = (uint8_t *)buffer;
+        for (;;) {
+            uintptr_t pflags = xscore_spin_lock_irqsave(&pipe->lock);
+            if (pipe->count > 0) {
+                uint64_t to_read = length < (uint64_t)pipe->count
+                                       ? length
+                                       : (uint64_t)pipe->count;
+                for (uint64_t i = 0; i < to_read; ++i) {
+                    dest[i] = pipe->buffer[pipe->read_pos];
+                    pipe->read_pos = (pipe->read_pos + 1) % XSCORE_PIPE_BUF_SIZE;
+                }
+                pipe->count -= (uint32_t)to_read;
+                xscore_spin_unlock_irqrestore(&pipe->lock, pflags);
+                file_put(file);
+                return (int64_t)to_read;
+            }
+            uint32_t writers = pipe->writers;
+            xscore_spin_unlock_irqrestore(&pipe->lock, pflags);
+            if (writers == 0) {
+                file_put(file);
+                return 0; /* EOF */
+            }
+            if (__atomic_load_n(&file->flags, __ATOMIC_RELAXED) & FILE_NONBLOCK) {
+                file_put(file);
+                return -AKAOS_EAGAIN;
+            }
+            if (xscore_process_signal_pending_current()) {
+                file_put(file);
+                return -AKAOS_EINTR;
+            }
+            xscore_thread_yield();
+        }
+    }
+
+    result = fd_read_file(file, buffer, length);
     file_operation_release(file, operation_flags);
     file_put(file);
     return result;
@@ -1757,39 +1866,6 @@ static int64_t fd_write_file(struct xscore_file *file, int descriptor,
         file->offset += bytes_written;
         return (int64_t)bytes_written;
     }
-    if (file->flags & FILE_PIPE) {
-        struct xscore_pipe *pipe = file->pipe;
-        if (!pipe) return -AKAOS_EBADF;
-        if (pipe->readers == 0) {
-            return -AKAOS_EPIPE;
-        }
-        uint64_t written = 0;
-        const uint8_t *src = (const uint8_t *)buffer;
-        while (written < length) {
-            if (pipe->readers == 0) {
-                if (written > 0) return (int64_t)written;
-                return -AKAOS_EPIPE;
-            }
-            if (pipe->count >= XSCORE_PIPE_BUF_SIZE) {
-                if (file->flags & FILE_NONBLOCK)
-                    return written > 0 ? (int64_t)written : -AKAOS_EAGAIN;
-                if (xscore_process_signal_pending_current()) {
-                    return written > 0 ? (int64_t)written : -AKAOS_EINTR;
-                }
-                xscore_thread_yield();
-                continue;
-            }
-            uint32_t space = XSCORE_PIPE_BUF_SIZE - pipe->count;
-            uint64_t chunk = (length - written) < (uint64_t)space ? (length - written) : (uint64_t)space;
-            for (uint64_t i = 0; i < chunk; ++i) {
-                pipe->buffer[pipe->write_pos] = src[written + i];
-                pipe->write_pos = (pipe->write_pos + 1) % XSCORE_PIPE_BUF_SIZE;
-            }
-            pipe->count += (uint32_t)chunk;
-            written += chunk;
-        }
-        return (int64_t)written;
-    }
     if (file->flags & FILE_FRAMEBUFFER) {
         int64_t result = xscore_framebuffer_write(file->offset, buffer,
                                                    length);
@@ -1803,44 +1879,7 @@ static int64_t fd_write_file(struct xscore_file *file, int descriptor,
     if (file->flags & FILE_NET) {
         return xscore_net_transmit(buffer, length);
     }
-    if (file->flags & FILE_SOCKET) {
-        /* A socket whose peer has no room does not fail, it waits. */
-        int64_t result;
-        for (;;) {
-            result = xscore_socket_send((int)file->node_id, buffer, length);
-            if (result != -AKAOS_EAGAIN) break;
-            if (file->flags & FILE_NONBLOCK) break;
-            if (xscore_process_signal_pending_current()) return -AKAOS_EINTR;
-            xscore_thread_yield();
-        }
-        return result;
-    }
     if (file->flags & (FILE_NULL | FILE_ZERO)) return (int64_t)length;
-    if (file->flags & FILE_PTY_MASTER) {
-        return pty_master_input(file->pty, buffer, length);
-    }
-    if (file->flags & FILE_PTY_SLAVE) {
-        const uint8_t *source = buffer;
-        uint64_t written = 0;
-        while (written < length) {
-            if (source[written] == '\n' &&
-                (file->pty->termios.c_oflag & AKAOS_OPOST) &&
-                (file->pty->termios.c_oflag & AKAOS_ONLCR)) {
-                static const uint8_t crlf[] = {'\r', '\n'};
-                int64_t result = pty_buffer_write(
-                    &file->pty->to_master, file->pty->master_descriptions,
-                    crlf, sizeof(crlf));
-                if (result < 0) return written ? (int64_t)written : result;
-            } else {
-                int64_t result = pty_buffer_write(
-                    &file->pty->to_master, file->pty->master_descriptions,
-                    &source[written], 1);
-                if (result < 0) return written ? (int64_t)written : result;
-            }
-            ++written;
-        }
-        return (int64_t)written;
-    }
     const char *text = buffer;
     if (descriptor == 1 || (file->flags & FILE_CONSOLE)) {
         xscore_tty_record_output(text, (size_t)length);
@@ -1864,6 +1903,120 @@ int64_t xscore_fd_write(struct xscore_fd_table *table, int descriptor,
     struct xscore_file *file = fd_lookup_ref(table, descriptor);
     if (!file) return -AKAOS_EBADF;
     uintptr_t operation_flags = file_operation_acquire(file);
+    uint32_t flags = file->flags;
+    if ((flags & FILE_WRITABLE) == 0) {
+        file_operation_release(file, operation_flags);
+        file_put(file);
+        return -AKAOS_EBADF;
+    }
+
+    if (flags & FILE_PIPE) {
+        struct xscore_pipe *pipe = file->pipe;
+        file_operation_release(file, operation_flags);
+        if (!pipe) {
+            file_put(file);
+            return -AKAOS_EBADF;
+        }
+        uint64_t written = 0;
+        const uint8_t *src = (const uint8_t *)buffer;
+        while (written < length) {
+            uintptr_t pflags = xscore_spin_lock_irqsave(&pipe->lock);
+            if (pipe->readers == 0) {
+                xscore_spin_unlock_irqrestore(&pipe->lock, pflags);
+                file_put(file);
+                return written > 0 ? (int64_t)written : -AKAOS_EPIPE;
+            }
+            if (pipe->count < XSCORE_PIPE_BUF_SIZE) {
+                uint32_t space = XSCORE_PIPE_BUF_SIZE - pipe->count;
+                uint64_t chunk = (length - written) < (uint64_t)space
+                                     ? (length - written)
+                                     : (uint64_t)space;
+                for (uint64_t i = 0; i < chunk; ++i) {
+                    pipe->buffer[pipe->write_pos] = src[written + i];
+                    pipe->write_pos = (pipe->write_pos + 1) % XSCORE_PIPE_BUF_SIZE;
+                }
+                pipe->count += (uint32_t)chunk;
+                written += chunk;
+                xscore_spin_unlock_irqrestore(&pipe->lock, pflags);
+                xscore_syscall_poll_wake_waiters();
+                continue;
+            }
+            xscore_spin_unlock_irqrestore(&pipe->lock, pflags);
+            if (__atomic_load_n(&file->flags, __ATOMIC_RELAXED) & FILE_NONBLOCK) {
+                file_put(file);
+                return written > 0 ? (int64_t)written : -AKAOS_EAGAIN;
+            }
+            if (xscore_process_signal_pending_current()) {
+                file_put(file);
+                return written > 0 ? (int64_t)written : -AKAOS_EINTR;
+            }
+            xscore_thread_yield();
+        }
+        file_put(file);
+        return (int64_t)written;
+    }
+
+    if (flags & FILE_SOCKET) {
+        int sock_id = (int)file->node_id;
+        file_operation_release(file, operation_flags);
+        int64_t result;
+        for (;;) {
+            result = xscore_socket_send(sock_id, buffer, length);
+            if (result != -AKAOS_EAGAIN) break;
+            if (__atomic_load_n(&file->flags, __ATOMIC_RELAXED) & FILE_NONBLOCK)
+                break;
+            if (xscore_process_signal_pending_current()) {
+                result = -AKAOS_EINTR;
+                break;
+            }
+            xscore_thread_yield();
+        }
+        file_put(file);
+        return result;
+    }
+
+    if (flags & FILE_PTY_MASTER) {
+        struct xscore_pty *pty = file->pty;
+        file_operation_release(file, operation_flags);
+        int64_t result = pty ? pty_master_input(pty, buffer, length) : -AKAOS_EBADF;
+        file_put(file);
+        return result;
+    }
+
+    if (flags & FILE_PTY_SLAVE) {
+        struct xscore_pty *pty = file->pty;
+        file_operation_release(file, operation_flags);
+        if (!pty) {
+            file_put(file);
+            return -AKAOS_EBADF;
+        }
+        const uint8_t *source = buffer;
+        uint64_t written = 0;
+        while (written < length) {
+            uintptr_t pflags = xscore_spin_lock_irqsave(&pty->lock);
+            int opost_nl = (pty->termios.c_oflag & AKAOS_OPOST) &&
+                           (pty->termios.c_oflag & AKAOS_ONLCR);
+            xscore_spin_unlock_irqrestore(&pty->lock, pflags);
+            if (source[written] == '\n' && opost_nl) {
+                static const uint8_t crlf[] = {'\r', '\n'};
+                int64_t result = pty_buffer_write(pty, 0, crlf, sizeof(crlf));
+                if (result < 0) {
+                    file_put(file);
+                    return written ? (int64_t)written : result;
+                }
+            } else {
+                int64_t result = pty_buffer_write(pty, 0, &source[written], 1);
+                if (result < 0) {
+                    file_put(file);
+                    return written ? (int64_t)written : result;
+                }
+            }
+            ++written;
+        }
+        file_put(file);
+        return (int64_t)written;
+    }
+
     int64_t result = fd_write_file(file, descriptor, buffer, length);
     file_operation_release(file, operation_flags);
     file_put(file);
@@ -2308,6 +2461,7 @@ int xscore_pipe_create(struct xscore_fd_table *table, int *out_read_fd,
         return -AKAOS_ENFILE;
     }
 
+    xscore_spinlock_init(&pipe->lock);
     pipe->read_pos = 0;
     pipe->write_pos = 0;
     pipe->count = 0;

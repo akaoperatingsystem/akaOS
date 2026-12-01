@@ -1,0 +1,66 @@
+diff --git a/src/libudev/libudev-queue.c b/src/libudev/libudev-queue.c
+--- a/src/libudev/libudev-queue.c
++++ b/src/libudev/libudev-queue.c
+@@ -3,7 +3,9 @@
+   Copyright © 2009 Alan Jenkins <alan-jenkins@tuffmail.co.uk>
+ ***/
+ 
++#ifdef HAVE_SYS_INOTIFY_H
+ #include <sys/inotify.h>
++#endif
+ #include <unistd.h>
+ 
+ #include "libudev.h"
+@@ -207,6 +209,9 @@
+         if (udev_queue->fd >= 0)
+                 return udev_queue->fd;
+ 
++#ifndef HAVE_SYS_INOTIFY_H
++        return -ENOSYS;
++#else
+         fd = inotify_init1(IN_CLOEXEC);
+         if (fd < 0)
+                 return -errno;
+@@ -215,6 +220,7 @@
+                 return -errno;
+ 
+         return udev_queue->fd = TAKE_FD(fd);
++#endif
+ }
+ 
+ /**
+diff --git a/src/basic/basic-forward.h b/src/basic/basic-forward.h
+--- a/src/basic/basic-forward.h
++++ b/src/basic/basic-forward.h
+@@ -57,8 +57,13 @@
+ 
+ /* To forward declare FILE and DIR, we have to declare the internal struct names for them. Since these are
+  * used for C++ symbol name mangling, they're effectively part of the ABI and won't actually change. */
++#ifdef __AKAOS__
++typedef struct __akaos_FILE FILE;
++typedef struct __akaos_DIR DIR;
++#else
+ typedef struct _IO_FILE FILE;
+ typedef struct __dirstream DIR;
++#endif
+ 
+ /* 3rd-party library forward declarations */
+ 
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -696,14 +696,6 @@
+ 
+ #####################################################################
+ 
+-foreach header : [
+-        'crypt.h',
+-]
+-
+-        if not cc.has_header(header)
+-                error(f'Header file @header@ not found')
+-        endif
+-endforeach
+ 
+ foreach header : [
+         'sys/sdt.h',

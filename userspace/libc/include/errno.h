@@ -33,6 +33,7 @@
 #define EMFILE AKAOS_EMFILE
 #define EROFS AKAOS_EROFS
 #define EPIPE AKAOS_EPIPE
+#define EFBIG AKAOS_EFBIG
 #define ENOSPC AKAOS_ENOSPC
 #define ESPIPE AKAOS_ESPIPE
 #define EPROTO AKAOS_EPROTO
@@ -73,16 +74,47 @@
 #define ENOBUFS AKAOS_ENOBUFS
 #define EISCONN AKAOS_EISCONN
 #define ETOOMANYREFS AKAOS_ETOOMANYREFS
+#define ENOTBLK AKAOS_ENOTBLK
+#define ETXTBSY AKAOS_ETXTBSY
+#define EMLINK AKAOS_EMLINK
+#define ENOMSG AKAOS_ENOMSG
+#define EIDRM AKAOS_EIDRM
+#define ENODATA AKAOS_ENODATA
+#ifndef ETIME
+#define ETIME AKAOS_ETIME
+#endif
+#define EREMOTE AKAOS_EREMOTE
+#define ECOMM AKAOS_ECOMM
+#define EMULTIHOP AKAOS_EMULTIHOP
+#define EUSERS AKAOS_EUSERS
 #define EHOSTDOWN AKAOS_EHOSTDOWN
 #define EALREADY AKAOS_EALREADY
+#define ESTALE AKAOS_ESTALE
+#define EREMOTEIO AKAOS_EREMOTEIO
+#define EDQUOT AKAOS_EDQUOT
+#define ENOMEDIUM AKAOS_ENOMEDIUM
+#define EMEDIUMTYPE AKAOS_EMEDIUMTYPE
+#define EOWNERDEAD AKAOS_EOWNERDEAD
+#define ENOTRECOVERABLE AKAOS_ENOTRECOVERABLE
+#define EDEADLOCK EDEADLK
+#define ENOANO 55
+#define ENOSR 63
+#define ENONET 64
+#define ESTRPIPE 86
 
 /* POSIX requires errno to be private to the calling thread.  Use libc's
  * accessor rather than compiler TLS here: akaOS ELF executables use a custom
  * loader ABI and do not rely on PT_TLS for ordinary static user programs. */
 #ifdef __cplusplus
-extern "C" int *__errno_location(void);
-#else
+extern "C" {
+#endif
 int *__errno_location(void);
+#ifdef _GNU_SOURCE
+extern char *program_invocation_name;
+extern char *program_invocation_short_name;
+#endif
+#ifdef __cplusplus
+}
 #endif
 #define errno (*__errno_location())
 

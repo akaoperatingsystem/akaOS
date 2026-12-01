@@ -131,6 +131,12 @@
 #define AKAOS_SYSCALL_CAPGET 94
 #define AKAOS_SYSCALL_CAPSET 95
 #define AKAOS_SYSCALL_SECCOMP 96
+/* System V shared memory.  These use the same three-scalar-argument native
+ * ABI as the other process and memory syscalls on every architecture. */
+#define AKAOS_SYSCALL_SHMGET 97
+#define AKAOS_SYSCALL_SHMAT 98
+#define AKAOS_SYSCALL_SHMDT 99
+#define AKAOS_SYSCALL_SHMCTL 100
 
 #define AKAOS_LOCK_SH 1
 #define AKAOS_LOCK_EX 2
@@ -173,6 +179,33 @@ struct akaos_memfd_create_args {
     uint32_t name_length;
     uint32_t flags;
 };
+
+/* Native-width System V shared-memory status block.  Keep the field types
+ * identical to libc's struct shmid_ds on each target, including 32-bit ports. */
+struct akaos_ipc_perm {
+    int32_t __key;
+    uint32_t uid;
+    uint32_t gid;
+    uint32_t cuid;
+    uint32_t cgid;
+    uint16_t mode;
+    uint16_t __seq;
+};
+
+struct akaos_shmid_ds {
+    struct akaos_ipc_perm shm_perm;
+    size_t shm_segsz;
+    long shm_atime;
+    long shm_dtime;
+    long shm_ctime;
+    int32_t shm_cpid;
+    int32_t shm_lpid;
+    unsigned long shm_nattch;
+};
+
+#define AKAOS_SHM_RDONLY 010000
+#define AKAOS_SHM_RND    020000
+#define AKAOS_SHM_REMAP  040000
 
 #define AKAOS_AT_FDCWD (-100)
 #define AKAOS_AT_REMOVEDIR UINT32_C(0x200)
@@ -319,10 +352,13 @@ struct akaos_spawnve_args {
 #define AKAOS_POSIX_SPAWN_SETPGROUP UINT32_C(0x02)
 #define AKAOS_POSIX_SPAWN_SETSIGDEF UINT32_C(0x04)
 #define AKAOS_POSIX_SPAWN_SETSIGMASK UINT32_C(0x08)
+#define AKAOS_POSIX_SPAWN_SETSID UINT32_C(0x80)
 
 #define AKAOS_SPAWN_ACTION_CLOSE 1U
 #define AKAOS_SPAWN_ACTION_DUP2 2U
 #define AKAOS_SPAWN_ACTION_CLOSEFROM 3U
+#define AKAOS_SPAWN_ACTION_OPEN 4U
+#define AKAOS_SPAWN_ACTION_CHDIR 5U
 
 struct akaos_spawn_file_action {
     uint32_t type;

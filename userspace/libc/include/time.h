@@ -50,6 +50,10 @@ struct timezone {
 #define CLOCK_MONOTONIC 1
 #define CLOCK_PROCESS_CPUTIME_ID 2
 #define CLOCK_THREAD_CPUTIME_ID 3
+#define CLOCK_BOOTTIME 7
+#define CLOCK_REALTIME_ALARM 8
+#define CLOCK_BOOTTIME_ALARM 9
+#define TIMER_ABSTIME 1U
 
 #ifdef __cplusplus
 extern "C" {
@@ -62,6 +66,8 @@ extern int daylight;
 extern char *tzname[2];
 void tzset(void);
 int nanosleep(const struct timespec *requested, struct timespec *remaining);
+int clock_nanosleep(clockid_t clock_id, int flags,
+                    const struct timespec *requested, struct timespec *remaining);
 time_t time(time_t *result);
 double difftime(time_t end_time, time_t start_time);
 int gettimeofday(struct timeval *value, void *timezone);
@@ -74,10 +80,12 @@ char *asctime_r(const struct tm *value, char *buffer);
 char *ctime(const time_t *clock);
 char *ctime_r(const time_t *clock, char *buffer);
 time_t mktime(struct tm *value);
+time_t timegm(struct tm *value);
 size_t strftime(char *destination, size_t capacity, const char *format,
                 const struct tm *value);
 size_t strftime_l(char *destination, size_t capacity, const char *format,
                   const struct tm *value, locale_t locale);
+char *strptime(const char *s, const char *format, struct tm *tm);
 
 #ifdef __cplusplus
 }

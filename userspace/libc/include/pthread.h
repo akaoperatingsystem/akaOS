@@ -13,47 +13,14 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <sys/types.h>
+#include <sched.h>
 #include <signal.h>
 #include <time.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-typedef uint32_t pthread_t;
-typedef uint32_t pthread_key_t;
-typedef struct {
-    volatile uint32_t state;
-    pthread_t owner;
-    uint32_t recursion;
-    int type;
-    int pshared;
-} pthread_mutex_t;
-typedef struct {
-    volatile uint32_t sequence;
-    int pshared;
-    int clock_id;
-} pthread_cond_t;
-typedef struct { volatile uint32_t state; } pthread_once_t;
-typedef struct {
-    volatile uint32_t state;
-    uint32_t trip_count;
-    volatile uint32_t generation;
-    int pshared;
-} pthread_barrier_t;
-typedef struct {
-    uint32_t flags;
-    size_t stack_size;
-    int detach_state;
-} pthread_attr_t;
-typedef struct { int type; int pshared; } pthread_mutexattr_t;
-typedef struct { int pshared; int clock_id; } pthread_condattr_t;
-typedef struct { int pshared; } pthread_rwlockattr_t;
-typedef struct { int pshared; } pthread_barrierattr_t;
-typedef struct {
-    volatile uint32_t state;
-    int pshared;
-} pthread_rwlock_t;
 
 #define PTHREAD_MUTEX_INITIALIZER { 0U }
 #define PTHREAD_COND_INITIALIZER  { 0U }
@@ -87,6 +54,10 @@ int pthread_attr_getstack(const pthread_attr_t *attributes,
 int pthread_attr_setdetachstate(pthread_attr_t *attributes, int state);
 int pthread_attr_getdetachstate(const pthread_attr_t *attributes, int *state);
 int pthread_getattr_np(pthread_t thread, pthread_attr_t *attributes);
+int pthread_setname_np(pthread_t thread, const char *name);
+int pthread_getname_np(pthread_t thread, char *name, size_t len);
+int pthread_setaffinity_np(pthread_t thread, size_t cpusetsize, const cpu_set_t *cpuset);
+int pthread_getaffinity_np(pthread_t thread, size_t cpusetsize, cpu_set_t *cpuset);
 
 int pthread_mutexattr_init(pthread_mutexattr_t *attributes);
 int pthread_mutexattr_destroy(pthread_mutexattr_t *attributes);
@@ -99,6 +70,8 @@ int pthread_mutexattr_getpshared(const pthread_mutexattr_t *attributes,
 int pthread_mutex_init(pthread_mutex_t *mutex, const void *attributes);
 int pthread_mutex_destroy(pthread_mutex_t *mutex);
 int pthread_mutex_lock(pthread_mutex_t *mutex);
+int pthread_mutex_timedlock(pthread_mutex_t *mutex,
+                            const struct timespec *abstime);
 int pthread_mutex_trylock(pthread_mutex_t *mutex);
 int pthread_mutex_unlock(pthread_mutex_t *mutex);
 

@@ -175,8 +175,7 @@ def main():
             kept_base_entries = []
             for entry in base_entries:
                 path = entry["path"]
-                if any(path == prefix or path.startswith(prefix + "/")
-                       for prefix in prefixes):
+                if any(path.startswith(prefix) for prefix in prefixes):
                     excluded_count += 1
                 else:
                     kept_base_entries.append(entry)
@@ -184,8 +183,7 @@ def main():
             kept_overlay_entries = []
             for entry in overlay_entries:
                 path = entry["path"]
-                if any(path == prefix or path.startswith(prefix + "/")
-                       for prefix in prefixes):
+                if any(path.startswith(prefix) for prefix in prefixes):
                     excluded_count += 1
                 else:
                     kept_overlay_entries.append(entry)

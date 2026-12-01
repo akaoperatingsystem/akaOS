@@ -1,0 +1,29 @@
+diff --git a/providers/implementations/rands/seeding/rand_unix.c b/providers/implementations/rands/seeding/rand_unix.c
+--- a/providers/implementations/rands/seeding/rand_unix.c
++++ b/providers/implementations/rands/seeding/rand_unix.c
+@@ -22,7 +22,13 @@
+ #include "prov/seeding.h"
+ 
+ #ifndef OPENSSL_SYS_UEFI
+-# ifdef __linux
++# ifdef __AKAOS__
++#  include <sys/random.h>
++#  ifdef DEVRANDOM_WAIT
++#   include <sys/shm.h>
++#   include <sys/utsname.h>
++#  endif
++# elif defined(__linux)
+ #  include <sys/syscall.h>
+ #  ifdef DEVRANDOM_WAIT
+ #   include <sys/shm.h>
+@@ -387,7 +393,9 @@
+ #  endif /* !__DragonFly__ && !__NetBSD__ && !__FreeBSD__ */
+ 
+     /* Linux supports this since version 3.17 */
+-#  if defined(__linux) && defined(__NR_getrandom)
++#  if defined(__AKAOS__)
++    return getrandom(buf, buflen, 0);
++#  elif defined(__linux) && defined(__NR_getrandom)
+     return syscall(__NR_getrandom, buf, buflen, 0);
+ #  elif (defined(__DragonFly__)  && __DragonFly_version >= 500700) \
+      || (defined(__NetBSD__) && __NetBSD_Version >= 1000000000) \

@@ -1,0 +1,129 @@
+# Polish translation for Onyx.
+# This file is distributed under the same license as Onyx.
+msgid ""
+msgstr ""
+"Project-Id-Version: Onyx\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-11-25 00:00+0000\n"
+"PO-Revision-Date: 2026-11-25 00:00+0000\n"
+"Last-Translator: Onyx contributors\n"
+"Language-Team: Polish\n"
+"Language: pl\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<12 || n%100>14) ? 1 : 2);\n"
+
+msgid "Onyx"
+msgstr "Onyx"
+
+msgid "akaOS"
+msgstr "akaOS"
+
+msgid "Terminal"
+msgstr "Terminal"
+
+msgid "Files"
+msgstr "Pliki"
+
+msgid "Settings"
+msgstr "Ustawienia"
+
+msgid "Text Editor"
+msgstr "Edytor tekstu"
+
+msgid "Calculator"
+msgstr "Kalkulator"
+
+msgid "Calendar"
+msgstr "Kalendarz"
+
+msgid "System Monitor"
+msgstr "Monitor systemowy"
+
+msgid "Video Player"
+msgstr "Odtwarzacz wideo"
+
+msgid "Preview"
+msgstr "Podgląd"
+
+msgid "Search"
+msgstr "Szukaj"
+
+msgid "Open"
+msgstr "Otwórz"
+
+msgid "Save"
+msgstr "Zapisz"
+
+msgid "Cancel"
+msgstr "Anuluj"
+
+msgid "Apply"
+msgstr "Zastosuj"
+
+msgid "Back"
+msgstr "Wstecz"
+
+msgid "Close"
+msgstr "Zamknij"
+
+msgid "Minimize"
+msgstr "Minimalizuj"
+
+msgid "Maximize"
+msgstr "Maksymalizuj"
+
+msgid "Lock Screen"
+msgstr "Ekran blokady"
+
+msgid "Log Out"
+msgstr "Wyloguj"
+
+msgid "Shut Down"
+msgstr "Wyłącz"
+
+msgid "Restart"
+msgstr "Uruchom ponownie"
+
+msgid "Sleep"
+msgstr "Uśpij"
+
+msgid "Display"
+msgstr "Ekran"
+
+msgid "Audio"
+msgstr "Dźwięk"
+
+msgid "Theme"
+msgstr "Motyw"
+
+msgid "Network"
+msgstr "Sieć"
+
+msgid "Language"
+msgstr "Język"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "VPN"
+msgstr "VPN"
+
+msgid "PID"
+msgstr "PID"
+
+msgid "MiB"
+msgstr "MiB"
+
+msgid "Welcome, {name}!"
+msgstr "Witaj, {name}!"
+
+msgid "{n} process"
+msgid_plural "{n} processes"
+msgstr[0] "{n} proces"
+msgstr[1] "{n} procesy"
+msgstr[2] "{n} procesów"

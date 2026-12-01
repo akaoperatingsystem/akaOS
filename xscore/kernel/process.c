@@ -9,6 +9,8 @@
 #include <xscore/smp.h>
 #include <xscore/syscall.h>
 #include <xscore/thread.h>
+#include <xscore/time.h>
+#include <xscore/timer.h>
 #include <xscore/vmm.h>
 #include <xscore/vfs.h>
 #include <xscore/usercopy.h>
@@ -19,6 +21,8 @@
 #include <stdint.h>
 #include <akaos/signal.h>
 #include <akaos/seccomp.h>
+
+void *memset(void *destination, int value, size_t length);
 
 #define PAGE_SIZE UINT64_C(4096)
 #if defined(__i386__) || (defined(__riscv) && __riscv_xlen == 32)
@@ -41,7 +45,7 @@
  * address window while allowing normal exception-enabled static executables. */
 extern void xscore_serial_number(const char *prefix, uint64_t value, const char *suffix);
 #define serial_number xscore_serial_number
-#define USER_IMAGE_MAX_PAGES 512U
+#define USER_IMAGE_MAX_PAGES 1024U
 #define USER_IMAGE_LOAD_WINDOW UINT64_C(0x01000000)
 #define USER_DYNAMIC_RELOCATION_PAGE_COUNT \
     (USER_IMAGE_LOAD_WINDOW / PAGE_SIZE)
@@ -66,17 +70,31 @@ extern void xscore_serial_number(const char *prefix, uint64_t value, const char 
  * until the remaining ports have equivalent loader and memory validation. */
 #if defined(XSCORE_LOW_MEMORY)
 #define USER_MAX_MMAP_PAGES 128U
-#elif defined(__x86_64__) || defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
+#elif defined(__x86_64__)
+#define USER_MAX_MMAP_PAGES 65535U
+#elif defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
 #define USER_MAX_MMAP_PAGES 32768U
 #else
 #define USER_MAX_MMAP_PAGES 1024U
 #endif
-#define PROCESS_SHM_MAX_OBJECTS 16U
+#define PROCESS_SHM_MAX_OBJECTS 128U
+#define PROCESS_SYSV_SHM_MAX_OBJECTS 32U
+#define USER_PROCESS_SHM_MAX_ATTACHMENTS 64U
 #define MMAP_BACKING_SHARED UINT32_C(1)
 #define MMAP_BACKING_MEMFD UINT32_C(2)
 /* An immutable VFS file may be mapped MAP_SHARED for read access. Its data is
  * snapshotted into a read-only backing because VFS files have no page cache. */
 #define MMAP_BACKING_IMMUTABLE_FILE UINT32_C(4)
+#define MMAP_BACKING_SYSV_SHM UINT32_C(8)
+
+#define SYSV_IPC_CREAT UINT32_C(01000)
+#define SYSV_IPC_EXCL UINT32_C(02000)
+#define SYSV_IPC_RMID 0
+#define SYSV_IPC_SET 1
+#define SYSV_IPC_STAT 2
+#define SYSV_SHM_RDONLY AKAOS_SHM_RDONLY
+#define SYSV_SHM_RND AKAOS_SHM_RND
+#define SYSV_SHM_REMAP AKAOS_SHM_REMAP
 #if defined(__arm__)
 /* ARMv7's user page tables cover 0x10000000..0x10ffffff.  Keep mappings
  * below the signal trampoline at 0x10f00000 and above the heap. */
@@ -94,6 +112,8 @@ extern void xscore_serial_number(const char *prefix, uint64_t value, const char 
 #endif
 #if defined(XSCORE_LOW_MEMORY)
 #define USER_MAX_PROCESSES 16U
+#elif defined(__x86_64__)
+#define USER_MAX_PROCESSES 48U
 #else
 #define USER_MAX_PROCESSES 32U
 #endif
@@ -338,14 +358,46 @@ static void process_dynamic_metadata_copy(
     }
 }
 
+#define BACKING_INLINE_PAGES 64U
+
 struct process_mmap_backing {
     uint32_t references;
     uint32_t flags;
     uint64_t length;
     uint32_t seals;
     uint32_t sealable;
-    uint64_t physical_pages[USER_MAX_MMAP_PAGES];
+    uint32_t page_capacity;
+    /* Serialize first-touch allocation and publication of shared pages. */
+    xscore_spinlock_t page_lock;
+    uint64_t *physical_pages;
+    uint64_t inline_pages[BACKING_INLINE_PAGES];
     uint8_t data[];
+};
+
+struct process_sysv_shm {
+    uint32_t in_use;
+    uint32_t marked_for_removal;
+    int32_t key;
+    int32_t shmid;
+    uint32_t uid;
+    uint32_t gid;
+    uint32_t cuid;
+    uint32_t cgid;
+    uint32_t mode;
+    uint64_t size;
+    uint64_t ctime;
+    uint64_t atime;
+    uint64_t dtime;
+    int32_t cpid;
+    int32_t lpid;
+    uint64_t nattch;
+    struct process_mmap_backing *backing;
+};
+
+struct process_shm_attachment {
+    int32_t shmid;
+    uint64_t address;
+    uint64_t length;
 };
 
 struct process_shm_object {
@@ -383,15 +435,36 @@ struct xscore_process {
     uint64_t heap_physical_pages[USER_MAX_HEAP_PAGES];
     uint8_t heap_page_cow[USER_MAX_HEAP_PAGES];
     uint32_t heap_page_count;
-    uint64_t mmap_pages[USER_MAX_MMAP_PAGES];
-    uint64_t mmap_physical_pages[USER_MAX_MMAP_PAGES];
-    uint64_t mmap_page_flags[USER_MAX_MMAP_PAGES];
-    uint8_t mmap_protections[USER_MAX_MMAP_PAGES];
-    uint8_t mmap_page_cow[USER_MAX_MMAP_PAGES];
-    struct process_mmap_backing *mmap_backings[USER_MAX_MMAP_PAGES];
-    uint64_t mmap_backing_offsets[USER_MAX_MMAP_PAGES];
+    /* Keep a small inline mmap array for lightweight/test processes so
+     * static kernel .bss stays compact under 256 MiB UEFI VMs, while larger
+     * desktop processes lazily grow 4096-entry chunks up to USER_MAX_MMAP_PAGES. */
+#if USER_MAX_MMAP_PAGES <= 512U
+#define USER_INLINE_MMAP_PAGES USER_MAX_MMAP_PAGES
+#define USER_MMAP_CHUNK_PAGES 0U
+#define USER_MMAP_MAX_CHUNKS 1U
+#else
+#define USER_INLINE_MMAP_PAGES 512U
+#define USER_MMAP_CHUNK_PAGES 4096U
+#define USER_MMAP_MAX_CHUNKS     (((USER_MAX_MMAP_PAGES - USER_INLINE_MMAP_PAGES) + USER_MMAP_CHUNK_PAGES - 1U) /      USER_MMAP_CHUNK_PAGES)
+#endif
+    struct process_mmap_entry {
+        uint64_t page;
+        uint64_t physical_page;
+        uint64_t flags;
+        struct process_mmap_backing *backing;
+        uint64_t backing_offset;
+        uint8_t protection;
+        uint8_t shm_readonly;
+        uint8_t cow;
+        uint8_t reserved;
+    } mmap_inline[USER_INLINE_MMAP_PAGES];
+    struct process_mmap_entry *mmap_chunks[USER_MMAP_MAX_CHUNKS];
     uint32_t mmap_page_count;
+    uint32_t mmap_last_index;
+    uint16_t mmap_slot_cache[8192];
     uint64_t mmap_next_address;
+    struct process_shm_attachment shm_attachments[USER_PROCESS_SHM_MAX_ATTACHMENTS];
+    uint32_t shm_attachment_count;
     volatile enum xscore_process_state state;
     uint64_t exit_status;
     uint32_t termination_signal;
@@ -443,6 +516,9 @@ struct xscore_process {
 
 static struct xscore_process processes[USER_MAX_PROCESSES];
 static struct process_shm_object shm_objects[PROCESS_SHM_MAX_OBJECTS];
+static struct process_sysv_shm sysv_shm_segments[PROCESS_SYSV_SHM_MAX_OBJECTS];
+static xscore_spinlock_t sysv_shm_lock = XSCORE_SPINLOCK_INIT;
+static uint32_t next_sysv_shmid = 1;
 static uint64_t next_pid;
 static uint64_t process_reaper_pid;
 static uint64_t tty_foreground_pgid;
@@ -461,6 +537,59 @@ static uint32_t process_runtime_flags;
 
 static enum xscore_process_state process_state_snapshot(
     const struct xscore_process *process);
+
+static inline struct process_mmap_entry *process_mmap_slot(
+    struct xscore_process *process, uint32_t index) {
+    if (index < USER_INLINE_MMAP_PAGES) return &process->mmap_inline[index];
+    if (USER_MMAP_CHUNK_PAGES == 0U) return 0;
+    uint32_t ext = index - USER_INLINE_MMAP_PAGES;
+    uint32_t chunk = ext / USER_MMAP_CHUNK_PAGES;
+    if (chunk >= USER_MMAP_MAX_CHUNKS || !process->mmap_chunks[chunk]) return 0;
+    return &process->mmap_chunks[chunk][ext % USER_MMAP_CHUNK_PAGES];
+}
+
+static inline const struct process_mmap_entry *process_mmap_slot_const(
+    const struct xscore_process *process, uint32_t index) {
+    if (index < USER_INLINE_MMAP_PAGES) return &process->mmap_inline[index];
+    if (USER_MMAP_CHUNK_PAGES == 0U) return 0;
+    uint32_t ext = index - USER_INLINE_MMAP_PAGES;
+    uint32_t chunk = ext / USER_MMAP_CHUNK_PAGES;
+    if (chunk >= USER_MMAP_MAX_CHUNKS || !process->mmap_chunks[chunk]) return 0;
+    return &process->mmap_chunks[chunk][ext % USER_MMAP_CHUNK_PAGES];
+}
+
+static int process_mmap_ensure_capacity(struct xscore_process *process,
+                                        uint32_t needed_slots) {
+    if (!process || needed_slots > USER_MAX_MMAP_PAGES) return 0;
+    if (needed_slots <= USER_INLINE_MMAP_PAGES) return 1;
+    if (USER_MMAP_CHUNK_PAGES == 0U) return 0;
+    uint32_t ext = needed_slots - USER_INLINE_MMAP_PAGES;
+    uint32_t needed_chunks =
+        (ext + USER_MMAP_CHUNK_PAGES - 1U) / USER_MMAP_CHUNK_PAGES;
+    if (needed_chunks > USER_MMAP_MAX_CHUNKS) return 0;
+    for (uint32_t c = 0; c < needed_chunks; ++c) {
+        if (!process->mmap_chunks[c]) {
+            size_t bytes =
+                (size_t)USER_MMAP_CHUNK_PAGES * sizeof(struct process_mmap_entry);
+            struct process_mmap_entry *chunk =
+                (struct process_mmap_entry *)xscore_heap_allocate(bytes);
+            if (!chunk) return 0;
+            memset(chunk, 0, bytes);
+            process->mmap_chunks[c] = chunk;
+        }
+    }
+    return 1;
+}
+
+static void process_mmap_free_chunks(struct xscore_process *process) {
+    if (!process) return;
+    for (uint32_t c = 0; c < USER_MMAP_MAX_CHUNKS; ++c) {
+        if (process->mmap_chunks[c]) {
+            (void)xscore_heap_free(process->mmap_chunks[c]);
+            process->mmap_chunks[c] = 0;
+        }
+    }
+}
 
 static int process_is_visible(const struct xscore_process *process) {
     if (!process) return 0;
@@ -504,7 +633,11 @@ static struct xscore_process *process_slot_reserve(void) {
             process->mapped_page_count = 0;
             process->heap_page_count = 0;
             process->mmap_page_count = 0;
+            process->mmap_last_index = 0;
+            memset(process->mmap_slot_cache, 0, sizeof(process->mmap_slot_cache));
+            memset(process->mmap_chunks, 0, sizeof(process->mmap_chunks));
             process->mmap_next_address = USER_MMAP_START;
+            process->shm_attachment_count = 0;
             process->image_node_id = 0;
             process->image_node_ref = 0;
             process->pid = next_pid++;
@@ -774,22 +907,64 @@ void xscore_process_report_fault(uint64_t fault_address) {
 }
 
 static void mmap_backing_acquire(struct process_mmap_backing *backing) {
-    if (backing) ++backing->references;
+    if (backing)
+        (void)__atomic_add_fetch(&backing->references, 1U, __ATOMIC_ACQ_REL);
+}
+
+static void mmap_backing_free_unreferenced(
+    struct process_mmap_backing *backing) {
+    if (!backing) return;
+    if (backing->physical_pages &&
+        backing->physical_pages != backing->inline_pages) {
+        (void)xscore_heap_free(backing->physical_pages);
+        backing->physical_pages = 0;
+    }
+    (void)xscore_heap_free(backing);
+}
+
+static int mmap_backing_ensure_pages(struct process_mmap_backing *backing,
+                                     uint32_t needed_pages) {
+    if (!backing || needed_pages > USER_MAX_MMAP_PAGES) return 0;
+    if (needed_pages <= backing->page_capacity) return 1;
+    uint32_t new_cap = backing->page_capacity ? backing->page_capacity : BACKING_INLINE_PAGES;
+    while (new_cap < needed_pages) {
+        if (new_cap >= USER_MAX_MMAP_PAGES / 2U) {
+            new_cap = USER_MAX_MMAP_PAGES;
+            break;
+        }
+        new_cap *= 2U;
+    }
+    if (new_cap > USER_MAX_MMAP_PAGES) new_cap = USER_MAX_MMAP_PAGES;
+    uint64_t *new_pages = (uint64_t *)xscore_heap_allocate(
+        (size_t)new_cap * sizeof(uint64_t));
+    if (!new_pages) return 0;
+    memset(new_pages, 0, (size_t)new_cap * sizeof(uint64_t));
+    if (backing->physical_pages && backing->page_capacity > 0U) {
+        for (uint32_t i = 0; i < backing->page_capacity; ++i)
+            new_pages[i] = backing->physical_pages[i];
+        if (backing->physical_pages != backing->inline_pages)
+            (void)xscore_heap_free(backing->physical_pages);
+    }
+    backing->physical_pages = new_pages;
+    backing->page_capacity = new_cap;
+    return 1;
 }
 
 static void mmap_backing_release(struct process_mmap_backing *backing) {
-    if (!backing || backing->references == 0) return;
-    --backing->references;
-    if (backing->references == 0) {
-        if (backing->flags & MMAP_BACKING_SHARED) {
-            for (uint32_t i = 0; i < USER_MAX_MMAP_PAGES; ++i) {
+    if (!backing) return;
+    uint32_t previous = __atomic_fetch_sub(&backing->references, 1U,
+                                           __ATOMIC_ACQ_REL);
+    if (previous == 1U) {
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if ((backing->flags & MMAP_BACKING_SHARED) && backing->physical_pages) {
+            for (uint32_t i = 0; i < backing->page_capacity; ++i) {
                 if (backing->physical_pages[i]) {
                     (void)xscore_pmm_refcount_dec(backing->physical_pages[i]);
                     backing->physical_pages[i] = 0;
                 }
             }
         }
-        (void)xscore_heap_free(backing);
+        mmap_backing_free_unreferenced(backing);
     }
 }
 
@@ -806,13 +981,249 @@ static struct process_mmap_backing *mmap_backing_create(uint64_t length,
     backing->length = length;
     backing->seals = 0;
     backing->sealable = 0;
-    for (uint32_t i = 0; i < USER_MAX_MMAP_PAGES; ++i) {
-        backing->physical_pages[i] = 0;
+    backing->page_capacity = BACKING_INLINE_PAGES;
+    xscore_spinlock_init(&backing->page_lock);
+    backing->physical_pages = backing->inline_pages;
+    memset(backing->inline_pages, 0, sizeof(backing->inline_pages));
+    if ((flags & MMAP_BACKING_SHARED) != 0U) {
+        uint64_t page_count64 = (length + PAGE_SIZE - 1U) / PAGE_SIZE;
+        if (page_count64 > USER_MAX_MMAP_PAGES ||
+            (page_count64 > BACKING_INLINE_PAGES &&
+             !mmap_backing_ensure_pages(backing, (uint32_t)page_count64))) {
+            mmap_backing_free_unreferenced(backing);
+            return 0;
+        }
     }
     if (with_snapshot) {
-        for (uint64_t i = 0; i < length; ++i) backing->data[i] = 0;
+        memset(backing->data, 0, (size_t)length);
     }
     return backing;
+}
+
+static uint64_t sysv_shm_now(void) {
+    uint64_t seconds = xscore_time_epoch_seconds();
+    if (seconds != 0U) return seconds;
+    /* Ports without an RTC still expose useful, monotonic second timestamps. */
+    uint32_t frequency = xscore_timer_frequency();
+    return frequency != 0U ? xscore_timer_ticks() / frequency : 1U;
+}
+
+static struct process_sysv_shm *sysv_shm_find_id_locked(int32_t shmid) {
+    if (shmid <= 0) return 0;
+    for (uint32_t index = 0; index < PROCESS_SYSV_SHM_MAX_OBJECTS; ++index) {
+        struct process_sysv_shm *segment = &sysv_shm_segments[index];
+        if (segment->in_use && segment->shmid == shmid) return segment;
+    }
+    return 0;
+}
+
+static struct process_sysv_shm *sysv_shm_find_key_locked(int32_t key) {
+    if (key == 0) return 0;
+    for (uint32_t index = 0; index < PROCESS_SYSV_SHM_MAX_OBJECTS; ++index) {
+        struct process_sysv_shm *segment = &sysv_shm_segments[index];
+        if (segment->in_use && !segment->marked_for_removal &&
+            segment->key == key) return segment;
+    }
+    return 0;
+}
+
+static void sysv_shm_clear_locked(struct process_sysv_shm *segment) {
+    if (!segment) return;
+    mmap_backing_release(segment->backing);
+    memset(segment, 0, sizeof(*segment));
+}
+
+static int sysv_shm_allows(const struct process_sysv_shm *segment,
+                           const struct xscore_process *process,
+                           int readable, int writable) {
+    if (!segment || !process) return 0;
+    if (process->effective_uid == 0U) return 1;
+    uint32_t bits;
+    if (process->effective_uid == segment->uid) {
+        bits = (segment->mode >> 6) & 7U;
+    } else if (process->effective_gid == segment->gid) {
+        bits = (segment->mode >> 3) & 7U;
+    } else {
+        bits = segment->mode & 7U;
+    }
+    if (readable && !(bits & 4U)) return 0;
+    if (writable && !(bits & 2U)) return 0;
+    return 1;
+}
+
+static int32_t sysv_shm_next_id_locked(void) {
+    int32_t candidate = next_sysv_shmid > INT32_MAX ? 1 : next_sysv_shmid;
+    for (uint32_t attempt = 0; attempt < PROCESS_SYSV_SHM_MAX_OBJECTS;
+         ++attempt) {
+        if (candidate <= 0 || candidate > INT32_MAX) candidate = 1;
+        if (!sysv_shm_find_id_locked(candidate)) {
+            next_sysv_shmid = candidate == INT32_MAX ? 1 : candidate + 1;
+            return candidate;
+        }
+        candidate = candidate == INT32_MAX ? 1 : candidate + 1;
+    }
+    return 0;
+}
+
+static void sysv_shm_drop_attachment_locked(struct xscore_process *process,
+                                            uint32_t attachment_index) {
+    if (!process || attachment_index >= process->shm_attachment_count) return;
+    struct process_shm_attachment attachment =
+        process->shm_attachments[attachment_index];
+    struct process_sysv_shm *segment =
+        sysv_shm_find_id_locked(attachment.shmid);
+    if (segment && segment->nattch != 0U) {
+        --segment->nattch;
+        segment->dtime = sysv_shm_now();
+        segment->lpid = (int32_t)process->pid;
+        if (segment->marked_for_removal && segment->nattch == 0U)
+            sysv_shm_clear_locked(segment);
+    }
+    uint32_t last = --process->shm_attachment_count;
+    if (attachment_index != last)
+        process->shm_attachments[attachment_index] =
+            process->shm_attachments[last];
+    memset(&process->shm_attachments[last], 0,
+           sizeof(process->shm_attachments[last]));
+}
+
+/* Keep attachment bookkeeping aligned with arbitrary munmap ranges.  A split
+ * mapping remains two attachments; edge trimming retains the same count. */
+static uint32_t process_shm_attachment_count_after_unmap_locked(
+    const struct xscore_process *process, uint64_t start, uint64_t end) {
+    uint32_t count = 0;
+    for (uint32_t index = 0; index < process->shm_attachment_count; ++index) {
+        const struct process_shm_attachment *attachment =
+            &process->shm_attachments[index];
+        uint64_t attachment_start = attachment->address;
+        uint64_t attachment_end = attachment_start + attachment->length;
+        if (end <= attachment_start || start >= attachment_end) {
+            ++count;
+        } else if (start > attachment_start && end < attachment_end) {
+            count += 2U;
+        } else if (start > attachment_start || end < attachment_end) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+static int64_t process_adjust_shm_attachments_for_unmap_locked(
+    struct xscore_process *process, uint64_t start, uint64_t end) {
+    if (process_shm_attachment_count_after_unmap_locked(process, start, end) >
+        USER_PROCESS_SHM_MAX_ATTACHMENTS)
+        return -AKAOS_ENOMEM;
+
+    uint32_t index = 0;
+    while (index < process->shm_attachment_count) {
+        struct process_shm_attachment *attachment =
+            &process->shm_attachments[index];
+        uint64_t attachment_start = attachment->address;
+        uint64_t attachment_end = attachment_start + attachment->length;
+        if (end <= attachment_start || start >= attachment_end) {
+            ++index;
+            continue;
+        }
+        if (start <= attachment_start && end >= attachment_end) {
+            sysv_shm_drop_attachment_locked(process, index);
+            continue;
+        }
+        if (start > attachment_start && end >= attachment_end) {
+            attachment->address = start;
+            attachment->length = attachment_end - start;
+            ++index;
+            continue;
+        }
+        if (start <= attachment_start && end < attachment_end) {
+            attachment->length = end - attachment_start;
+            ++index;
+            continue;
+        }
+
+        struct process_sysv_shm *segment =
+            sysv_shm_find_id_locked(attachment->shmid);
+        attachment->length = start - attachment_start;
+        struct process_shm_attachment remainder = *attachment;
+        remainder.address = end;
+        remainder.length = attachment_end - end;
+        process->shm_attachments[process->shm_attachment_count++] = remainder;
+        if (segment) ++segment->nattch;
+        ++index;
+    }
+    return 0;
+}
+
+/* The caller holds sysv_shm_lock so attachment metadata and mapping metadata
+ * change as one operation, including when SHM_REMAP replaces a live range. */
+static int64_t process_munmap_locked(struct xscore_process *process,
+                                     uint64_t address, uint64_t length) {
+    if (!process || length == 0 || (address & (PAGE_SIZE - 1)) != 0 ||
+        length > UINT64_MAX - (PAGE_SIZE - 1U)) return -AKAOS_EINVAL;
+    uint64_t rounded_length = (length + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U);
+    if (address > UINT64_MAX - rounded_length) return -AKAOS_EINVAL;
+    uint64_t end = address + rounded_length;
+    int64_t adjusted = process_adjust_shm_attachments_for_unmap_locked(
+        process, address, end);
+    if (adjusted < 0) return adjusted;
+    if (address >= USER_MMAP_START && address < USER_MMAP_END &&
+        (process->mmap_next_address < USER_MMAP_START ||
+         address < process->mmap_next_address)) {
+        process->mmap_next_address = address;
+    }
+
+    uint32_t i = 0;
+    while (i < process->mmap_page_count) {
+        struct process_mmap_entry *entry = process_mmap_slot(process, i);
+        uint64_t page = entry->page;
+        if (page < address || page >= end) {
+            ++i;
+            continue;
+        }
+        if (entry->physical_page) {
+            (void)xscore_vmm_unmap_page_in(process->address_space_root,
+                                           page, 0);
+            (void)xscore_pmm_refcount_dec(entry->physical_page);
+        }
+        mmap_backing_release(entry->backing);
+        process->mmap_slot_cache[(page >> 12) & 8191U] = 0U;
+        uint32_t last = --process->mmap_page_count;
+        struct process_mmap_entry *tail_entry = process_mmap_slot(process, last);
+        if (i != last) {
+            uint64_t moved_page = tail_entry->page;
+            *entry = *tail_entry;
+            process->mmap_slot_cache[(moved_page >> 12) & 8191U] =
+                (i < 65535U) ? (uint16_t)(i + 1U) : 0U;
+        }
+        memset(tail_entry, 0, sizeof(*tail_entry));
+    }
+    return 0;
+}
+
+static void process_release_shm_attachments(struct xscore_process *process) {
+    if (!process) return;
+    uintptr_t flags = xscore_spin_lock_irqsave(&sysv_shm_lock);
+    while (process->shm_attachment_count != 0U)
+        sysv_shm_drop_attachment_locked(process, 0);
+    xscore_spin_unlock_irqrestore(&sysv_shm_lock, flags);
+}
+
+
+static void sysv_shm_fill_status(const struct process_sysv_shm *segment,
+                                 struct akaos_shmid_ds *status) {
+    memset(status, 0, sizeof(*status));
+    status->shm_perm.__key = segment->key;
+    status->shm_perm.uid = segment->uid;
+    status->shm_perm.gid = segment->gid;
+    status->shm_perm.cuid = segment->cuid;
+    status->shm_perm.cgid = segment->cgid;
+    status->shm_perm.mode = (uint16_t)(segment->mode & 0777U);
+    status->shm_segsz = (size_t)segment->size;
+    status->shm_atime = (long)segment->atime;
+    status->shm_dtime = (long)segment->dtime;
+    status->shm_ctime = (long)segment->ctime;
+    status->shm_cpid = segment->cpid;
+    status->shm_lpid = segment->lpid;
+    status->shm_nattch = (unsigned long)segment->nattch;
 }
 
 static void shm_object_clear(struct process_shm_object *object) {
@@ -836,6 +1247,7 @@ static void shm_object_maybe_destroy(struct process_shm_object *object) {
 }
 
 static void release_process_pages(struct xscore_process *process) {
+    process_release_shm_attachments(process);
     for (uint32_t index = 0; index < process->mapped_page_count; ++index) {
         if (process->physical_pages[index]) {
             (void)xscore_vmm_unmap_page_in(process->address_space_root,
@@ -870,22 +1282,20 @@ static void release_process_pages(struct xscore_process *process) {
     process->heap_break = process->heap_start;
 
     for (uint32_t index = 0; index < process->mmap_page_count; ++index) {
-        if (process->mmap_physical_pages[index]) {
+        struct process_mmap_entry *entry = process_mmap_slot(process, index);
+        if (!entry) continue;
+        if (entry->physical_page) {
             (void)xscore_vmm_unmap_page_in(process->address_space_root,
-                                           process->mmap_pages[index], 0);
-            (void)xscore_pmm_refcount_dec(
-                process->mmap_physical_pages[index]);
+                                           entry->page, 0);
+            (void)xscore_pmm_refcount_dec(entry->physical_page);
         }
-        mmap_backing_release(process->mmap_backings[index]);
-        process->mmap_pages[index] = 0;
-        process->mmap_physical_pages[index] = 0;
-        process->mmap_page_flags[index] = 0;
-        process->mmap_protections[index] = 0;
-        process->mmap_page_cow[index] = 0;
-        process->mmap_backings[index] = 0;
-        process->mmap_backing_offsets[index] = 0;
+        mmap_backing_release(entry->backing);
     }
+    memset(process->mmap_inline, 0, sizeof(process->mmap_inline));
+    process_mmap_free_chunks(process);
     process->mmap_page_count = 0;
+    process->mmap_last_index = 0;
+    memset(process->mmap_slot_cache, 0, sizeof(process->mmap_slot_cache));
     process->mmap_next_address = USER_MMAP_START;
 }
 
@@ -1867,8 +2277,17 @@ static void process_copy_file_range(uint8_t *destination,
     const uint8_t *source = image + segment_offset +
                             (copy_start - segment_vaddr);
     destination += copy_start - page_offset;
-    for (uint64_t byte = 0; byte < copy_end - copy_start; ++byte) {
-        destination[byte] = source[byte];
+    uint64_t n = copy_end - copy_start;
+    uint64_t offset_b = 0;
+    if ((((uintptr_t)destination | (uintptr_t)source) & 7U) == 0U) {
+        uint64_t *d64 = (uint64_t *)destination;
+        const uint64_t *s64 = (const uint64_t *)source;
+        uint64_t qwords = n >> 3;
+        for (uint64_t q = 0; q < qwords; ++q) d64[q] = s64[q];
+        offset_b = qwords << 3;
+    }
+    for (; offset_b < n; ++offset_b) {
+        destination[offset_b] = source[offset_b];
     }
 }
 
@@ -2015,6 +2434,41 @@ static int process_resolve_cow(struct xscore_process *process,
     return 1;
 }
 
+static uint32_t process_find_mmap_slot(struct xscore_process *process,
+                                       uint64_t fault_page) {
+    uint32_t count = process->mmap_page_count;
+    if (count == 0U || fault_page < USER_MMAP_START || fault_page >= USER_MMAP_END)
+        return UINT32_MAX;
+    uint32_t hash_idx = (uint32_t)((fault_page >> 12) & 8191U);
+    uint16_t cached = process->mmap_slot_cache[hash_idx];
+    if (cached != 0U) {
+        uint32_t slot = (uint32_t)(cached - 1U);
+        if (slot < count && process_mmap_slot(process, slot)->page == fault_page) {
+            process->mmap_last_index = slot;
+            return slot;
+        }
+    }
+    uint32_t hint = process->mmap_last_index;
+    if (hint + 1U < count && process_mmap_slot(process, hint + 1U)->page == fault_page) {
+        uint32_t slot = hint + 1U;
+        process->mmap_last_index = slot;
+        if (slot < 65535U) process->mmap_slot_cache[hash_idx] = (uint16_t)(slot + 1U);
+        return slot;
+    }
+    if (hint < count && process_mmap_slot(process, hint)->page == fault_page) {
+        if (hint < 65535U) process->mmap_slot_cache[hash_idx] = (uint16_t)(hint + 1U);
+        return hint;
+    }
+    for (uint32_t index = 0; index < count; ++index) {
+        if (process_mmap_slot(process, index)->page == fault_page) {
+            process->mmap_last_index = index;
+            if (index < 65535U) process->mmap_slot_cache[hash_idx] = (uint16_t)(index + 1U);
+            return index;
+        }
+    }
+    return UINT32_MAX;
+}
+
 int xscore_process_handle_page_fault(uint64_t fault_address,
                                      uint32_t fault_flags) {
     struct xscore_process *process = xscore_process_current();
@@ -2024,44 +2478,48 @@ int xscore_process_handle_page_fault(uint64_t fault_address,
     uint64_t fault_page = align_down(fault_address);
 
     if (fault_flags & XSCORE_USER_FAULT_WRITE) {
-        for (uint32_t index = 0; index < process->mapped_page_count; ++index) {
-            if (process->mapped_pages[index] == fault_page &&
-                process->mapped_page_cow[index]) {
-                return process_resolve_cow(
-                    process, fault_page, &process->physical_pages[index],
-                    &process->mapped_page_cow[index],
-                    process->mapped_page_flags[index]);
-            }
-        }
-        if (fault_page >= process->heap_start &&
-            fault_page < process->heap_start +
-                         (uint64_t)process->heap_page_count * PAGE_SIZE) {
-            uint32_t heap_index =
-                (uint32_t)((fault_page - process->heap_start) / PAGE_SIZE);
-            if (process->heap_page_cow[heap_index]) {
-                return process_resolve_cow(
-                    process, fault_page,
-                    &process->heap_physical_pages[heap_index],
-                    &process->heap_page_cow[heap_index],
-                    XSCORE_PAGE_PRESENT | XSCORE_PAGE_USER | XSCORE_PAGE_NO_EXECUTE);
-            }
-        }
-        for (uint32_t index = 0; index < process->mmap_page_count; ++index) {
-            if (process->mmap_pages[index] == fault_page &&
-                process->mmap_page_cow[index]) {
-                if (!(process->mmap_protections[index] & AKAOS_PROT_WRITE)) {
-                    return 0;
+        if (fault_page < USER_MMAP_START) {
+            for (uint32_t index = 0; index < process->mapped_page_count; ++index) {
+                if (process->mapped_pages[index] == fault_page &&
+                    process->mapped_page_cow[index]) {
+                    return process_resolve_cow(
+                        process, fault_page, &process->physical_pages[index],
+                        &process->mapped_page_cow[index],
+                        process->mapped_page_flags[index]);
                 }
-                return process_resolve_cow(
-                    process, fault_page,
-                    &process->mmap_physical_pages[index],
-                    &process->mmap_page_cow[index],
-                    process->mmap_page_flags[index]);
+            }
+            if (fault_page >= process->heap_start &&
+                fault_page < process->heap_start +
+                             (uint64_t)process->heap_page_count * PAGE_SIZE) {
+                uint32_t heap_index =
+                    (uint32_t)((fault_page - process->heap_start) / PAGE_SIZE);
+                if (process->heap_page_cow[heap_index]) {
+                    return process_resolve_cow(
+                        process, fault_page,
+                        &process->heap_physical_pages[heap_index],
+                        &process->heap_page_cow[heap_index],
+                        XSCORE_PAGE_PRESENT | XSCORE_PAGE_USER | XSCORE_PAGE_NO_EXECUTE);
+                }
+            }
+        } else {
+            uint32_t index = process_find_mmap_slot(process, fault_page);
+            if (index != UINT32_MAX) {
+                struct process_mmap_entry *entry = process_mmap_slot(process, index);
+                if (entry->cow) {
+                    if (!(entry->protection & AKAOS_PROT_WRITE)) {
+                        return 0;
+                    }
+                    return process_resolve_cow(
+                        process, fault_page,
+                        &entry->physical_page,
+                        &entry->cow,
+                        entry->flags);
+                }
             }
         }
     }
 
-    if (!(fault_flags & XSCORE_USER_FAULT_PRESENT)) {
+    if (!(fault_flags & XSCORE_USER_FAULT_PRESENT) && fault_page < USER_MMAP_START) {
         if (fault_page >= USER_STACK_TOP - (uint64_t)USER_MAX_STACK_PAGES * PAGE_SIZE &&
             fault_page < USER_STACK_TOP) {
             for (uint32_t index = 0; index < process->mapped_page_count; ++index) {
@@ -2126,62 +2584,83 @@ int xscore_process_handle_page_fault(uint64_t fault_address,
     }
 
     if (!(fault_flags & XSCORE_USER_FAULT_PRESENT)) {
-        for (uint32_t index = 0; index < process->mmap_page_count; ++index) {
-            if (process->mmap_pages[index] != fault_page) continue;
-            if (process->mmap_physical_pages[index]) {
+        uint32_t index = process_find_mmap_slot(process, fault_page);
+        if (index != UINT32_MAX) {
+            struct process_mmap_entry *entry = process_mmap_slot(process, index);
+            if (entry->physical_page) {
                 return xscore_vmm_map_page_in(
                     process->address_space_root, fault_page,
-                    process->mmap_physical_pages[index],
-                    process->mmap_page_flags[index]);
+                    entry->physical_page, entry->flags);
             }
-            uint8_t protection = process->mmap_protections[index];
+            uint8_t protection = entry->protection;
             if (protection == AKAOS_PROT_NONE ||
                 ((fault_flags & XSCORE_USER_FAULT_WRITE) &&
                  !(protection & AKAOS_PROT_WRITE))) return 0;
 
-            struct process_mmap_backing *backing =
-                process->mmap_backings[index];
-            uint64_t offset = process->mmap_backing_offsets[index];
+            struct process_mmap_backing *backing = entry->backing;
+            uint64_t offset = entry->backing_offset;
             uint64_t physical = 0;
+            uintptr_t page_lock_flags = 0;
             int allocated = 0;
-            int installed_shared_page = 0;
             int shared = backing &&
                          (backing->flags & MMAP_BACKING_SHARED) != 0;
             uint32_t backing_page = (uint32_t)(offset / PAGE_SIZE);
-            if (shared && backing_page < USER_MAX_MMAP_PAGES) {
+            if (shared) {
+                page_lock_flags = xscore_spin_lock_irqsave(&backing->page_lock);
+                if (backing_page >= backing->page_capacity &&
+                    !mmap_backing_ensure_pages(backing, backing_page + 1U)) {
+                    xscore_spin_unlock_irqrestore(&backing->page_lock,
+                                                  page_lock_flags);
+                    return 0;
+                }
                 physical = backing->physical_pages[backing_page];
             }
             if (!physical) {
                 physical = xscore_pmm_allocate_page();
-                if (!physical) return 0;
+                if (!physical) {
+                    if (shared)
+                        xscore_spin_unlock_irqrestore(&backing->page_lock,
+                                                      page_lock_flags);
+                    return 0;
+                }
                 allocated = 1;
                 zero_page(physical);
+                if (shared && backing_page < backing->page_capacity)
+                    backing->physical_pages[backing_page] = physical;
             }
             if (backing && !shared) {
                 uint8_t *destination = (uint8_t *)(uintptr_t)physical;
                 uint64_t available = offset < backing->length ?
                     backing->length - offset : 0;
                 if (available > PAGE_SIZE) available = PAGE_SIZE;
-                for (uint64_t byte = 0; byte < available; ++byte)
-                    destination[byte] = backing->data[offset + byte];
-            }
-            if (shared && backing_page < USER_MAX_MMAP_PAGES &&
-                !backing->physical_pages[backing_page]) {
-                backing->physical_pages[backing_page] = physical;
-                installed_shared_page = 1;
+                const uint8_t *src = backing->data + offset;
+                uint64_t copied = 0;
+                if ((((uintptr_t)destination | (uintptr_t)src) & 7U) == 0U) {
+                    uint64_t *d64 = (uint64_t *)destination;
+                    const uint64_t *s64 = (const uint64_t *)src;
+                    uint64_t qwords = available >> 3;
+                    for (uint64_t q = 0; q < qwords; ++q) d64[q] = s64[q];
+                    copied = qwords << 3;
+                }
+                for (; copied < available; ++copied) destination[copied] = src[copied];
             }
             if (protection & AKAOS_PROT_EXEC) process_sync_instruction_cache();
             if (!xscore_vmm_map_page_in(process->address_space_root,
-                                        fault_page, physical,
-                                        process->mmap_page_flags[index])) {
-                if (installed_shared_page) {
+                                        fault_page, physical, entry->flags)) {
+                if (shared && allocated && backing_page < backing->page_capacity)
                     backing->physical_pages[backing_page] = 0;
-                }
                 if (allocated) (void)xscore_pmm_refcount_dec(physical);
+                if (shared)
+                    xscore_spin_unlock_irqrestore(&backing->page_lock,
+                                                  page_lock_flags);
                 return 0;
             }
-            if (shared) xscore_pmm_refcount_inc(physical);
-            process->mmap_physical_pages[index] = physical;
+            if (shared) {
+                xscore_pmm_refcount_inc(physical);
+                xscore_spin_unlock_irqrestore(&backing->page_lock,
+                                              page_lock_flags);
+            }
+            entry->physical_page = physical;
             return 1;
         }
     }
@@ -2241,6 +2720,10 @@ int xscore_process_handle_page_fault(uint64_t fault_address,
 static void process_mark_exited(struct xscore_process *process,
                                 uint64_t exit_status) {
     if (!process) return;
+    /* Publish logical System V detachment before EXITED becomes visible.  The
+     * virtual mappings keep their backing references until reap, after every
+     * user-mode sibling has stopped, just like ordinary process mappings. */
+    process_release_shm_attachments(process);
     uintptr_t table_flags = xscore_spin_lock_irqsave(&process_table_lock);
     uint64_t pid = process->pid;
     uint64_t adopter_pid = process_reaper_pid;
@@ -2397,6 +2880,12 @@ static void process_thread_main(void *argument) {
 #elif defined(__riscv)
     __asm__ volatile("csrsi sstatus, 2");
 #endif
+    uint64_t self_thread_id = xscore_thread_current_id();
+    xscore_thread_request_process_exit(process);
+    while (!xscore_thread_reap_process_siblings(process, self_thread_id)) {
+        xscore_thread_yield();
+    }
+    xscore_fd_table_close_all(&process->file_descriptors);
     process_mark_exited(process, xscore_syscall_last_exit_status());
     serial_process_status("[INFO] User process ", process->pid, " exited\n");
     /* The status tells a program that ended on purpose apart from one that
@@ -2418,6 +2907,12 @@ int xscore_process_initialize(void) {
         shm_objects[index].in_use = 0;
         shm_objects[index].backing = 0;
     }
+    for (uint32_t index = 0; index < PROCESS_SYSV_SHM_MAX_OBJECTS; ++index)
+        memset(&sysv_shm_segments[index], 0, sizeof(sysv_shm_segments[index]));
+    for (uint32_t index = 0; index < USER_MAX_PROCESSES; ++index)
+        processes[index].shm_attachment_count = 0;
+    xscore_spinlock_init(&sysv_shm_lock);
+    next_sysv_shmid = 1;
     next_pid = 1;
     process_reaper_pid = 0;
     tty_foreground_pgid = 0;
@@ -2529,7 +3024,10 @@ static struct xscore_process *process_create_elf_args_on_cpu(
     process->heap_break = USER_HEAP_START;
     process->heap_page_count = 0;
     process->mmap_page_count = 0;
+    process->mmap_last_index = 0;
+    memset(process->mmap_slot_cache, 0, sizeof(process->mmap_slot_cache));
     process->mmap_next_address = USER_MMAP_START;
+    process->shm_attachment_count = 0;
     process->fork_context_size = 0;
     process->fork_resume = 0;
     if (!process_context_allocate(process)) {
@@ -2640,14 +3138,11 @@ static struct xscore_process *process_create_elf_args_on_cpu(
         process_slot_release(process);
         return 0;
     }
-    process->thread_id = target_cpu < SMP_MAX_CPUS
-        ? xscore_thread_create_on_cpu(process_thread_main, process,
-                                      process->address_space_root, target_cpu)
-        : xscore_thread_create_in_address_space(
-              process_thread_main, process, process->address_space_root);
-    if (!process->thread_id ||
-        !xscore_thread_bind_fd_table(process->thread_id,
-                                     &process->file_descriptors)) {
+    process_slot_publish(process);
+    process->thread_id = xscore_thread_create_process(
+        process_thread_main, process, process->address_space_root,
+        &process->file_descriptors, target_cpu);
+    if (!process->thread_id) {
         xscore_serial_write("[WARN] thread create/bind failed for process\n");
         release_process_pages(process);
         xscore_vmm_address_space_destroy(process->address_space_root);
@@ -2658,8 +3153,6 @@ static struct xscore_process *process_create_elf_args_on_cpu(
         process_slot_release(process);
         return 0;
     }
-    (void)xscore_thread_bind_process(process->thread_id, process);
-    process_slot_publish(process);
     serial_process_status("[INFO] Created isolated user process ", process->pid,
                           "\n");
     return process;
@@ -2918,10 +3411,12 @@ int xscore_process_page_info(const struct xscore_process *process,
         return 1;
     }
     for (uint32_t index = 0; index < process->mmap_page_count; ++index) {
-        if (process->mmap_pages[index] != page) continue;
-        if (flags) *flags = process->mmap_page_flags[index];
+        const struct process_mmap_entry *entry =
+            process_mmap_slot_const(process, index);
+        if (!entry || entry->page != page) continue;
+        if (flags) *flags = entry->flags;
         if (physical_address) {
-            *physical_address = process->mmap_physical_pages[index];
+            *physical_address = entry->physical_page;
         }
         xscore_spin_unlock_irqrestore((xscore_spinlock_t *)&process->lock,
                                       process_flags);
@@ -3418,15 +3913,14 @@ static void process_adopt_staged_image(struct xscore_process *process,
         process->heap_page_cow[i] = staged->heap_page_cow[i];
     }
     process->mmap_page_count = staged->mmap_page_count;
+    process->mmap_last_index = 0;
+    memset(process->mmap_slot_cache, 0, sizeof(process->mmap_slot_cache));
     process->mmap_next_address = staged->mmap_next_address;
-    for (uint32_t i = 0; i < USER_MAX_MMAP_PAGES; ++i) {
-        process->mmap_pages[i] = staged->mmap_pages[i];
-        process->mmap_physical_pages[i] = staged->mmap_physical_pages[i];
-        process->mmap_page_flags[i] = staged->mmap_page_flags[i];
-        process->mmap_protections[i] = staged->mmap_protections[i];
-        process->mmap_page_cow[i] = staged->mmap_page_cow[i];
-        process->mmap_backings[i] = staged->mmap_backings[i];
-        process->mmap_backing_offsets[i] = staged->mmap_backing_offsets[i];
+    for (uint32_t i = 0; i < staged->mmap_page_count && i < USER_INLINE_MMAP_PAGES; ++i)
+        process->mmap_inline[i] = staged->mmap_inline[i];
+    for (uint32_t c = 0; c < USER_MMAP_MAX_CHUNKS; ++c) {
+        process->mmap_chunks[c] = staged->mmap_chunks[c];
+        staged->mmap_chunks[c] = 0;
     }
     process->signal_trampoline = staged->signal_trampoline;
     struct process_image_backing *destination = process_image_backing(process);
@@ -4154,7 +4648,10 @@ int64_t xscore_process_fork(uint64_t *out_pid) {
     child->mapped_page_count = 0;
     child->heap_page_count = 0;
     child->mmap_page_count = 0;
+    child->mmap_last_index = 0;
+    memset(child->mmap_slot_cache, 0, sizeof(child->mmap_slot_cache));
     child->mmap_next_address = parent->mmap_next_address;
+    child->shm_attachment_count = 0;
     child->exit_status = UINT64_MAX;
     child->termination_signal = 0U;
     child->wait_blocked = 0;
@@ -4256,33 +4753,38 @@ int64_t xscore_process_fork(uint64_t *out_pid) {
         child->heap_physical_pages[i] = src_paddr;
         child->heap_page_cow[i] = 1;
     }
+    if (!process_mmap_ensure_capacity(child, parent->mmap_page_count))
+        goto fork_failed;
     for (uint32_t i = 0; i < parent->mmap_page_count; ++i) {
-        uint64_t vaddr = parent->mmap_pages[i];
-        uint64_t src_paddr = parent->mmap_physical_pages[i];
-        uint64_t original_flags = parent->mmap_page_flags[i];
-        child->mmap_pages[i] = vaddr;
-        child->mmap_physical_pages[i] = 0;
-        child->mmap_page_flags[i] = original_flags;
-        child->mmap_protections[i] = parent->mmap_protections[i];
-        child->mmap_page_cow[i] = 0;
-        child->mmap_backings[i] = parent->mmap_backings[i];
-        child->mmap_backing_offsets[i] = parent->mmap_backing_offsets[i];
-        mmap_backing_acquire(child->mmap_backings[i]);
+        struct process_mmap_entry *pentry = process_mmap_slot(parent, i);
+        struct process_mmap_entry *centry = process_mmap_slot(child, i);
+        uint64_t vaddr = pentry->page;
+        uint64_t src_paddr = pentry->physical_page;
+        uint64_t original_flags = pentry->flags;
+        centry->page = vaddr;
+        centry->physical_page = 0;
+        centry->flags = original_flags;
+        centry->protection = pentry->protection;
+        centry->shm_readonly = pentry->shm_readonly;
+        centry->cow = 0;
+        centry->backing = pentry->backing;
+        centry->backing_offset = pentry->backing_offset;
+        mmap_backing_acquire(centry->backing);
         child->mmap_page_count = i + 1;
         if (!src_paddr) continue;
 
-        int is_shared = child->mmap_backings[i] &&
-            (child->mmap_backings[i]->flags & MMAP_BACKING_SHARED);
-        int accessible = child->mmap_protections[i] != AKAOS_PROT_NONE;
+        int is_shared = centry->backing &&
+            (centry->backing->flags & MMAP_BACKING_SHARED);
+        int accessible = centry->protection != AKAOS_PROT_NONE;
         uint64_t child_flags = original_flags;
         if (!is_shared) {
             child_flags &= ~XSCORE_PAGE_WRITABLE;
-            if (accessible && !parent->mmap_page_cow[i]) {
+            if (accessible && !pentry->cow) {
                 if (!process_remap_page(parent, vaddr, src_paddr,
                                         child_flags)) goto fork_failed;
             }
-            parent->mmap_page_cow[i] = 1;
-            child->mmap_page_cow[i] = 1;
+            pentry->cow = 1;
+            centry->cow = 1;
         }
         if (accessible &&
             !xscore_vmm_map_page_in(child->address_space_root, vaddr,
@@ -4290,25 +4792,33 @@ int64_t xscore_process_fork(uint64_t *out_pid) {
             goto fork_failed;
         }
         xscore_pmm_refcount_inc(src_paddr);
-        child->mmap_physical_pages[i] = src_paddr;
+        centry->physical_page = src_paddr;
     }
+
+    uintptr_t shm_flags = xscore_spin_lock_irqsave(&sysv_shm_lock);
+    for (uint32_t i = 0; i < parent->shm_attachment_count; ++i) {
+        struct process_shm_attachment attachment = parent->shm_attachments[i];
+        struct process_sysv_shm *segment =
+            sysv_shm_find_id_locked(attachment.shmid);
+        child->shm_attachments[child->shm_attachment_count++] = attachment;
+        /* RMID may already have released the namespace entry.  The inherited
+         * mapping still owns its backing reference and needs no live counter. */
+        if (segment) ++segment->nattch;
+    }
+    xscore_spin_unlock_irqrestore(&sysv_shm_lock, shm_flags);
 
     if (xscore_fd_table_clone(&child->file_descriptors,
                               &parent->file_descriptors) != 0)
         goto fork_failed;
 
     uint32_t target_cpu = process_default_target_cpu();
-    child->thread_id = target_cpu < SMP_MAX_CPUS
-        ? xscore_thread_create_on_cpu(process_thread_main, child,
-                                      child->address_space_root, target_cpu)
-        : xscore_thread_create_in_address_space(
-              process_thread_main, child, child->address_space_root);
-    if (!child->thread_id ||
-        !xscore_thread_bind_fd_table(child->thread_id, &child->file_descriptors)) {
+    process_slot_publish(child);
+    child->thread_id = xscore_thread_create_process(
+        process_thread_main, child, child->address_space_root,
+        &child->file_descriptors, target_cpu);
+    if (!child->thread_id) {
         goto fork_failed_with_descriptors;
     }
-    (void)xscore_thread_bind_process(child->thread_id, child);
-    process_slot_publish(child);
 
     if (out_pid) *out_pid = child->pid;
     return 0;
@@ -5163,22 +5673,99 @@ int xscore_process_deliver_thread_exit(uint64_t *irq_frame) {
 static int mmap_page_is_reserved(const struct xscore_process *process,
                                  uint64_t page) {
     for (uint32_t i = 0; i < process->mmap_page_count; ++i) {
-        if (process->mmap_pages[i] == page) return 1;
+        if (process_mmap_slot_const(process, i)->page == page) return 1;
     }
     return 0;
 }
 
-static int mmap_range_is_free(const struct xscore_process *process,
-                              uint64_t base, uint64_t page_count) {
+static uint64_t mmap_range_conflict_end(const struct xscore_process *process,
+                                        uint64_t base, uint64_t page_count) {
     if (!process || page_count == 0 ||
         base < USER_MMAP_START || base >= USER_MMAP_END ||
-        page_count > (USER_MMAP_END - base) / PAGE_SIZE) return 0;
+        page_count > (USER_MMAP_END - base) / PAGE_SIZE) return base + PAGE_SIZE;
     uint64_t range_end = base + page_count * PAGE_SIZE;
+    uint64_t max_conflict = 0;
     for (uint32_t i = 0; i < process->mmap_page_count; ++i) {
-        uint64_t page = process->mmap_pages[i];
-        if (page >= base && page < range_end) return 0;
+        uint64_t page = process_mmap_slot_const(process, i)->page;
+        if (page >= base && page < range_end && page + PAGE_SIZE > max_conflict) {
+            max_conflict = page + PAGE_SIZE;
+        }
     }
-    return 1;
+    return max_conflict;
+}
+
+static int mmap_range_is_free(const struct xscore_process *process,
+                              uint64_t base, uint64_t page_count) {
+    return mmap_range_conflict_end(process, base, page_count) == 0U;
+}
+
+static int64_t process_mmap_select_address(const struct xscore_process *process,
+                                           uint64_t address,
+                                           uint64_t page_count, int fixed) {
+    if (fixed) {
+        if ((address & (PAGE_SIZE - 1U)) != 0U ||
+            !mmap_range_is_free(process, address, page_count))
+            return -AKAOS_EINVAL;
+        return (int64_t)address;
+    }
+    uint64_t hint = address & ~(PAGE_SIZE - 1U);
+    if (hint && mmap_range_is_free(process, hint, page_count))
+        return (int64_t)hint;
+    uint64_t search_start = process->mmap_next_address;
+    if (search_start < USER_MMAP_START || search_start >= USER_MMAP_END)
+        search_start = USER_MMAP_START;
+    uint64_t span = page_count * PAGE_SIZE;
+    for (uint32_t pass = 0; pass < 2; ++pass) {
+        uint64_t candidate = pass == 0 ? search_start : USER_MMAP_START;
+        uint64_t search_end = pass == 0 ? USER_MMAP_END : search_start;
+        while (candidate < search_end && candidate <= USER_MMAP_END - span) {
+            uint64_t conflict = mmap_range_conflict_end(process, candidate, page_count);
+            if (conflict == 0U) return (int64_t)candidate;
+            candidate = conflict > candidate ? conflict : (candidate + PAGE_SIZE);
+        }
+    }
+    return -AKAOS_ENOMEM;
+}
+
+static int64_t process_mmap_install(struct xscore_process *process,
+                                    uint64_t base, uint64_t page_count,
+                                    uint64_t protection,
+                                    struct process_mmap_backing *backing,
+                                    uint64_t backing_base_offset) {
+    if (!process || page_count == 0 ||
+        !mmap_range_is_free(process, base, page_count)) return -AKAOS_EINVAL;
+    if (page_count > USER_MAX_MMAP_PAGES ||
+        process->mmap_page_count + page_count > USER_MAX_MMAP_PAGES ||
+        !process_mmap_ensure_capacity(process,
+                                      process->mmap_page_count + (uint32_t)page_count))
+        return -AKAOS_ENOMEM;
+    uint64_t page_flags = XSCORE_PAGE_USER;
+    if (protection & AKAOS_PROT_WRITE) page_flags |= XSCORE_PAGE_WRITABLE;
+    if ((protection & AKAOS_PROT_EXEC) == 0) page_flags |= XSCORE_PAGE_NO_EXECUTE;
+    for (uint64_t index = 0; index < page_count; ++index) {
+        uint32_t slot = process->mmap_page_count++;
+        uint64_t page_addr = base + index * PAGE_SIZE;
+        struct process_mmap_entry *entry = process_mmap_slot(process, slot);
+        entry->page = page_addr;
+        if (slot < 65535U) {
+            process->mmap_slot_cache[(page_addr >> 12) & 8191U] =
+                (uint16_t)(slot + 1U);
+        }
+        entry->physical_page = 0;
+        entry->flags = page_flags;
+        entry->protection = (uint8_t)protection;
+        entry->shm_readonly = backing &&
+            (backing->flags & MMAP_BACKING_SYSV_SHM) != 0U &&
+            (protection & AKAOS_PROT_WRITE) == 0U;
+        entry->cow = 0;
+        entry->backing = backing;
+        entry->backing_offset = backing_base_offset + index * PAGE_SIZE;
+        mmap_backing_acquire(backing);
+    }
+    uint64_t next_address = base + page_count * PAGE_SIZE;
+    process->mmap_next_address = next_address >= USER_MMAP_END
+                                    ? USER_MMAP_START : next_address;
+    return 0;
 }
 
 static int shm_name_valid(const char *name) {
@@ -5277,17 +5864,20 @@ int64_t xscore_process_shm_open(const char *name, uint64_t flags,
         return -AKAOS_EACCES;
     }
     if (flags & AKAOS_O_TRUNC) {
-        if (!writable || object->backing->references != 1) {
+        if (!writable ||
+            __atomic_load_n(&object->backing->references, __ATOMIC_ACQUIRE) != 1U) {
             if (created) shm_object_clear(object);
             return -AKAOS_EINVAL;
         }
-        for (uint32_t i = 0; i < USER_MAX_MMAP_PAGES; ++i) {
+        uintptr_t pflags = xscore_spin_lock_irqsave(&object->backing->page_lock);
+        for (uint32_t i = 0; i < object->backing->page_capacity; ++i) {
             if (object->backing->physical_pages[i]) {
                 (void)xscore_pmm_refcount_dec(
                     object->backing->physical_pages[i]);
                 object->backing->physical_pages[i] = 0;
             }
         }
+        xscore_spin_unlock_irqrestore(&object->backing->page_lock, pflags);
         object->backing->length = 0;
     }
     int64_t descriptor = xscore_fd_open_shm(
@@ -5405,23 +5995,31 @@ int64_t xscore_process_ftruncate(int descriptor, uint64_t length) {
          (seals & AKAOS_F_SEAL_SHRINK)) ||
         (length > object->backing->length &&
          (seals & AKAOS_F_SEAL_GROW))) return -AKAOS_EPERM;
-    if (object->backing->references != 1 &&
+    if (__atomic_load_n(&object->backing->references, __ATOMIC_ACQUIRE) != 1U &&
         length < object->backing->length) return -AKAOS_EINVAL;
     uint32_t keep_pages = (uint32_t)((length + PAGE_SIZE - 1) / PAGE_SIZE);
+    uintptr_t pflags = xscore_spin_lock_irqsave(&object->backing->page_lock);
+    if (keep_pages > object->backing->page_capacity &&
+        !mmap_backing_ensure_pages(object->backing, keep_pages)) {
+        xscore_spin_unlock_irqrestore(&object->backing->page_lock, pflags);
+        return -AKAOS_ENOMEM;
+    }
     if (length < object->backing->length &&
         (length & (PAGE_SIZE - 1U)) != 0U && keep_pages != 0U &&
+        keep_pages <= object->backing->page_capacity &&
         object->backing->physical_pages[keep_pages - 1U] != 0U) {
         uint8_t *tail = (uint8_t *)(uintptr_t)
             object->backing->physical_pages[keep_pages - 1U];
         for (uint64_t index = length & (PAGE_SIZE - 1U);
              index < PAGE_SIZE; ++index) tail[index] = 0;
     }
-    for (uint32_t i = keep_pages; i < USER_MAX_MMAP_PAGES; ++i) {
+    for (uint32_t i = keep_pages; i < object->backing->page_capacity; ++i) {
         if (object->backing->physical_pages[i]) {
             (void)xscore_pmm_refcount_dec(object->backing->physical_pages[i]);
             object->backing->physical_pages[i] = 0;
         }
     }
+    xscore_spin_unlock_irqrestore(&object->backing->page_lock, pflags);
     object->backing->length = length;
     return 0;
 }
@@ -5469,9 +6067,11 @@ int64_t xscore_process_shm_read(uint32_t object_id, uint64_t offset,
         size_t page_offset = (size_t)(file_offset & (PAGE_SIZE - 1U));
         uint64_t chunk = PAGE_SIZE - page_offset;
         if (chunk > length - completed) chunk = length - completed;
-        uint64_t physical = page_index < USER_MAX_MMAP_PAGES
+        uintptr_t pflags = xscore_spin_lock_irqsave(&backing->page_lock);
+        uint64_t physical = page_index < backing->page_capacity
                                 ? backing->physical_pages[page_index]
                                 : 0U;
+        xscore_spin_unlock_irqrestore(&backing->page_lock, pflags);
         if (physical != 0U) {
             const uint8_t *source = (const uint8_t *)(uintptr_t)physical;
             for (uint64_t index = 0; index < chunk; ++index) {
@@ -5514,16 +6114,24 @@ int64_t xscore_process_shm_write(uint32_t object_id, uint64_t offset,
         uint64_t chunk = PAGE_SIZE - page_offset;
         if (chunk > length - completed) chunk = length - completed;
         if (page_index >= USER_MAX_MMAP_PAGES) break;
+        uintptr_t pflags = xscore_spin_lock_irqsave(&backing->page_lock);
+        if (page_index >= backing->page_capacity &&
+            !mmap_backing_ensure_pages(backing, (uint32_t)page_index + 1U)) {
+            xscore_spin_unlock_irqrestore(&backing->page_lock, pflags);
+            return completed != 0U ? (int64_t)completed : -AKAOS_ENOMEM;
+        }
         uint64_t physical = backing->physical_pages[page_index];
         if (physical == 0U) {
             physical = xscore_pmm_allocate_page();
             if (physical == 0U) {
+                xscore_spin_unlock_irqrestore(&backing->page_lock, pflags);
                 return completed != 0U ? (int64_t)completed :
                                          -AKAOS_ENOMEM;
             }
             zero_page(physical);
             backing->physical_pages[page_index] = physical;
         }
+        xscore_spin_unlock_irqrestore(&backing->page_lock, pflags);
         uint8_t *destination = (uint8_t *)(uintptr_t)physical;
         for (uint64_t index = 0; index < chunk; ++index) {
             destination[page_offset + index] = source[completed + index];
@@ -5544,9 +6152,10 @@ static int memfd_has_writable_mapping(
         const struct xscore_process *process = &processes[process_index];
         for (uint32_t mapping_index = 0;
              mapping_index < process->mmap_page_count; ++mapping_index) {
-            if (process->mmap_backings[mapping_index] == backing &&
-                (process->mmap_protections[mapping_index] &
-                 AKAOS_PROT_WRITE)) return 1;
+            const struct process_mmap_entry *entry =
+                process_mmap_slot_const(process, mapping_index);
+            if (entry && entry->backing == backing &&
+                (entry->protection & AKAOS_PROT_WRITE)) return 1;
         }
     }
     return 0;
@@ -5586,6 +6195,262 @@ int64_t xscore_process_shm_fcntl(int descriptor, int command,
     return 0;
 }
 
+int64_t xscore_process_shmget(int32_t key, uint64_t size, uint32_t flags) {
+    struct xscore_process *process = xscore_process_current();
+    if (!process || key < 0 ||
+        size > UINT64_MAX - (PAGE_SIZE - 1U) ||
+        (flags & ~(SYSV_IPC_CREAT | SYSV_IPC_EXCL | UINT32_C(0777))) != 0U ||
+        ((flags & SYSV_IPC_EXCL) != 0U && (flags & SYSV_IPC_CREAT) == 0U))
+        return -AKAOS_EINVAL;
+    if (key == 0 && (flags & SYSV_IPC_CREAT) == 0) return -AKAOS_EINVAL;
+    if (size > AKAOS_SHM_MAX_SIZE) return -AKAOS_ENOSPC;
+
+    uintptr_t lock_flags = xscore_spin_lock_irqsave(&sysv_shm_lock);
+    if (key != 0) {
+        struct process_sysv_shm *existing = sysv_shm_find_key_locked(key);
+        if (existing) {
+            if ((flags & SYSV_IPC_CREAT) != 0U &&
+                (flags & SYSV_IPC_EXCL) != 0U) {
+                xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+                return -AKAOS_EEXIST;
+            }
+            if (size > existing->size) {
+                xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+                return -AKAOS_EINVAL;
+            }
+            int allowed = sysv_shm_allows(existing, process, 1, 1);
+            int32_t shmid = existing->shmid;
+            xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+            return allowed ? shmid : -AKAOS_EACCES;
+        }
+        if ((flags & SYSV_IPC_CREAT) == 0U) {
+            xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+            return -AKAOS_ENOENT;
+        }
+    }
+    if (size == 0U) {
+        xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+        return -AKAOS_EINVAL;
+    }
+    uint64_t rounded_size = (size + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U);
+
+    struct process_sysv_shm *segment = 0;
+    for (uint32_t index = 0; index < PROCESS_SYSV_SHM_MAX_OBJECTS; ++index) {
+        if (!sysv_shm_segments[index].in_use) {
+            segment = &sysv_shm_segments[index];
+            break;
+        }
+    }
+    if (!segment) {
+        xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+        return -AKAOS_ENOSPC;
+    }
+    struct process_mmap_backing *backing = mmap_backing_create(
+        rounded_size, MMAP_BACKING_SHARED | MMAP_BACKING_SYSV_SHM, 0);
+    if (!backing) {
+        xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+        return -AKAOS_ENOMEM;
+    }
+    mmap_backing_acquire(backing);
+    int32_t shmid = sysv_shm_next_id_locked();
+    if (shmid == 0) {
+        mmap_backing_release(backing);
+        xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+        return -AKAOS_ENOSPC;
+    }
+    memset(segment, 0, sizeof(*segment));
+    segment->in_use = 1;
+    segment->key = key;
+    segment->shmid = shmid;
+    segment->uid = process->effective_uid;
+    segment->gid = process->effective_gid;
+    segment->cuid = process->effective_uid;
+    segment->cgid = process->effective_gid;
+    segment->mode = flags & UINT32_C(0777);
+    segment->size = size;
+    segment->ctime = sysv_shm_now();
+    segment->cpid = (int32_t)process->pid;
+    segment->backing = backing;
+    xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+    return shmid;
+}
+
+int64_t xscore_process_shmat(int32_t shmid, uint64_t address, uint32_t flags) {
+    struct xscore_process *process = xscore_process_current();
+    if (!process || shmid <= 0 ||
+        (flags & ~(SYSV_SHM_RDONLY | SYSV_SHM_RND | SYSV_SHM_REMAP)) != 0U ||
+        ((flags & SYSV_SHM_REMAP) != 0U && address == 0U))
+        return -AKAOS_EINVAL;
+    if (address != 0U && (flags & SYSV_SHM_RND) == 0U &&
+        (address & (PAGE_SIZE - 1U)) != 0U)
+        return -AKAOS_EINVAL;
+    if ((flags & SYSV_SHM_RND) != 0U) address &= ~(PAGE_SIZE - 1U);
+    int readonly = (flags & SYSV_SHM_RDONLY) != 0U;
+    int remap = (flags & SYSV_SHM_REMAP) != 0U;
+
+    /* Keep lookup, permission checks, replacement, and installation under one
+     * lock.  A concurrent IPC_SET or IPC_RMID therefore cannot invalidate the
+     * segment after an existing SHM_REMAP target has already been removed. */
+    uintptr_t lock_flags = xscore_spin_lock_irqsave(&sysv_shm_lock);
+    struct process_sysv_shm *segment = sysv_shm_find_id_locked(shmid);
+    if (!segment || segment->marked_for_removal) {
+        xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+        return -AKAOS_EINVAL;
+    }
+    uint64_t length = segment->backing->length;
+    uint64_t page_count = length / PAGE_SIZE;
+    if (!sysv_shm_allows(segment, process, 1, !readonly)) {
+        xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+        return -AKAOS_EACCES;
+    }
+    uint64_t base = address;
+    if (remap) {
+        if (address < USER_MMAP_START || address >= USER_MMAP_END ||
+            page_count > (USER_MMAP_END - address) / PAGE_SIZE) {
+            xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+            return -AKAOS_EINVAL;
+        }
+        uint64_t end = address + length;
+        uint32_t overlap_pages = 0;
+        for (uint32_t i = 0; i < process->mmap_page_count; ++i) {
+            const struct process_mmap_entry *entry =
+                process_mmap_slot_const(process, i);
+            if (entry && entry->page >= address && entry->page < end)
+                ++overlap_pages;
+        }
+        if ((uint64_t)process->mmap_page_count + page_count - overlap_pages >
+            USER_MAX_MMAP_PAGES) {
+            xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+            return -AKAOS_ENOMEM;
+        }
+        /* Replacing an attachment at full capacity is valid, but splitting an
+         * overlapping attachment may need an extra slot for the new mapping.
+         * Reject that case before removing any part of the old mapping. */
+        uint64_t attachments_after_unmap =
+            process_shm_attachment_count_after_unmap_locked(
+                process, address, address + length);
+        if (attachments_after_unmap + 1U >
+            USER_PROCESS_SHM_MAX_ATTACHMENTS) {
+            xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+            return -AKAOS_ENOMEM;
+        }
+        int64_t unmapped = process_munmap_locked(process, address, length);
+        if (unmapped < 0) {
+            xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+            return unmapped;
+        }
+    } else {
+        int64_t selected = process_mmap_select_address(
+            process, address, page_count, address != 0U);
+        if (selected < 0) {
+            xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+            return selected;
+        }
+        base = (uint64_t)selected;
+        if ((uint64_t)process->shm_attachment_count + 1U >
+                USER_PROCESS_SHM_MAX_ATTACHMENTS ||
+            (uint64_t)process->mmap_page_count + page_count >
+                USER_MAX_MMAP_PAGES) {
+            xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+            return -AKAOS_ENOMEM;
+        }
+    }
+
+    struct process_mmap_backing *backing = segment->backing;
+    process->shm_attachments[process->shm_attachment_count++] =
+        (struct process_shm_attachment){shmid, base, length};
+    ++segment->nattch; /* Pin the segment until the mapping is installed. */
+    uint64_t protection = readonly ? AKAOS_PROT_READ :
+                                      AKAOS_PROT_READ | AKAOS_PROT_WRITE;
+    int64_t installed = process_mmap_install(
+        process, base, page_count, protection, backing, 0);
+    if (installed < 0) {
+        sysv_shm_drop_attachment_locked(process,
+                                        process->shm_attachment_count - 1U);
+        xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+        return installed;
+    }
+    segment->atime = sysv_shm_now();
+    segment->lpid = (int32_t)process->pid;
+    xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+    return (int64_t)base;
+}
+
+int64_t xscore_process_shmdt(uint64_t address) {
+    struct xscore_process *process = xscore_process_current();
+    if (!process || address == 0U) return -AKAOS_EINVAL;
+    uintptr_t lock_flags = xscore_spin_lock_irqsave(&sysv_shm_lock);
+    uint64_t length = 0U;
+    for (uint32_t index = 0; index < process->shm_attachment_count; ++index) {
+        if (process->shm_attachments[index].address != address) continue;
+        length = process->shm_attachments[index].length;
+        break;
+    }
+    int64_t result = length == 0U ? -AKAOS_EINVAL :
+        process_munmap_locked(process, address, length);
+    xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+    return result;
+}
+
+int64_t xscore_process_shmctl(int32_t shmid, int32_t command, uint64_t buffer) {
+    struct xscore_process *process = xscore_process_current();
+    if (!process || shmid <= 0) return -AKAOS_EINVAL;
+    if (command == 3 || command == 4) return -AKAOS_ENOSYS;
+    /* IPC_INFO/SHM_LOCK and SHM_UNLOCK are not implemented. */
+    if (command != SYSV_IPC_RMID && command != SYSV_IPC_SET &&
+        command != SYSV_IPC_STAT) return -AKAOS_EINVAL;
+
+    struct akaos_shmid_ds input;
+    if (command == SYSV_IPC_SET) {
+        if (buffer == 0U ||
+            !xscore_copy_from_user(&input, buffer, sizeof(input)))
+            return -AKAOS_EFAULT;
+    }
+    uintptr_t lock_flags = xscore_spin_lock_irqsave(&sysv_shm_lock);
+    struct process_sysv_shm *segment = sysv_shm_find_id_locked(shmid);
+    if (!segment) {
+        xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+        return -AKAOS_EINVAL;
+    }
+    int owner = process->effective_uid == 0U ||
+                process->effective_uid == segment->uid ||
+                process->effective_uid == segment->cuid;
+    if (command == SYSV_IPC_STAT) {
+        if (!sysv_shm_allows(segment, process, 1, 0)) {
+            xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+            return -AKAOS_EACCES;
+        }
+        struct akaos_shmid_ds status;
+        sysv_shm_fill_status(segment, &status);
+        xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+        if (buffer == 0U || !xscore_copy_to_user(buffer, &status, sizeof(status)))
+            return -AKAOS_EFAULT;
+        return 0;
+    }
+    if (!owner) {
+        xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+        return -AKAOS_EPERM;
+    }
+    if (command == SYSV_IPC_SET) {
+        segment->uid = input.shm_perm.uid;
+        segment->gid = input.shm_perm.gid;
+        segment->mode = input.shm_perm.mode & UINT32_C(0777);
+        segment->ctime = sysv_shm_now();
+        xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+        return 0;
+    }
+    if (segment->marked_for_removal) {
+        xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+        return -AKAOS_EINVAL;
+    }
+    segment->marked_for_removal = 1;
+    /* Mapping metadata owns backing references, so live attachments survive
+     * immediate removal while the identifier, key, and table slot are reusable. */
+    sysv_shm_clear_locked(segment);
+    xscore_spin_unlock_irqrestore(&sysv_shm_lock, lock_flags);
+    return 0;
+}
+
 int64_t xscore_process_mmap(const struct akaos_mmap_args *arguments) {
     struct xscore_process *process = xscore_process_current();
     if (!process || !arguments || arguments->length == 0) {
@@ -5617,35 +6482,11 @@ int64_t xscore_process_mmap(const struct akaos_mmap_args *arguments) {
         return -AKAOS_ENOMEM;
     }
 
-    uint64_t base = 0;
-    if (arguments->flags & AKAOS_MAP_FIXED) {
-        if ((arguments->address & (PAGE_SIZE - 1)) != 0 ||
-            !mmap_range_is_free(process, arguments->address, page_count)) {
-            return -AKAOS_EINVAL;
-        }
-        base = arguments->address;
-    } else {
-        uint64_t hint = arguments->address & ~(PAGE_SIZE - 1);
-        if (hint && mmap_range_is_free(process, hint, page_count)) base = hint;
-        if (!base) {
-            uint64_t search_start = process->mmap_next_address;
-            if (search_start < USER_MMAP_START ||
-                search_start >= USER_MMAP_END)
-                search_start = USER_MMAP_START;
-            for (uint32_t pass = 0; pass < 2 && !base; ++pass) {
-                uint64_t candidate = pass == 0 ? search_start : USER_MMAP_START;
-                uint64_t search_end = pass == 0 ? USER_MMAP_END : search_start;
-                while (candidate < search_end) {
-                    if (mmap_range_is_free(process, candidate, page_count)) {
-                        base = candidate;
-                        break;
-                    }
-                    candidate += PAGE_SIZE;
-                }
-            }
-        }
-        if (!base) return -AKAOS_ENOMEM;
-    }
+    int64_t selected = process_mmap_select_address(
+        process, arguments->address, page_count,
+        (arguments->flags & AKAOS_MAP_FIXED) != 0);
+    if (selected < 0) return selected;
+    uint64_t base = (uint64_t)selected;
 
     struct process_mmap_backing *backing = 0;
     uint64_t backing_base_offset = 0;
@@ -5699,12 +6540,12 @@ int64_t xscore_process_mmap(const struct akaos_mmap_args *arguments) {
                     shm_object_id, arguments->offset, backing->data,
                     arguments->length);
                 if (result < 0) {
-                    (void)xscore_heap_free(backing);
+                    mmap_backing_free_unreferenced(backing);
                     return result;
                 }
                 copied = (uint64_t)result;
                 if (copied > arguments->length) {
-                    (void)xscore_heap_free(backing);
+                    mmap_backing_free_unreferenced(backing);
                     return -AKAOS_EIO;
                 }
             }
@@ -5732,88 +6573,32 @@ int64_t xscore_process_mmap(const struct akaos_mmap_args *arguments) {
             if (!xscore_vfs_read_node(node_id, arguments->offset,
                                       backing->data, arguments->length,
                                       &bytes_read)) {
-                (void)xscore_heap_free(backing);
+                mmap_backing_free_unreferenced(backing);
                 return -AKAOS_EINVAL;
             }
         }
     }
 
-    uint64_t page_flags = XSCORE_PAGE_USER;
-    if (arguments->protection & AKAOS_PROT_WRITE) {
-        page_flags |= XSCORE_PAGE_WRITABLE;
+    int64_t installed = process_mmap_install(
+        process, base, page_count, arguments->protection, backing,
+        backing_base_offset);
+    if (installed < 0) {
+        if (backing &&
+            __atomic_load_n(&backing->references, __ATOMIC_ACQUIRE) == 0U)
+            mmap_backing_free_unreferenced(backing);
+        return installed;
     }
-    if ((arguments->protection & AKAOS_PROT_EXEC) == 0) {
-        page_flags |= XSCORE_PAGE_NO_EXECUTE;
-    }
-    for (uint64_t i = 0; i < page_count; ++i) {
-        uint32_t slot = process->mmap_page_count++;
-        process->mmap_pages[slot] = base + i * PAGE_SIZE;
-        process->mmap_physical_pages[slot] = 0;
-        process->mmap_page_flags[slot] = page_flags;
-        process->mmap_protections[slot] = (uint8_t)arguments->protection;
-        process->mmap_page_cow[slot] = 0;
-        process->mmap_backings[slot] = backing;
-        process->mmap_backing_offsets[slot] =
-            backing_base_offset + i * PAGE_SIZE;
-        mmap_backing_acquire(backing);
-    }
-    uint64_t next_address = base + rounded_length;
-    process->mmap_next_address = next_address >= USER_MMAP_END
-                                    ? USER_MMAP_START : next_address;
-    if (process->pid == 8) {
-        serial_process_status("[MMAP] pid=", process->pid, " base=0x");
-        serial_number("", base, " len=0x");
-        serial_number("", rounded_length, "\n");
-    }
+
     return (int64_t)base;
 }
 
 int64_t xscore_process_munmap(uint64_t address, uint64_t length) {
     struct xscore_process *process = xscore_process_current();
-    if (!process || length == 0 || (address & (PAGE_SIZE - 1)) != 0 ||
-        length > UINT64_MAX - (PAGE_SIZE - 1)) return -AKAOS_EINVAL;
-    uint64_t rounded_length = (length + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
-    if (address > UINT64_MAX - rounded_length) return -AKAOS_EINVAL;
-    uint64_t end = address + rounded_length;
-    if (address >= USER_MMAP_START && address < USER_MMAP_END &&
-        (process->mmap_next_address < USER_MMAP_START ||
-         address < process->mmap_next_address)) {
-        process->mmap_next_address = address;
-    }
-
-    uint32_t i = 0;
-    while (i < process->mmap_page_count) {
-        uint64_t page = process->mmap_pages[i];
-        if (page < address || page >= end) {
-            ++i;
-            continue;
-        }
-        if (process->mmap_physical_pages[i]) {
-            (void)xscore_vmm_unmap_page_in(process->address_space_root,
-                                           page, 0);
-            (void)xscore_pmm_refcount_dec(process->mmap_physical_pages[i]);
-        }
-        mmap_backing_release(process->mmap_backings[i]);
-        uint32_t last = --process->mmap_page_count;
-        if (i != last) {
-            process->mmap_pages[i] = process->mmap_pages[last];
-            process->mmap_physical_pages[i] = process->mmap_physical_pages[last];
-            process->mmap_page_flags[i] = process->mmap_page_flags[last];
-            process->mmap_protections[i] = process->mmap_protections[last];
-            process->mmap_page_cow[i] = process->mmap_page_cow[last];
-            process->mmap_backings[i] = process->mmap_backings[last];
-            process->mmap_backing_offsets[i] =
-                process->mmap_backing_offsets[last];
-        }
-        process->mmap_pages[last] = 0;
-        process->mmap_physical_pages[last] = 0;
-        process->mmap_page_flags[last] = 0;
-        process->mmap_protections[last] = 0;
-        process->mmap_page_cow[last] = 0;
-        process->mmap_backings[last] = 0;
-        process->mmap_backing_offsets[last] = 0;
-    }
-    return 0;
+    if (!process) return -AKAOS_EINVAL;
+    uintptr_t flags = xscore_spin_lock_irqsave(&sysv_shm_lock);
+    int64_t result = process_munmap_locked(process, address, length);
+    xscore_spin_unlock_irqrestore(&sysv_shm_lock, flags);
+    return result;
 }
 
 int64_t xscore_process_mprotect(uint64_t address, uint64_t length,
@@ -5833,18 +6618,22 @@ int64_t xscore_process_mprotect(uint64_t address, uint64_t length,
 
     if (protection & AKAOS_PROT_WRITE) {
         for (uint32_t i = 0; i < process->mmap_page_count; ++i) {
-            uint64_t page = process->mmap_pages[i];
-            struct process_mmap_backing *backing =
-                process->mmap_backings[i];
+            const struct process_mmap_entry *entry =
+                process_mmap_slot_const(process, i);
+            uint64_t page = entry->page;
+            struct process_mmap_backing *backing = entry->backing;
             if (page < address || page >= end || !backing) continue;
             if (backing->flags & MMAP_BACKING_IMMUTABLE_FILE)
+                return -AKAOS_EACCES;
+            if ((backing->flags & MMAP_BACKING_SYSV_SHM) != 0U &&
+                entry->shm_readonly)
                 return -AKAOS_EACCES;
             if ((backing->flags & MMAP_BACKING_MEMFD) == 0U) continue;
             uint32_t seals = __atomic_load_n(&backing->seals,
                                              __ATOMIC_ACQUIRE);
             if (seals & AKAOS_F_SEAL_WRITE) return -AKAOS_EPERM;
             if ((seals & AKAOS_F_SEAL_FUTURE_WRITE) &&
-                !(process->mmap_protections[i] & AKAOS_PROT_WRITE))
+                !(entry->protection & AKAOS_PROT_WRITE))
                 return -AKAOS_EPERM;
         }
     }
@@ -5854,14 +6643,15 @@ int64_t xscore_process_mprotect(uint64_t address, uint64_t length,
     if (!(protection & AKAOS_PROT_EXEC)) requested_flags |= XSCORE_PAGE_NO_EXECUTE;
 
     for (uint32_t i = 0; i < process->mmap_page_count; ++i) {
-        uint64_t page = process->mmap_pages[i];
+        struct process_mmap_entry *entry = process_mmap_slot(process, i);
+        uint64_t page = entry->page;
         if (page < address || page >= end) continue;
-        uint8_t old_protection = process->mmap_protections[i];
-        uint64_t physical = process->mmap_physical_pages[i];
+        uint8_t old_protection = entry->protection;
+        uint64_t physical = entry->physical_page;
         uint64_t actual_flags = requested_flags;
-        int is_shared = process->mmap_backings[i] &&
-            (process->mmap_backings[i]->flags & MMAP_BACKING_SHARED);
-        if (!is_shared && process->mmap_page_cow[i]) {
+        int is_shared = entry->backing &&
+            (entry->backing->flags & MMAP_BACKING_SHARED);
+        if (!is_shared && entry->cow) {
             actual_flags &= ~XSCORE_PAGE_WRITABLE;
         }
         if (physical) {
@@ -5879,8 +6669,8 @@ int64_t xscore_process_mprotect(uint64_t address, uint64_t length,
                 return -AKAOS_ENOMEM;
             }
         }
-        process->mmap_page_flags[i] = requested_flags;
-        process->mmap_protections[i] = (uint8_t)protection;
+        entry->flags = requested_flags;
+        entry->protection = (uint8_t)protection;
     }
     if (protection & AKAOS_PROT_EXEC) process_sync_instruction_cache();
     return 0;

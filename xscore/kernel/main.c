@@ -290,7 +290,10 @@ void xscore_exception_handler(uint64_t vector, uint64_t error_code, const uint64
         struct xscore_process *process = xscore_process_current();
         if (process) {
             uint32_t sig = (vector == 0) ? AKAOS_SIGFPE : AKAOS_SIGILL;
-            serial_number("[WARN] User process ", xscore_process_pid(process), " terminated by CPU exception\n");
+            serial_number("[WARN] User process ", xscore_process_pid(process), " terminated by CPU exception");
+            serial_number(" vec=", vector, "");
+            serial_number(" err=", error_code, "");
+            serial_number(" RIP=", frame[2], "\n");
             xscore_process_record_termination_signal(sig);
             xscore_thread_record_user_exit(UINT64_C(128) + sig);
             xscore_thread_exit();
@@ -346,13 +349,12 @@ void xscore_irq_dispatch(uint64_t vector, uint64_t *frame) {
     }
     if (vector == XSCORE_IRQ_RESCHEDULE) {
         xscore_thread_request_reschedule();
-        if ((frame[IRQ_FRAME_CS_INDEX] & 3) != 0 &&
-            xscore_process_deliver_thread_exit(frame)) {
-            xscore_apic_eoi();
-            return;
-        }
-        xscore_thread_preemption_checkpoint();
         xscore_apic_eoi();
+        if ((frame[IRQ_FRAME_CS_INDEX] & 3) != 0) {
+            if (xscore_process_deliver_thread_exit(frame)) return;
+            if (xscore_process_deliver_pending_signal(frame)) return;
+            xscore_thread_preemption_checkpoint();
+        }
         return;
     }
     if (vector == XSCORE_IRQ_TIMER) {

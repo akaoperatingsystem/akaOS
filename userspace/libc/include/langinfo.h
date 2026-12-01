@@ -17,6 +17,8 @@ typedef enum {
     NOEXPR
 } nl_item;
 
+#define _NL_LOCALE_NAME(category) ((nl_item)(0x10000 + (int)(category)))
+
 #ifdef __cplusplus
 extern "C" {
 #endif

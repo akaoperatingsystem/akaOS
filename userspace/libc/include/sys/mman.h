@@ -17,18 +17,23 @@
 #define MAP_FIXED     AKAOS_MAP_FIXED
 #define MAP_ANONYMOUS AKAOS_MAP_ANONYMOUS
 #define MAP_ANON      MAP_ANONYMOUS
+#define MAP_LOCKED    0
+#define MAP_STACK     0
 #define MAP_FAILED ((void *)(intptr_t)-1)
 #define MS_ASYNC 0x01
 #define MS_INVALIDATE 0x02
 #define MS_SYNC 0x04
 #define MFD_CLOEXEC AKAOS_MFD_CLOEXEC
 #define MFD_ALLOW_SEALING AKAOS_MFD_ALLOW_SEALING
+#define MREMAP_MAYMOVE 1
+#define MREMAP_FIXED   2
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 void *mmap(void *address, size_t length, int protection, int flags,
            int descriptor, int64_t offset);
+void *mremap(void *old_address, size_t old_size, size_t new_size, int flags, ...);
 int munmap(void *address, size_t length);
 int mprotect(void *address, size_t length, int protection);
 int msync(void *address, size_t length, int flags);
