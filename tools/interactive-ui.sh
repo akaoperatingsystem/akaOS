@@ -17,7 +17,7 @@ akaos_ui_menu() {
             --backtitle "akaOS Build & Run Configuration" \
             --title "$title" \
             --default-item "$default_item" \
-            --menu "$prompt" 22 96 14 \
+            --menu "$prompt" 22 96 14 -- \
             "$@" 3>&1 1>&2 2>&3
         return
     fi
@@ -115,7 +115,7 @@ akaos_ui_checklist() {
         whiptail \
             --backtitle "akaOS Build & Run Configuration" \
             --title "$title" \
-            --checklist "$prompt" 22 96 14 \
+            --checklist "$prompt" 22 96 14 -- \
             "$@" 3>&1 1>&2 2>&3
         return
     fi

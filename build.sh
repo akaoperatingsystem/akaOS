@@ -186,6 +186,7 @@ configure_build_interactively() {
     local menu_desktop=none
     local menu_session=console
     local menu_software=all
+    local menu_custom_packages=""
     local menu_boot_mode=splash
     local menu_test=off
     local menu_verbose=off
@@ -368,6 +369,8 @@ configure_build_interactively() {
                     menu_desktop="$selection"
                     if [[ "$menu_desktop" == "none" && "$menu_session" == "desktop" ]]; then
                         menu_session="console"
+                    elif [[ "$menu_desktop" != "none" ]]; then
+                        menu_session="desktop"
                     fi
                 fi
                 ;;
@@ -451,6 +454,9 @@ Verbose       : $menu_verbose$heavy_warning"
                     fi
                     if [[ "$menu_verbose" == "on" ]]; then
                         INTERACTIVE_BUILD_ARGS+=(--verbose)
+                    fi
+                    if [[ "$menu_software" == "manual" && -n "$menu_custom_packages" ]]; then
+                        INTERACTIVE_BUILD_ARGS+=(--packages "$menu_custom_packages")
                     fi
                     return 0
                 fi

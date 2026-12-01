@@ -80,12 +80,6 @@ EOF
 }
 
 
-trigger_build() {
-    bash "$ROOT_DIR/build.sh" --arch "$menu_arch" --firmware "$menu_firmware" \
-        --disk-type "$menu_disk" --desktop "$menu_desktop" --session-mode "$menu_session" \
-        --software "$menu_software"
-}
-
 configure_run_interactively() {
     source "$ROOT_DIR/tools/interactive-ui.sh"
     akaos_ui_require_terminal || exit 2
@@ -95,11 +89,14 @@ configure_run_interactively() {
     local menu_disk=fat32
     local menu_desktop=none
     local menu_session=console
+    local menu_software=all
+    local menu_custom_packages=""
     local menu_boot_mode=splash
     local menu_display=auto
     local menu_vga=virtio
     local menu_smp="${AKAOS_SMP_CORES:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
     local menu_mem=512M
+    local menu_mem_custom=0
     local action selection summary report
     local -a dependency_args
 
@@ -120,7 +117,7 @@ configure_run_interactively() {
             "smp" "CPU Cores       : [$menu_smp vCPUs]" \
             "mem" "RAM Memory      : [$menu_mem]" \
             "deps" "Check Host Dependencies" \
-            "start" "--> Start akaOS QEMU <--" \
+            "start" ">> Start akaOS QEMU <<" \
             "quit" "Cancel / Exit")"; then
             exit 0
         fi
@@ -246,9 +243,24 @@ configure_run_interactively() {
                     "hellodesktop" "helloDesktop (Menu, Dock, Filer, Openbox)" \
                     "none" "None (Pure Console / No GUI desktop installed)")"; then
                     menu_desktop="$selection"
-                    if [[ "$menu_desktop" == "none" && "$menu_session" == "desktop" ]]; then
-                        menu_session="console"
+                    if [[ "$menu_desktop" == "none" ]]; then
+                        if [[ "$menu_session" == "desktop" ]]; then
+                            menu_session="console"
+                            menu_display="auto"
+                        fi
+                        if [[ "$menu_mem_custom" -eq 0 ]]; then
+                            menu_mem="512M"
+                        fi
+                    else
+                        menu_session="desktop"
                         menu_display="auto"
+                        if [[ "$menu_mem_custom" -eq 0 ]]; then
+                            if [[ "$menu_desktop" == "onyx" ]]; then
+                                menu_mem="2G"
+                            else
+                                menu_mem="1G"
+                            fi
+                        fi
                     fi
                 fi
                 ;;
@@ -336,10 +348,11 @@ configure_run_interactively() {
                 if selection="$(akaos_ui_menu \
                     "RAM Memory Limit" "Select allocated virtual RAM." "$menu_mem" \
                     "256M" "256 MB (Minimal)" \
-                    "512M" "512 MB (Recommended for Desktop)" \
+                    "512M" "512 MB (Console / Lightweight)" \
                     "1G" "1024 MB (1 GB)" \
-                    "2G" "2048 MB (2 GB)")"; then
+                    "2G" "2048 MB (2 GB - Recommended for Onyx)")"; then
                     menu_mem="$selection"
+                    menu_mem_custom=1
                 fi
                 ;;
             deps)
@@ -365,13 +378,13 @@ Boot Firmware       : $menu_firmware
 File / Disk Type    : $menu_disk
 Desktop Environment : $menu_desktop
 Startup Mode        : $menu_session
+Software Suite      : $menu_software
 Boot Display Mode   : $menu_boot_mode
 Display Window      : $menu_display
 Graphics Device     : $menu_vga
 Virtual CPU Cores   : $menu_smp vCPUs
 Virtual RAM Memory  : $menu_mem"
                 if akaos_ui_confirm "Confirm QEMU Run" "$summary" "Start akaOS" "Back"; then
-                    trigger_build
                     INTERACTIVE_RUN_ARGS=(
                         --arch "$menu_arch"
                         --firmware "$menu_firmware"
@@ -380,14 +393,13 @@ Virtual RAM Memory  : $menu_mem"
                         --session-mode "$menu_session"
                         --boot-mode "$menu_boot_mode"
                         --software "$menu_software"
+                        --display-mode "$menu_display"
                         --device "$menu_vga"
                         --smp "$menu_smp"
                         --memory "$menu_mem"
                     )
-                    if [[ "$menu_display" == "gui" ]]; then
-                        INTERACTIVE_RUN_ARGS+=(--gui)
-                    else
-                        INTERACTIVE_RUN_ARGS+=(--headless)
+                    if [[ "$menu_software" == "manual" && -n "$menu_custom_packages" ]]; then
+                        INTERACTIVE_RUN_ARGS+=(--packages "$menu_custom_packages")
                     fi
                     return 0
                 fi
@@ -684,7 +696,7 @@ if [[ "$arch" == "x86_32" ]]; then
     if [[ "$firmware" == "uefi" && "$boot_disk_type" == "fat32" ]]; then
         if [[ ! -f "$ROOT_DIR/build/akaos32.img" ]]; then
             build_args=(--arch x86_32 --firmware uefi --disk-type fat32 --software "$menu_software" --boot-mode "$boot_mode")
-            if [[ "$AKAOS_DEBUG" == "1" ]]; then build_args+=(--debug); fi
+            if [[ "${AKAOS_DEBUG:-0}" == "1" ]]; then build_args+=(--debug); fi
     if [[ "$menu_desktop" != "none" ]]; then
                 build_args+=(--desktop "$menu_desktop" --session-mode "$menu_session")
             fi
@@ -826,7 +838,7 @@ if [[ "$firmware" == "bios" && "$disk_type" == "fat32" ]]; then
     boot_disk_type=iso
 fi
 profile_stamp="$ROOT_DIR/build/AKAOS_BUILD_PROFILE"
-selected_profile="$arch|$firmware|$boot_disk_type|$menu_desktop|$menu_session|$menu_software|$boot_mode|$test_mode"
+selected_profile="$arch|$firmware|$boot_disk_type|$menu_desktop|$menu_session|$menu_software|$menu_custom_packages|$boot_mode|$test_mode"
 if [[ "$menu_desktop" != "none" && "$arch" != "x86_64" ]]; then
     echo "Official upstream desktop profiles are currently buildable only on x86_64; refusing $arch." >&2
     exit 2
@@ -841,11 +853,27 @@ image_profile_matches() {
     image_hash="$(sha256sum "$image" | awk '{print $1}')"
     [[ -n "$saved_hash" && "$image_hash" == "$saved_hash" ]]
 }
+apply_boot_mode_marker() {
+    if [[ "$boot_firmware" == "uefi" && "$boot_disk_type" != "iso" && -f "$ROOT_DIR/build/akaos.img" ]]; then
+        if [[ "$boot_mode" == "text" || "$boot_mode" == "verbose" ]]; then
+            : > "$ROOT_DIR/build/VERBOSE"
+            mdel -i "$ROOT_DIR/build/akaos.img@@1M" ::/SPLASH 2>/dev/null || mdel -i "$ROOT_DIR/build/akaos.img" ::/SPLASH 2>/dev/null || true
+            mcopy -o -i "$ROOT_DIR/build/akaos.img@@1M" "$ROOT_DIR/build/VERBOSE" ::/VERBOSE 2>/dev/null || mcopy -o -i "$ROOT_DIR/build/akaos.img" "$ROOT_DIR/build/VERBOSE" ::/VERBOSE 2>/dev/null || true
+        elif [[ "$boot_mode" == "splash" ]]; then
+            mdel -i "$ROOT_DIR/build/akaos.img@@1M" ::/VERBOSE 2>/dev/null || mdel -i "$ROOT_DIR/build/akaos.img" ::/VERBOSE 2>/dev/null || true
+            : > "$ROOT_DIR/build/SPLASH"
+            mcopy -o -i "$ROOT_DIR/build/akaos.img@@1M" "$ROOT_DIR/build/SPLASH" ::/SPLASH 2>/dev/null || mcopy -o -i "$ROOT_DIR/build/akaos.img" "$ROOT_DIR/build/SPLASH" ::/SPLASH 2>/dev/null || true
+        fi
+    fi
+}
 build_selected_image() {
     local kind="$1"
     local build_args=(--arch "$arch" --firmware "$firmware" --disk-type "$kind"
                       --software "$menu_software" --boot-mode "$boot_mode"
                       --desktop "$menu_desktop" --session-mode "$menu_session")
+    if [[ "$menu_software" == "manual" && -n "$menu_custom_packages" ]]; then
+        build_args+=(--packages "$menu_custom_packages")
+    fi
     if ! "$ROOT_DIR/build.sh" "${build_args[@]}"; then
         echo "[ERROR] Selected-profile build failed; keeping existing media uncertified." >&2
         return 1
@@ -863,6 +891,7 @@ build_selected_image() {
     else
         image="$ROOT_DIR/build/akaos.img"
     fi
+    apply_boot_mode_marker
     printf "%s|%s\n" "$selected_profile" "$(sha256sum "$image" | awk '{print $1}')" > "$profile_stamp"
 }
 if [[ "$boot_disk_type" == "iso" ]]; then
@@ -916,16 +945,7 @@ case "$gpu_device" in
     *) QEMU_COMMON_ARGS+=(-vga std) ;;
 esac
 
-if [[ "$boot_firmware" == "uefi" && "$boot_disk_type" != "iso" && -f "$ROOT_DIR/build/akaos.img" ]]; then
-    if [[ "$boot_mode" == "text" || "$boot_mode" == "verbose" ]]; then
-        : > "$ROOT_DIR/build/VERBOSE"
-        mcopy -o -i "$ROOT_DIR/build/akaos.img@@1M" "$ROOT_DIR/build/VERBOSE" ::/VERBOSE 2>/dev/null || mcopy -o -i "$ROOT_DIR/build/akaos.img" "$ROOT_DIR/build/VERBOSE" ::/VERBOSE 2>/dev/null || true
-    elif [[ "$boot_mode" == "splash" ]]; then
-        mdel -i "$ROOT_DIR/build/akaos.img@@1M" ::/VERBOSE 2>/dev/null || mdel -i "$ROOT_DIR/build/akaos.img" ::/VERBOSE 2>/dev/null || true
-        : > "$ROOT_DIR/build/SPLASH"
-        mcopy -o -i "$ROOT_DIR/build/akaos.img@@1M" "$ROOT_DIR/build/SPLASH" ::/SPLASH 2>/dev/null || mcopy -o -i "$ROOT_DIR/build/akaos.img" "$ROOT_DIR/build/SPLASH" ::/SPLASH 2>/dev/null || true
-    fi
-fi
+
 
 if [[ "$boot_firmware" == "uefi" ]]; then
     OVMF_CODE="$(find_ovmf_code)"
