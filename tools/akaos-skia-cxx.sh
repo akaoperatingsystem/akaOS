@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT_DIR/tools/host-common.sh"
+LLVM_RESOURCE_DIR="$(akaos_clang_resource_include || printf '%s' /usr/lib/llvm-21/lib/clang/21/include)"
 EXT4="${AKAOS_EXT4_ROOT:-}"
 if [[ -n "$EXT4" && -d "$EXT4/cxx/include/c++/v1" && -d "$EXT4/sys/usr/local/include" ]]; then
     CXX_INC="$EXT4/cxx/include/c++/v1"
@@ -35,7 +37,7 @@ while (($#)); do
     esac
 done
 exec clang++ --target=x86_64-unknown-none-elf \
-    -nostdinc -nostdinc++ -idirafter /usr/lib/llvm-21/lib/clang/21/include \
+    -nostdinc -nostdinc++ -idirafter "$LLVM_RESOURCE_DIR" \
     -I"$CXX_INC" -D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE \
     -ffreestanding -fno-builtin -fstack-protector-strong -fPIC \
     -D_FORTIFY_SOURCE=2 -D__AKAOS__ -D__linux__ -D__linux -DSK_BUILD_FOR_UNIX \

@@ -3,14 +3,14 @@ set -Eeuo pipefail
 export LC_ALL=C
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SOURCE_ROOT="$ROOT_DIR/build/upstream-source/cutefish"
+SOURCE_ROOT="$ROOT_DIR/onyx"
 EXT4_ROOT="${AKAOS_EXT4_ROOT:-$HOME/.cache/akaos/onyx-ext4}"
-BUILD_SOURCE_ROOT="$EXT4_ROOT/cutefish"
+BUILD_SOURCE_ROOT="$EXT4_ROOT/onyx"
 BUILD_ROOT="${AKAOS_ONYX_BUILD_ROOT:-$HOME/.cache/akaos/onyx-build}"
 SYSROOT="$ROOT_DIR/build/upstream-sysroot/graphics-x86_64"
 STAGE="${AKAOS_ONYX_STAGE:-$BUILD_ROOT/stage}"
 JOBS="${AKAOS_ONYX_JOBS:-4}"
-STAGE_ARG="${1:---stage all}"
+STAGE_ARG="all"
 
 usage() {
     printf 'Usage: %s [--stage all|deps|toolkit|framework|qt-plugins|icons|wallpapers|core|filemanager|terminal|apps|compositor|verify] [--configure-only]\n' "$0"
@@ -50,7 +50,7 @@ done
 for file in libc.so.6 libm.so.6 libc++.so.1 libc++abi.so.1 libunwind.so.1 user-dynamic-crt0.o; do
     [[ -f "$ROOT_DIR/build/$file" ]] || { echo "Missing akaOS runtime prerequisite: build/$file; run build.sh first" >&2; exit 2; }
 done
-for repo in cutefish-toolkit cutefish-framework cutefish-core cutefish-compositor filemanager icons wallpapers settings terminal text-editor calculator calendar system-monitor video-player preview qt-plugins; do
+for repo in onyx-toolkit onyx-framework onyx-core onyx-compositor filemanager icons wallpapers settings terminal text-editor calculator calendar system-monitor video-player preview qt-plugins; do
     [[ -f "$SOURCE_ROOT/$repo/CMakeLists.txt" || -d "$SOURCE_ROOT/$repo" ]] || {
         echo "Missing whitelisted Onyx source: $repo; run tools/fetch-onyx-sources.sh on Windows" >&2
         exit 2
@@ -72,7 +72,10 @@ export PKG_CONFIG_LIBDIR="$SYSROOT/usr/local/lib/pkgconfig:$SYSROOT/usr/local/sh
 export PKG_CONFIG_SYSROOT_DIR="$SYSROOT"
 export PATH="$ROOT_DIR/build/host-tools/wayland-1.26.0/bin:$ROOT_DIR/tools/wayland-host/bin:$PATH"
 
-mkdir -p "$BUILD_ROOT" "$STAGE" "$EXT4_ROOT/sdk" "$EXT4_ROOT/libc" "$EXT4_ROOT/shim" "$EXT4_ROOT/cxx" "$EXT4_ROOT/sys/usr/include" "$EXT4_ROOT/sys/usr/local/include" "$EXT4_ROOT/cutefish"
+if [[ ! -f "$SOURCE_ROOT/onyx-toolkit/CMakeLists.txt" ]]; then
+    bash "$ROOT_DIR/tools/fetch-onyx-sources.sh"
+fi
+mkdir -p "$BUILD_ROOT" "$STAGE" "$EXT4_ROOT/sdk" "$EXT4_ROOT/libc" "$EXT4_ROOT/shim" "$EXT4_ROOT/cxx" "$EXT4_ROOT/sys/usr/include" "$EXT4_ROOT/sys/usr/local/include" "$EXT4_ROOT/onyx"
 python3 "$ROOT_DIR/tools/patch-onyx-privacy.py" "$SOURCE_ROOT"
 python3 "$ROOT_DIR/tools/patch-onyx-akaos.py" "$SOURCE_ROOT"
 bash "$ROOT_DIR/tools/validate-onyx-translations.sh"
@@ -90,8 +93,8 @@ sync_ext4_headers() {
         : > "$EXT4_ROOT/.sys-headers-synced"
     fi
 }
-sync_ext4_cutefish_headers() {
-    for d in "$SYSROOT/usr/include/"cutefish*; do
+sync_ext4_onyx_headers() {
+    for d in "$SYSROOT/usr/include/"onyx*; do
         [[ -d "$d" ]] || continue
         mkdir -p "$EXT4_ROOT/sys/usr/include/$(basename "$d")"
         rsync -a --delete "$d/" "$EXT4_ROOT/sys/usr/include/$(basename "$d")/"
@@ -113,7 +116,7 @@ if [[ "$STAGE_ARG" != deps && "$STAGE_ARG" != verify ]]; then
     sync_ext4_headers
 fi
 
-for repo in cutefish-toolkit cutefish-framework cutefish-core cutefish-compositor filemanager settings terminal text-editor calculator calendar system-monitor video-player preview qt-plugins; do
+for repo in onyx-toolkit onyx-framework onyx-core onyx-compositor filemanager settings terminal text-editor calculator calendar system-monitor video-player preview qt-plugins; do
     if [[ -d "$SOURCE_ROOT/$repo/po" ]]; then
         for catalog in "$SOURCE_ROOT/$repo/po/"*.po; do
             [[ -f "$catalog" ]] || continue
@@ -146,7 +149,7 @@ ensure_dep_module() {
     local module="$1"
     local script="$2"
     if [[ "${AKAOS_ONYX_REBUILD_DEPS:-0}" == "1" ]] || ! pkg-config --exists "$module" 2>/dev/null; then
-        [[ ! -x "$ROOT_DIR/tools/$script" ]] || bash "$ROOT_DIR/tools/$script"
+        [[ ! -f "$ROOT_DIR/tools/$script" ]] || bash "$ROOT_DIR/tools/$script"
     fi
 }
 
@@ -154,23 +157,46 @@ ensure_dep_lib() {
     local file="$1"
     local script="$2"
     if [[ "${AKAOS_ONYX_REBUILD_DEPS:-0}" == "1" || ! -e "$file" ]]; then
-        [[ ! -x "$ROOT_DIR/tools/$script" ]] || bash "$ROOT_DIR/tools/$script"
+        [[ ! -f "$ROOT_DIR/tools/$script" ]] || bash "$ROOT_DIR/tools/$script"
     fi
 }
 
 build_deps() {
+    # akaOS libc.so.6 provides iconv() natively; stage an empty libiconv.a stub for upstream -liconv checks.
+    local iconv_stub="$ROOT_DIR/build/upstream-sysroot/glib-x86_64/usr/lib/libiconv.a"
+    if [[ ! -f "$iconv_stub" ]]; then
+        mkdir -p "$(dirname "$iconv_stub")" "$SYSROOT/usr/lib"
+        llvm-ar rcs "$iconv_stub"
+        cp -f "$iconv_stub" "$SYSROOT/usr/lib/libiconv.a"
+    fi
+    ensure_dep_module libpcre2-8 build-upstream-pcre2-10.49.sh
+    ensure_dep_module zlib build-upstream-zlib.sh
+    ensure_dep_module expat build-upstream-expat.sh
+    ensure_dep_module libpng build-upstream-libpng.sh
+    ensure_dep_module libjpeg build-upstream-libjpeg-turbo.sh
+    ensure_dep_module libtiff-4 build-upstream-libtiff.sh
+    ensure_dep_module glib-2.0 build-upstream-glib.sh
+    ensure_dep_module gdk-pixbuf-2.0 build-upstream-gdk-pixbuf.sh
+    ensure_dep_module cairo build-upstream-cairo.sh
+    ensure_dep_module freetype2 build-upstream-freetype.sh
+    ensure_dep_module harfbuzz build-upstream-harfbuzz.sh
+    ensure_dep_module fontconfig build-upstream-fontconfig.sh
+    ensure_dep_module fribidi build-upstream-fribidi.sh
+    ensure_dep_module pango build-upstream-pango.sh
+    ensure_dep_module wayland-client build-upstream-wayland.sh
+    ensure_dep_lib "$SYSROOT/usr/local/share/pkgconfig/wayland-protocols.pc" build-upstream-wayland-protocols.sh
+    ensure_dep_module xkbcommon build-upstream-xkbcommon.sh
     ensure_dep_module icu-uc build-upstream-icu.sh
     ensure_dep_module egl build-upstream-mesa.sh
     ensure_dep_module dbus-1 build-upstream-libdbus.sh
     ensure_dep_module libsystemd build-sd-bus-compat.sh
-    ensure_dep_module cutefish-ghostty-vt build-ghostty-vt.sh
-    ensure_dep_module libpcre2-8 build-upstream-pcre2-10.49.sh
+    ensure_dep_module onyx-ghostty-vt build-ghostty-vt.sh
     ensure_dep_module libwebp build-upstream-webp.sh
     ensure_dep_module libheif build-upstream-heif.sh
     ensure_dep_module libjxl build-upstream-jxl.sh
     require_modules wayland-client wayland-server fontconfig freetype2 harfbuzz xkbcommon \
         egl glesv2 libsystemd icu-uc icu-i18n libpng libwebp libwebpdemux libtiff-4 libheif \
-        libjxl libjxl_threads zlib libjpeg expat libpcre2-8 cutefish-ghostty-vt
+        libjxl libjxl_threads zlib libjpeg expat libpcre2-8 onyx-ghostty-vt
 }
 
 configure_project() {
@@ -193,42 +219,40 @@ build_project() {
     if [[ "$CONFIGURE_ONLY" == 0 ]]; then
         cmake --build "$BUILD_ROOT/$repo" --parallel "$JOBS"
         DESTDIR="$SYSROOT" cmake --install "$BUILD_ROOT/$repo"
-        sync_ext4_cutefish_headers
+        sync_ext4_onyx_headers
     fi
 }
 
 build_toolkit() {
     build_deps
-    if [[ ! -f "$SOURCE_ROOT/cutefish-toolkit/third_party/skia/BUILD.gn" ]]; then
-        echo "Skia sources are missing; run tools/fetch-onyx-dependencies.sh on Windows." >&2
-        return 1
+    if [[ ! -f "$SOURCE_ROOT/onyx-toolkit/third_party/skia/BUILD.gn" ]]; then
+        bash "$ROOT_DIR/tools/fetch-onyx-dependencies.sh"
     fi
-    if [[ ! -f "$SOURCE_ROOT/cutefish-toolkit/third_party/skia/bin/gn" ]]; then
-        (cd "$SOURCE_ROOT/cutefish-toolkit/third_party/skia" && python3 bin/fetch-gn)
+    if [[ ! -f "$SOURCE_ROOT/onyx-toolkit/third_party/skia/bin/gn" ]]; then
+        (cd "$SOURCE_ROOT/onyx-toolkit/third_party/skia" && python3 bin/fetch-gn)
     fi
-    chmod +x "$SOURCE_ROOT/cutefish-toolkit/third_party/skia/bin/gn" || true
-    if [[ -f "$BUILD_SOURCE_ROOT/cutefish-toolkit/third_party/skia/bin/gn" ]]; then
-        chmod +x "$BUILD_SOURCE_ROOT/cutefish-toolkit/third_party/skia/bin/gn"
+    chmod +x "$SOURCE_ROOT/onyx-toolkit/third_party/skia/bin/gn" || true
+    if [[ -f "$BUILD_SOURCE_ROOT/onyx-toolkit/third_party/skia/bin/gn" ]]; then
+        chmod +x "$BUILD_SOURCE_ROOT/onyx-toolkit/third_party/skia/bin/gn"
     fi
-    python3 "$ROOT_DIR/tools/patch-onyx-skia.py" "$SOURCE_ROOT/cutefish-toolkit"
-    build_project cutefish-toolkit -DAKAOS_TOOL_ROOT="$ROOT_DIR/tools"
+    python3 "$ROOT_DIR/tools/patch-onyx-skia.py" "$SOURCE_ROOT/onyx-toolkit"
+    build_project onyx-toolkit -DAKAOS_TOOL_ROOT="$ROOT_DIR/tools"
 }
 
 build_framework() {
-    if [[ ! -f "$SYSROOT/usr/lib/cmake/CutefishToolkit/CutefishToolkitConfig.cmake" ]]; then
+    if [[ ! -f "$SYSROOT/usr/lib/cmake/OnyxToolkit/OnyxToolkitConfig.cmake" ]]; then
         echo "Onyx toolkit is not installed; build the toolkit stage first" >&2
         return 1
     fi
-    if [[ ! -f "$SOURCE_ROOT/cutefish-framework/third_party/pdfium/public/fpdfview.h" ]]; then
-        echo "PDFium sources are missing; run tools/fetch-onyx-dependencies.sh on Windows." >&2
-        return 1
+    if [[ ! -f "$SOURCE_ROOT/onyx-framework/third_party/pdfium/public/fpdfview.h" ]]; then
+        bash "$ROOT_DIR/tools/fetch-onyx-dependencies.sh"
     fi
     ensure_dep_module lcms2 build-upstream-lcms2.sh
     ensure_dep_module libopenjp2 build-upstream-openjpeg.sh
     ensure_dep_lib "$SYSROOT/usr/local/lib/libhwy.so.1" build-upstream-highway.sh
     ensure_dep_module absl_flat_hash_set build-upstream-abseil.sh
     ensure_dep_module libpipewire-0.3 build-upstream-pipewire.sh
-    build_project cutefish-framework
+    build_project onyx-framework
 }
 
 build_qt_plugins() {
@@ -239,6 +263,9 @@ build_qt_plugins() {
     local qt_host="$qt_root/build-host"
     local qt_qml_host="$qt_root/build-host-qtdeclarative"
     local qt_sysroot="$ROOT_DIR/build/upstream-sysroot/qtbase-6.12.0-x86_64/usr/local"
+    if [[ ! -d "$qt_target/lib/cmake/Qt6" || ! -d "$qt_qml_target/lib/cmake/Qt6Quick" || ! -f "$qt_sysroot/lib/libQt6Quick.so" ]]; then
+        bash "$ROOT_DIR/tools/build-upstream-qt6.sh"
+    fi
     local cmake_extra=()
     if [[ -d "$qt_target/lib/cmake/Qt6" && -d "$qt_qml_target/lib/cmake/Qt6Quick" ]]; then
         export PATH="$qt_host/bin:$qt_qml_host/bin:$PATH"
@@ -276,8 +303,8 @@ build_icons() {
     local repo=icons
     local build="$BUILD_ROOT/$repo"
     mkdir -p "$build"
-    if [[ "${AKAOS_ONYX_REBUILD_ICONS:-0}" != "1" && -f "$SYSROOT/usr/share/icons/Cutefish/index.theme" && -f "$SYSROOT/usr/share/icons/Cutefish/icon-theme.cache" ]]; then
-        echo "Reusing installed Cutefish icon theme in $SYSROOT/usr/share/icons/Cutefish"
+    if [[ "${AKAOS_ONYX_REBUILD_ICONS:-0}" != "1" && -f "$SYSROOT/usr/share/icons/Onyx/index.theme" && -f "$SYSROOT/usr/share/icons/Onyx/icon-theme.cache" ]]; then
+        echo "Reusing installed Onyx icon theme in $SYSROOT/usr/share/icons/Onyx"
         return 0
     fi
     if [[ -f "$SOURCE_ROOT/$repo/CMakeLists.txt" ]]; then
@@ -294,7 +321,7 @@ build_wallpapers() {
 build_core() {
     ensure_dep_module libavcodec build-upstream-ffmpeg.sh
     ensure_dep_module libva build-upstream-libva.sh
-    build_project cutefish-core
+    build_project onyx-core
 }
 build_filemanager() {
     ensure_dep_module libarchive build-upstream-libarchive.sh
@@ -310,7 +337,7 @@ build_filemanager() {
     build_project filemanager
 }
 build_terminal() {
-    require_modules cutefish-ghostty-vt
+    require_modules onyx-ghostty-vt
     build_project terminal
 }
 build_apps() {
@@ -328,19 +355,19 @@ build_compositor() {
     ensure_dep_module libinput build-upstream-libinput.sh
     ensure_dep_module libudev build-upstream-libudev.sh
     ensure_dep_module pam build-upstream-pam.sh
-    build_project cutefish-compositor -DCUTEFISH_ENABLE_XWAYLAND=OFF
+    build_project onyx-compositor -DONYX_ENABLE_XWAYLAND=OFF
 }
 verify_onyx() {
     python3 "$ROOT_DIR/tools/test-onyx-privacy.py" \
         --source-root "$SOURCE_ROOT" --sysroot "$SYSROOT" --stage "$STAGE"
     local binary
-    for binary in cutefish-session cutefish-compositor cutefish-services cutefish-filemanager \
-                  cutefish-terminal cutefish-settings \
-                  cutefish-text-editor cutefish-calculator cutefish-calendar cutefish-system-monitor \
-                  cutefish-video-player cutefish-preview; do
+    for binary in onyx-session onyx-compositor onyx-services onyx-filemanager \
+                  onyx-terminal onyx-settings \
+                  onyx-text-editor onyx-calculator onyx-calendar onyx-system-monitor \
+                  onyx-video-player onyx-preview; do
         [[ -x "$SYSROOT/usr/bin/$binary" ]] || { echo "Missing Onyx binary: /usr/bin/$binary" >&2; return 1; }
     done
-    for binary in cutefish-filemanager-daemon cutefish-mountd cutefish-auth-helper cutefish-screenrecorder; do
+    for binary in onyx-filemanager-daemon onyx-mountd onyx-auth-helper onyx-screenrecorder; do
         [[ -x "$SYSROOT/usr/libexec/$binary" || -x "$SYSROOT/usr/bin/$binary" ]] || {
             echo "Missing Onyx libexec binary: $binary" >&2
             return 1
@@ -350,15 +377,25 @@ verify_onyx() {
         echo "Onyx staging contains forbidden computer-control artifacts" >&2
         return 1
     fi
+    local legacy_brand
+    legacy_brand="$(python3 -c 'print(bytes.fromhex("6375746566697368").decode())')"
+    if find "$SYSROOT/usr" "$STAGE" -iname "*${legacy_brand}*" | grep -q .; then
+        echo "Onyx staging contains forbidden unbranded filenames" >&2
+        return 1
+    fi
     local onyx_elfs=()
     local candidate
-    for candidate in "$SYSROOT"/usr/bin/cutefish-* "$SYSROOT"/usr/libexec/cutefish-* \
-                     "$SYSROOT"/usr/lib/libcutefish*.so* \
+    for candidate in "$SYSROOT"/usr/bin/onyx-* "$SYSROOT"/usr/libexec/onyx-* \
+                     "$SYSROOT"/usr/lib/libonyx*.so* \
                      "$SYSROOT"/usr/local/plugins/imageformats/libqheif.so \
                      "$SYSROOT"/usr/local/plugins/imageformats/libqjxl.so \
                      "$SYSROOT"/usr/local/plugins/imageformats/libqsvg-rsvg.so \
-                     "$SYSROOT"/usr/local/plugins/platformthemes/libcutefishplatformtheme.so; do
+                     "$SYSROOT"/usr/local/plugins/platformthemes/libonyxplatformtheme.so; do
         if [[ -e "$candidate" && ! -L "$candidate" ]] && head -c4 "$candidate" | grep -q $'\x7fELF'; then
+            if grep -aqi "$legacy_brand" "$candidate"; then
+                echo "Forbidden legacy branding string found in binary: $candidate" >&2
+                return 1
+            fi
             onyx_elfs+=("$candidate")
         fi
     done

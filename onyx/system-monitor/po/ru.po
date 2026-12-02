@@ -1,0 +1,636 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: onyx-system-monitor\n"
+"Report-Msgid-Bugs-To: https://github.com/akaoperatingsystem/onyx\n"
+"POT-Creation-Date: 2026-11-23 23:43+0800\n"
+"PO-Revision-Date: 2026-11-13 12:00+0800\n"
+"Last-Translator: \n"
+"Language-Team: \n"
+"Language: ru\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+#. TRANSLATORS: a browser's helper process, such as "Chromium (Renderer)".
+#: src/monitor.cpp src/processlist.cpp
+#, python-brace-format
+msgid "{name} ({helper})"
+msgstr "{name} ({helper})"
+
+#: src/monitor.cpp
+msgid "The process has already exited."
+msgstr "Процесс уже завершился."
+
+#: src/monitor.cpp
+msgid "The application has already quit."
+msgstr "Приложение уже завершилось."
+
+#: src/monitor.cpp
+msgid "This application cannot be quit here."
+msgstr "Это приложение нельзя завершить здесь."
+
+#: src/monitor.cpp
+msgid "This process cannot be ended here."
+msgstr "Этот процесс нельзя завершить здесь."
+
+#: src/monitor.cpp
+#, python-brace-format
+msgid "Unable to open the process: {error}"
+msgstr "Не удается открыть процесс: {error}"
+
+#: src/monitor.cpp
+msgid "You can only end your own processes."
+msgstr "Завершать можно только свои процессы."
+
+#: src/monitor.cpp
+#, python-brace-format
+msgid "Unable to end the process: {error}"
+msgstr "Не удается завершить процесс: {error}"
+
+#: src/monitor.cpp
+msgid "B"
+msgstr "Б"
+
+#: src/monitor.cpp
+msgid "KiB"
+msgstr "КиБ"
+
+#: src/monitor.cpp
+msgid "MiB"
+msgstr "МиБ"
+
+#: src/monitor.cpp
+msgid "GiB"
+msgstr "ГиБ"
+
+#: src/monitor.cpp
+msgid "TiB"
+msgstr "ТиБ"
+
+#. TRANSLATORS: a size, such as "1.5 MiB".
+#: src/monitor.cpp
+#, python-brace-format
+msgid "{value} {unit}"
+msgstr "{value} {unit}"
+
+#: src/monitor.cpp
+#, python-brace-format
+msgid "{size}/s"
+msgstr "{size}/с"
+
+#. TRANSLATORS: days and hours, such as "3 d 4 h".
+#: src/monitor.cpp
+#, python-brace-format
+msgid "{days} d {hours} h"
+msgstr "{days} д {hours} ч"
+
+#. TRANSLATORS: hours and minutes, such as "2 h 5 min".
+#: src/monitor.cpp
+#, python-brace-format
+msgid "{hours} h {minutes} min"
+msgstr "{hours} ч {minutes} мин"
+
+#: src/monitor.cpp
+#, python-brace-format
+msgid "{minutes} min"
+msgstr "{minutes} мин"
+
+#: src/monitor.cpp
+#, python-brace-format
+msgid "{seconds} s"
+msgstr "{seconds} с"
+
+#: src/procreader.cpp
+msgid "Running"
+msgstr "Выполняется"
+
+#: src/procreader.cpp
+msgid "Sleeping"
+msgstr "Ожидает"
+
+#: src/procreader.cpp
+msgid "Waiting for I/O"
+msgstr "Ожидает ввода-вывода"
+
+#: src/procreader.cpp
+msgid "Stopped"
+msgstr "Остановлен"
+
+#: src/procreader.cpp
+msgid "Zombie"
+msgstr "Зомби"
+
+#: src/procreader.cpp
+msgid "Renderer"
+msgstr "Отрисовка"
+
+#: src/procreader.cpp
+msgid "Extension"
+msgstr "Расширение"
+
+#: src/procreader.cpp src/views/mainwindow.cpp
+msgid "GPU"
+msgstr "ГП"
+
+#: src/procreader.cpp
+msgid "Zygote"
+msgstr "Zygote"
+
+#: src/procreader.cpp src/views/mainwindow.cpp
+msgid "Network"
+msgstr "Сеть"
+
+#: src/procreader.cpp
+msgid "Audio"
+msgstr "Аудио"
+
+#: src/procreader.cpp src/views/resourcepage.cpp
+msgid "Storage"
+msgstr "Хранилище"
+
+#: src/procreader.cpp
+msgid "Video Capture"
+msgstr "Захват видео"
+
+#: src/procreader.cpp
+msgid "Utility"
+msgstr "Служебный"
+
+#: src/procreader.cpp
+msgid "System information is unavailable."
+msgstr "Сведения о системе недоступны."
+
+#: src/views/chartcard.cpp
+msgid "Now"
+msgstr "Сейчас"
+
+#: src/views/mainwindow.cpp src/views/summarycard.cpp
+msgid "Processes"
+msgstr "Процессы"
+
+#: src/views/mainwindow.cpp src/views/processdetails.cpp
+#: src/views/processespage.cpp
+msgid "CPU"
+msgstr "ЦП"
+
+#: src/views/mainwindow.cpp src/views/processdetails.cpp
+#: src/views/processespage.cpp
+msgid "Memory"
+msgstr "Память"
+
+#: src/views/mainwindow.cpp
+msgid "Disk"
+msgstr "Диск"
+
+#. TRANSLATORS: one of several GPUs in the sidebar, such as "GPU 2".
+#: src/views/mainwindow.cpp
+#, python-brace-format
+msgid "GPU {number}"
+msgstr "ГП {number}"
+
+#: src/views/mainwindow.cpp onyx-system-monitor.desktop
+msgid "System Monitor"
+msgstr "Системный монитор"
+
+#: src/views/mainwindow.cpp
+msgid "Details"
+msgstr "Подробности"
+
+#: src/views/mainwindow.cpp
+msgid "Copy Process ID"
+msgstr "Копировать ID процесса"
+
+#: src/views/mainwindow.cpp
+msgid "Quit"
+msgstr "Завершить"
+
+#: src/views/mainwindow.cpp
+msgid "Force Quit"
+msgstr "Завершить принудительно"
+
+#: src/views/mainwindow.cpp
+msgid "About System Monitor"
+msgstr "О программе «Системный монитор»"
+
+#: src/views/mainwindow.cpp
+msgid "Hide System Monitor"
+msgstr "Скрыть «Системный монитор»"
+
+#: src/views/mainwindow.cpp
+msgid "Quit System Monitor"
+msgstr "Завершить «Системный монитор»"
+
+#: src/views/mainwindow.cpp
+msgid "Edit"
+msgstr "Правка"
+
+#: src/views/mainwindow.cpp
+msgid "Find"
+msgstr "Найти"
+
+#: src/views/mainwindow.cpp
+msgid "View"
+msgstr "Вид"
+
+#: src/views/mainwindow.cpp
+msgid "Window"
+msgstr "Окно"
+
+#: src/views/mainwindow.cpp
+msgid "Minimize"
+msgstr "Свернуть"
+
+#: src/views/mainwindow.cpp
+msgid "Zoom"
+msgstr "Изменить масштаб"
+
+#: src/views/mainwindow.cpp
+msgid "Update Every Second"
+msgstr "Обновлять каждую секунду"
+
+#: src/views/mainwindow.cpp
+msgid "Update Every 2 Seconds"
+msgstr "Обновлять каждые 2 секунды"
+
+#: src/views/mainwindow.cpp
+msgid "Update Every 5 Seconds"
+msgstr "Обновлять каждые 5 секунд"
+
+#: src/views/mainwindow.cpp
+msgid "Shows what your computer is doing."
+msgstr "Показывает, чем занят ваш компьютер."
+
+#: src/views/mainwindow.cpp
+#, python-brace-format
+msgid "Force quit {name}?"
+msgstr "Завершить {name} принудительно?"
+
+#: src/views/mainwindow.cpp
+#, python-brace-format
+msgid "Quit {name}?"
+msgstr "Завершить {name}?"
+
+#: src/views/mainwindow.cpp
+msgid "All of its processes will stop immediately. Unsaved work may be lost."
+msgstr "Все его процессы будут немедленно остановлены. Несохраненные данные могут быть потеряны."
+
+#: src/views/mainwindow.cpp
+msgid "The application will be asked to quit. Unsaved work may be lost."
+msgstr "Приложению будет предложено завершиться. Несохраненные данные могут быть потеряны."
+
+#: src/views/mainwindow.cpp
+msgid "The process will stop immediately. Unsaved work may be lost."
+msgstr "Процесс будет немедленно остановлен. Несохраненные данные могут быть потеряны."
+
+#: src/views/mainwindow.cpp
+msgid "The process will be asked to quit. Unsaved work may be lost."
+msgstr "Процессу будет предложено завершиться. Несохраненные данные могут быть потеряны."
+
+#: src/views/mainwindow.cpp src/views/summarycard.cpp
+msgid "Collecting data…"
+msgstr "Сбор данных…"
+
+#: src/views/mainwindow.cpp
+#, python-brace-format
+msgid "{n} logical processor"
+msgid_plural "{n} logical processors"
+msgstr[0] "{n} логический процессор"
+msgstr[1] "{n} логических процессора"
+msgstr[2] "{n} логических процессоров"
+
+#: src/views/mainwindow.cpp
+#, python-brace-format
+msgid "Write {rate}"
+msgstr "Запись: {rate}"
+
+#: src/views/mainwindow.cpp src/views/resourcepage.cpp
+msgid "Powered off"
+msgstr "Выключен"
+
+#: src/views/processdetails.cpp
+msgid "Command"
+msgstr "Команда"
+
+#: src/views/processdetails.cpp src/views/processespage.cpp
+msgid "Name"
+msgstr "Имя"
+
+#: src/views/processdetails.cpp src/views/processespage.cpp
+msgid "PID"
+msgstr "PID"
+
+#: src/views/processdetails.cpp
+msgid "Resident memory"
+msgstr "Резидентная память"
+
+#: src/views/processdetails.cpp
+msgid "Disk read"
+msgstr "Чтение с диска"
+
+#: src/views/processdetails.cpp
+msgid "Disk write"
+msgstr "Запись на диск"
+
+#: src/views/processdetails.cpp
+msgid "Threads"
+msgstr "Потоки"
+
+#: src/views/processdetails.cpp
+msgid "Running time"
+msgstr "Время работы"
+
+#: src/views/processdetails.cpp
+msgid "Open files"
+msgstr "Открытые файлы"
+
+#: src/views/processdetails.cpp
+msgid "Parent process"
+msgstr "Родительский процесс"
+
+#: src/views/processdetails.cpp
+msgid "Nice value"
+msgstr "Значение nice"
+
+#: src/views/processdetails.cpp
+msgid "Unit"
+msgstr "Юнит"
+
+#: src/views/processdetails.cpp
+msgid "Executable"
+msgstr "Исполняемый файл"
+
+#: src/views/processdetails.cpp
+msgid "Application quit"
+msgstr "Приложение завершилось"
+
+#: src/views/processdetails.cpp
+msgid "Process exited"
+msgstr "Процесс завершился"
+
+#: src/views/processdetails.cpp
+#, python-brace-format
+msgid "PID {pid}"
+msgstr "PID {pid}"
+
+#: src/views/processdetails.cpp
+#, python-brace-format
+msgid "{count} process"
+msgid_plural "{count} processes"
+msgstr[0] "{count} процесс"
+msgstr[1] "{count} процесса"
+msgstr[2] "{count} процессов"
+
+#. TRANSLATORS: a disk rate and the amount since the process started, such as "1.2 MiB/s, 340.5 MiB in total".
+#: src/views/processdetails.cpp
+#, python-brace-format
+msgid "{rate}, {total} in total"
+msgstr "{rate}, всего {total}"
+
+#: src/views/processdetails.cpp
+#, python-brace-format
+msgid "{name} ({pid})"
+msgstr "{name} ({pid})"
+
+#. TRANSLATORS: how long a process has run and when it started, such as "2 h 5 min, since 14:03".
+#: src/views/processdetails.cpp
+#, python-brace-format
+msgid "{duration}, since {time}"
+msgstr "{duration}, с {time}"
+
+#: src/views/processdetails.cpp
+msgid "Application Details"
+msgstr "Сведения о приложении"
+
+#: src/views/processdetails.cpp
+msgid "Process Details"
+msgstr "Сведения о процессе"
+
+#: src/views/processespage.cpp src/views/resourcepage.cpp
+msgid "Read"
+msgstr "Чтение"
+
+#: src/views/processespage.cpp src/views/resourcepage.cpp
+msgid "Write"
+msgstr "Запись"
+
+#: src/views/processespage.cpp
+msgid "Applications"
+msgstr "Приложения"
+
+#: src/views/processespage.cpp
+msgid "My Processes"
+msgstr "Мои процессы"
+
+#: src/views/processespage.cpp
+msgid "All Processes"
+msgstr "Все процессы"
+
+#: src/views/processespage.cpp
+msgid "Search processes"
+msgstr "Поиск процессов"
+
+#: src/views/processespage.cpp
+msgid "No applications found"
+msgstr "Приложения не найдены"
+
+#: src/views/processespage.cpp
+msgid "No processes found"
+msgstr "Процессы не найдены"
+
+#: src/views/processespage.cpp
+msgid "Try a different name, user, or process ID."
+msgstr "Попробуйте другое имя, пользователя или ID процесса."
+
+#: src/views/resourcepage.cpp
+msgid "Logical processors"
+msgstr "Логические процессоры"
+
+#: src/views/resourcepage.cpp
+msgid "In use"
+msgstr "Используется"
+
+#: src/views/resourcepage.cpp
+msgid "Available"
+msgstr "Доступно"
+
+#: src/views/resourcepage.cpp
+msgid "Cached"
+msgstr "В кэше"
+
+#: src/views/resourcepage.cpp
+msgid "Total memory"
+msgstr "Всего памяти"
+
+#: src/views/resourcepage.cpp
+msgid "Swap"
+msgstr "Подкачка"
+
+#: src/views/resourcepage.cpp
+msgid "Download"
+msgstr "Прием"
+
+#: src/views/resourcepage.cpp
+msgid "Upload"
+msgstr "Передача"
+
+#: src/views/resourcepage.cpp
+msgid "Total received"
+msgstr "Всего получено"
+
+#: src/views/resourcepage.cpp
+msgid "Total sent"
+msgstr "Всего отправлено"
+
+#: src/views/resourcepage.cpp
+msgid "Network interfaces"
+msgstr "Сетевые интерфейсы"
+
+#: src/views/resourcepage.cpp
+msgid "State"
+msgstr "Состояние"
+
+#: src/views/resourcepage.cpp
+msgid "Hardware address"
+msgstr "Аппаратный адрес"
+
+#: src/views/resourcepage.cpp
+msgid "Device"
+msgstr "Устройство"
+
+#: src/views/resourcepage.cpp
+msgid "Capacity"
+msgstr "Емкость"
+
+#: src/views/resourcepage.cpp
+msgid "Used"
+msgstr "Использовано"
+
+#: src/views/resourcepage.cpp
+msgid "File system"
+msgstr "Файловая система"
+
+#: src/views/resourcepage.cpp
+msgid "Driver"
+msgstr "Драйвер"
+
+#: src/views/resourcepage.cpp
+msgid "Activity"
+msgstr "Активность"
+
+#: src/views/resourcepage.cpp
+msgid "Video encoder"
+msgstr "Видеокодер"
+
+#: src/views/resourcepage.cpp
+msgid "Video decoder"
+msgstr "Видеодекодер"
+
+#: src/views/resourcepage.cpp
+msgid "Temperature"
+msgstr "Температура"
+
+#: src/views/resourcepage.cpp
+msgid "Clock speed"
+msgstr "Тактовая частота"
+
+#: src/views/resourcepage.cpp
+msgid "Memory clock"
+msgstr "Частота памяти"
+
+#: src/views/resourcepage.cpp
+msgid "Video memory"
+msgstr "Видеопамять"
+
+#: src/views/resourcepage.cpp
+msgid "Power"
+msgstr "Мощность"
+
+#: src/views/resourcepage.cpp
+msgid "Processor activity"
+msgstr "Активность процессора"
+
+#: src/views/resourcepage.cpp
+msgid "Memory usage"
+msgstr "Использование памяти"
+
+#: src/views/resourcepage.cpp
+msgid "Network activity"
+msgstr "Сетевая активность"
+
+#: src/views/resourcepage.cpp
+msgid "Disk activity"
+msgstr "Активность диска"
+
+#: src/views/resourcepage.cpp
+msgid "Graphics activity"
+msgstr "Активность графики"
+
+#: src/views/resourcepage.cpp
+msgid "Graphics temperature"
+msgstr "Температура графики"
+
+#: src/views/resourcepage.cpp
+#, python-brace-format
+msgid "{used} of {total} in use"
+msgstr "Используется {used} из {total}"
+
+#: src/views/resourcepage.cpp
+msgid "Physical network interfaces"
+msgstr "Физические сетевые интерфейсы"
+
+#: src/views/resourcepage.cpp
+msgid "Physical disks"
+msgstr "Физические диски"
+
+#: src/views/resourcepage.cpp
+#, python-brace-format
+msgid "{n} second"
+msgid_plural "{n} seconds"
+msgstr[0] "{n} секунда"
+msgstr[1] "{n} секунды"
+msgstr[2] "{n} секунд"
+
+#: src/views/resourcepage.cpp
+#, python-brace-format
+msgid "CPU {number}"
+msgstr "ЦП {number}"
+
+#: src/views/resourcepage.cpp
+msgid "Not configured"
+msgstr "Не настроено"
+
+#: src/views/resourcepage.cpp
+msgid "Connected"
+msgstr "Подключено"
+
+#: src/views/resourcepage.cpp
+msgid "Disconnected"
+msgstr "Отключено"
+
+#: src/views/resourcepage.cpp
+msgid "Unknown"
+msgstr "Неизвестно"
+
+#: src/views/resourcepage.cpp
+#, python-brace-format
+msgid "{used} of {total}"
+msgstr "{used} из {total}"
+
+#: src/views/resourcepage.cpp
+msgid "Active"
+msgstr "Активен"
+
+#: onyx-system-monitor.desktop
+msgid "View resource usage and manage running processes"
+msgstr "Просмотр использования ресурсов и управление процессами"
+
+#: onyx-system-monitor.desktop
+msgid "CPU;Memory;Network;Disk;Processes;"
+msgstr "ЦП;Процессор;Память;Сеть;Диск;Процессы;CPU;"
+
+#~ msgid "User"
+#~ msgstr "Пользователь"
+
+#~ msgid "Exited"
+#~ msgstr "Завершен"

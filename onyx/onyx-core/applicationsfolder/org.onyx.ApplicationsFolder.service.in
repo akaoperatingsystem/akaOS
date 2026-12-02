@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.onyx.ApplicationsFolder
+Exec=@CMAKE_INSTALL_FULL_LIBEXECDIR@/onyx-applications-folder
+User=root
+SystemdService=onyx-applications-folder.service

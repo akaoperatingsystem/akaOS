@@ -1,0 +1,107 @@
+// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#pragma once
+
+#include "core/common.h"
+
+#include "base/signal.h"
+#include "base/thread_pool.h"
+#include "ui/view.h"
+
+#include <cmath>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace onyx::ui {
+class HeaderBackdrop;
+class Label;
+}
+
+namespace fm {
+
+class FolderModel;
+class FolderModelHost;
+class FolderView;
+class PreviewClient;
+struct ArrangedFolder;
+
+// One tab's folder, its model and its grid or list view,
+// which runs up under the window's bars.
+class FolderPage : public ui::View
+{
+public:
+    struct Start
+    {
+        std::string url;
+        std::vector<std::string> selection;
+        std::vector<std::string> back;
+        std::vector<std::string> forward;
+        // A local archive to extract into the folder once the page opens.
+        std::string extract;
+        // The folder's arrangement, when it was read already.
+        std::shared_ptr<const ArrangedFolder> arrangement;
+    };
+
+    FolderPage(FolderModelHost* host, const Start& start);
+    ~FolderPage() override;
+
+    FolderModel& model() const { return *m_model; }
+    FolderView* view() const { return m_view; }
+    std::string currentUrl() const;
+    std::string folderName() const;
+    // "Searching “…”" while searching, else the folder's name.
+    std::string tabTitle() const;
+
+    // The bars over the page's top: the view starts its items under them.
+    void setHeaderHeight(double height);
+    void openUrl(const std::string& url);
+    void focusView();
+    void goBack();
+    void goForward();
+    // Quick Look follows this page while it is the window's current one.
+    void activatePreview();
+    // The text in the language of now; the view, its scroll position and
+    // an open rename stay.
+    void retranslate();
+
+    std::function<void(const std::string& url)> onOpenInNewTab;
+    std::function<void()> onCloseRequested;
+    std::function<void()> onRequestPathEditor;
+    std::function<void(ui::PointF windowPosition)> onContextMenu;
+    base::Signal<> currentUrlChanged;
+    // A disk image's folder as its .DS_Store arranges it, once read; null
+    // for any other folder.
+    const ArrangedFolder* arrangement() const { return m_arrangement.get(); }
+    base::Signal<> arrangementChanged;
+
+protected:
+    void layout() override;
+    void paint(ui::Painter& painter) override;
+
+private:
+    void createView();
+    // The grid for an arranged folder, else the preference's view.
+    int wantedViewMethod() const;
+    void loadArrangement();
+    void restoreViewPosition(bool complete);
+    bool handleKey(const ui::KeyEvent& event);
+
+    std::unique_ptr<FolderModel> m_model;
+    std::unique_ptr<PreviewClient> m_preview;
+    FolderView* m_view = nullptr;
+    ui::HeaderBackdrop* m_backdrop = nullptr;
+    ui::Label* m_noResults;
+    class SearchPathStrip* m_pathStrip = nullptr;
+    double m_headerHeight = 0;
+    int m_viewMethod = -1;
+    double m_pendingViewPosition = NAN;
+    std::shared_ptr<const ArrangedFolder> m_arrangement;
+    // The folder whose arrangement was looked for.
+    std::string m_arrangementUrl;
+    base::Job m_arrangementJob;
+    std::vector<base::Subscription> m_subscriptions;
+};
+
+} // namespace fm

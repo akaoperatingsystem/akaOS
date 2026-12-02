@@ -1,0 +1,9 @@
+[Unit]
+Description=Onyx camera and microphone switches
+
+[Service]
+Type=dbus
+BusName=org.onyx.Privacy
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/onyx-privacy
+StateDirectory=onyx-privacy
+Restart=on-failure

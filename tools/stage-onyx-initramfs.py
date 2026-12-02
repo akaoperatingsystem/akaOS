@@ -11,35 +11,35 @@ from collections import deque
 from pathlib import Path
 
 REQUIRED_BINARIES = (
-    "cutefish-session",
-    "cutefish-compositor",
-    "cutefish-services",
-    "cutefish-filemanager",
-    "cutefish-terminal",
-    "cutefish-settings",
-    "cutefish-text-editor",
-    "cutefish-calculator",
-    "cutefish-calendar",
-    "cutefish-system-monitor",
-    "cutefish-video-player",
-    "cutefish-preview",
+    "onyx-session",
+    "onyx-compositor",
+    "onyx-services",
+    "onyx-filemanager",
+    "onyx-terminal",
+    "onyx-settings",
+    "onyx-text-editor",
+    "onyx-calculator",
+    "onyx-calendar",
+    "onyx-system-monitor",
+    "onyx-video-player",
+    "onyx-preview",
 )
 OPTIONAL_BINARIES = (
-    "cutefish-appruntime",
-    "cutefish-polkit-agent",
-    "cutefish-calendar-reminders",
-    "cutefish-displayctl",
-    "cutefish-screenshot",
-    "cutefish-wayland-session",
+    "onyx-appruntime",
+    "onyx-polkit-agent",
+    "onyx-calendar-reminders",
+    "onyx-displayctl",
+    "onyx-screenshot",
+    "onyx-wayland-session",
 )
 OPTIONAL_LIBEXEC_BINARIES = (
-    "cutefish-filemanager-daemon",
-    "cutefish-mountd",
-    "cutefish-auth-helper",
-    "cutefish-screenrecorder",
-    "cutefish-applications-folder",
-    "cutefish-locales",
-    "cutefish-privacy",
+    "onyx-filemanager-daemon",
+    "onyx-mountd",
+    "onyx-auth-helper",
+    "onyx-screenrecorder",
+    "onyx-applications-folder",
+    "onyx-locales",
+    "onyx-privacy",
 )
 ASSET_PREFIXES = (
     "usr/share/applications",
@@ -47,10 +47,10 @@ ASSET_PREFIXES = (
     "usr/share/wallpapers",
     "usr/share/icons",
     "usr/share/locale",
-    "usr/share/cutefish",
-    "usr/share/cutefish-compositor",
-    "usr/share/cutefish-settings",
-    "usr/share/cutefish-terminal",
+    "usr/share/onyx",
+    "usr/share/onyx-compositor",
+    "usr/share/onyx-settings",
+    "usr/share/onyx-terminal",
     "usr/share/onyx",
     "usr/share/dbus-1",
     "usr/share/polkit-1",
@@ -143,10 +143,10 @@ def walk_files(root_dir, prefix):
                         if entry.is_file(follow_symlinks=True):
                             name = entry.name
                             if prefix == "usr/share/locale" and name.endswith(".mo"):
-                                if not name.startswith(("cutefish", "onyx")):
+                                if not name.startswith(("onyx",)):
                                     continue
                             if prefix == "usr/share/applications" and name.endswith(".desktop"):
-                                if not name.startswith(("cutefish", "onyx")):
+                                if not name.startswith(("onyx",)):
                                     continue
                             if prefix == "usr/local/plugins" and name in (
                                 "libqsvg.so", "libqsvgicon.so", "libQt6XdgIconPlugin.so"
@@ -170,7 +170,7 @@ def collect_files(source_root, prefixes):
             continue
         if prefix == "usr/share/icons":
             roots = [path for path in root.iterdir()
-                     if path.is_dir() and path.name.startswith(("Cutefish", "Onyx"))]
+                     if path.is_dir() and path.name.startswith(("Onyx",))]
         elif prefix == "usr/lib/qt6":
             roots = [root / "plugins"] if (root / "plugins").is_dir() else []
         else:
@@ -193,7 +193,11 @@ def main():
     sysroot = args.sysroot.resolve()
     runtime = args.runtime.resolve()
     qt_prefix = args.qt_prefix.resolve() if args.qt_prefix else (sysroot.parent / "qtbase-6.12.0-x86_64/usr/local")
-    qt_qml_lib = Path.home() / ".cache/akaos/qt6.12.0/build-target-qtdeclarative/lib"
+    qt_qml_lib = qt_prefix / "lib"
+    if not (qt_qml_lib / "libQt6Qml.so").is_file():
+        qt_qml_cache = Path(os.environ.get("AKAOS_QT_ROOT", str(Path.home() / ".cache/akaos/qt6.12.0"))) / "build-target-qtdeclarative/lib"
+        if qt_qml_cache.is_dir():
+            qt_qml_lib = qt_qml_cache
     if not args.archive.is_file():
         return fail(f"base initramfs is missing: {args.archive}")
     if not sysroot.is_dir() or not runtime.is_dir():

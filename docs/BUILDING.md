@@ -9,8 +9,9 @@
 From the akaOS repository root directory:
 
 ```sh
-# 1. Verify that your host system has all required tools
+# 1. Verify that your host system has all required tools (including Onyx desktop deps with --desktop onyx)
 ./build.sh --check-deps
+./build.sh --arch x86_64 --desktop onyx --check-deps
 
 # 2. Build the operating system (opens the interactive configuration menu)
 ./build.sh
@@ -96,9 +97,9 @@ sudo apk add clang lld llvm binutils python3 py3-pillow font-dejavu \
 Both scripts accept direct command-line arguments for automated scripting and CI/CD pipelines:
 
 ```sh
-# Build x86-64 with XFCE desktop autostarting
-./build.sh --arch x86_64 --firmware uefi --disk-type fat32 --desktop xfce --session-mode desktop
-./run.sh --arch x86_64 --firmware uefi --gui
+# Build x86-64 with Onyx desktop (clean source tree fetched from akaoperatingsystem/onyx if missing)
+./build.sh --arch x86_64 --firmware uefi --disk-type fat32 --desktop onyx --session-mode desktop
+./run.sh --arch x86_64 --firmware uefi --desktop onyx --gui
 
 # Build x86-64 pure console headless server (no GUI installed)
 ./build.sh --arch x86_64 --firmware bios --disk-type iso --desktop none --session-mode console
@@ -118,8 +119,8 @@ Both scripts accept direct command-line arguments for automated scripting and CI
 ## 4. Software Bundles & Library Selection
 
 When building akaOS with `./build.sh` or launching with `./run.sh`, you can choose a software bundle profile via `--software <bundle>`:
-- **`all`**: Full system with all 124+ applications, GUI tools, server daemons, and all desktop libraries (GTK 3/4, Qt 6, Cairo, X11).
-- **`desktop`**: Daily desktop workstation with XFCE/LXDE/Openbox and GUI libraries, excluding background server daemons.
+- **`all`**: Full system with all applications, GUI tools, server daemons, and desktop/Onyx libraries.
+- **`desktop`**: Daily desktop workstation with Onyx and GUI libraries, excluding background server daemons.
 - **`dev`**: Developer & hardware diagnostics environment with `pkg`, `akafetch`, and `lspci`. Excludes heavy GUI libraries.
 - **`net`**: Network and server appliance with web/SSH servers and networking tools. Excludes all GUI libraries.
 - **`manual`**: Custom interactive 82-package checklist to hand-pick individual packages.

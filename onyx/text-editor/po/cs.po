@@ -1,0 +1,699 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: onyx-text-editor\n"
+"Report-Msgid-Bugs-To: https://github.com/akaoperatingsystem/onyx\n"
+"POT-Creation-Date: 2026-11-18 15:15+0800\n"
+"PO-Revision-Date: 2026-11-13 15:22+0800\n"
+"Last-Translator: \n"
+"Language-Team: \n"
+"Language: cs\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n==1) ? 0 : (n>=2 && n<=4) ? 1 : 2;\n"
+
+#: src/dialogs.cpp
+msgid "If you don't save, your changes will be lost."
+msgstr "Pokud změny neuložíte, budou ztraceny."
+
+#: src/dialogs.cpp src/pagebars.cpp
+msgid "Cancel"
+msgstr "Zrušit"
+
+#: src/dialogs.cpp
+msgid "Discard All"
+msgstr "Zahodit vše"
+
+#: src/dialogs.cpp
+msgid "Don't Save"
+msgstr "Neukládat"
+
+#: src/dialogs.cpp src/editorwindow.cpp src/pagebars.cpp
+msgid "Save"
+msgstr "Uložit"
+
+#: src/dialogs.cpp
+#, python-brace-format
+msgid "Save changes to “{name}”?"
+msgstr "Uložit změny v dokumentu „{name}“?"
+
+#: src/dialogs.cpp
+#, python-brace-format
+msgid "Save changes to {n} document?"
+msgid_plural "Save changes to {n} documents?"
+msgstr[0] "Uložit změny v {n} dokumentu?"
+msgstr[1] "Uložit změny ve {n} dokumentech?"
+msgstr[2] "Uložit změny v {n} dokumentech?"
+
+#: src/dialogs.cpp
+msgid "System Monospace"
+msgstr "Systémové neproporcionální"
+
+#: src/dialogs.cpp
+msgid "Font"
+msgstr "Písmo"
+
+#. TRANSLATORS: the system's default font size, first in a list of sizes in points.
+#: src/dialogs.cpp
+msgid "System"
+msgstr "Systémová"
+
+#: src/dialogs.cpp
+#, python-brace-format
+msgid "{size} pt"
+msgstr "{size} pt"
+
+#: src/dialogs.cpp
+msgid "Size"
+msgstr "Velikost"
+
+#: src/dialogs.cpp
+msgid "Tab Width"
+msgstr "Šířka tabulátoru"
+
+#: src/dialogs.cpp
+msgid "Insert Spaces Instead of Tabs"
+msgstr "Vkládat mezery místo tabulátorů"
+
+#: src/dialogs.cpp
+msgid "Automatic Indentation"
+msgstr "Automatické odsazení"
+
+#: src/dialogs.cpp
+msgid "Wrap Lines"
+msgstr "Zalamovat řádky"
+
+#: src/dialogs.cpp src/editorwindow.cpp
+msgid "Line Numbers"
+msgstr "Čísla řádků"
+
+#: src/dialogs.cpp src/editorwindow.cpp
+msgid "Highlight Current Line"
+msgstr "Zvýraznit aktuální řádek"
+
+#: src/dialogs.cpp src/editorwindow.cpp
+msgid "Show Whitespace"
+msgstr "Zobrazit prázdné znaky"
+
+#: src/dialogs.cpp src/editorwindow.cpp
+msgid "Match Brackets"
+msgstr "Párovat závorky"
+
+#: src/dialogs.cpp
+msgid "Settings"
+msgstr "Nastavení"
+
+#: src/document.cpp
+msgid "The file does not exist."
+msgstr "Soubor neexistuje."
+
+#: src/document.cpp
+msgid "This is a folder."
+msgstr "Toto je složka."
+
+#: src/document.cpp src/editorwindow.cpp
+msgid "Untitled"
+msgstr "Bez názvu"
+
+#: src/document.cpp
+#, python-brace-format
+msgid "Existing file {path} is not writable"
+msgstr "Do existujícího souboru {path} nelze zapisovat"
+
+#: src/editorpage.cpp
+#, python-brace-format
+msgid "Revert “{name}”?"
+msgstr "Vrátit „{name}“ do uloženého stavu?"
+
+#: src/editorpage.cpp
+#, python-brace-format
+msgid "Reopen with {encoding}?"
+msgstr "Znovu otevřít v kódování {encoding}?"
+
+#: src/editorpage.cpp
+msgid "Your unsaved changes will be lost."
+msgstr "Neuložené změny budou ztraceny."
+
+#: src/editorpage.cpp
+msgid "Revert"
+msgstr "Vrátit"
+
+#: src/editorpage.cpp
+msgid "Reopen"
+msgstr "Znovu otevřít"
+
+#: src/editorpage.cpp src/editorwindow.cpp
+msgid "Undo"
+msgstr "Zpět"
+
+#: src/editorpage.cpp src/editorwindow.cpp
+msgid "Redo"
+msgstr "Znovu"
+
+#: src/editorpage.cpp src/editorwindow.cpp
+msgid "Cut"
+msgstr "Vyjmout"
+
+#: src/editorpage.cpp src/editorwindow.cpp
+msgid "Copy"
+msgstr "Kopírovat"
+
+#: src/editorpage.cpp src/editorwindow.cpp
+msgid "Paste"
+msgstr "Vložit"
+
+#: src/editorpage.cpp
+msgid "Delete"
+msgstr "Smazat"
+
+#: src/editorpage.cpp src/editorwindow.cpp
+msgid "Select All"
+msgstr "Vybrat vše"
+
+#: src/editorwindow.cpp onyx-text-editor.desktop
+msgid "Text Editor"
+msgstr "Textový editor"
+
+#: src/editorwindow.cpp
+msgid "Save As"
+msgstr "Uložit jako"
+
+#: src/editorwindow.cpp
+msgid "Open"
+msgstr "Otevřít"
+
+#: src/editorwindow.cpp
+msgid "About Text Editor"
+msgstr "O aplikaci Textový editor"
+
+#: src/editorwindow.cpp
+msgid "Settings…"
+msgstr "Nastavení…"
+
+#: src/editorwindow.cpp
+msgid "Hide Text Editor"
+msgstr "Skrýt Textový editor"
+
+#: src/editorwindow.cpp
+msgid "Quit Text Editor"
+msgstr "Ukončit Textový editor"
+
+#: src/editorwindow.cpp
+msgid "File"
+msgstr "Soubor"
+
+#: src/editorwindow.cpp
+msgid "New Tab"
+msgstr "Nová karta"
+
+#: src/editorwindow.cpp onyx-text-editor.desktop
+msgid "New Window"
+msgstr "Nové okno"
+
+#: src/editorwindow.cpp
+msgid "Open…"
+msgstr "Otevřít…"
+
+#: src/editorwindow.cpp
+msgid "Open Recent"
+msgstr "Otevřít nedávné"
+
+#: src/editorwindow.cpp
+msgid "Clear Recent Files"
+msgstr "Vymazat nedávné soubory"
+
+#: src/editorwindow.cpp
+msgid "Close Tab"
+msgstr "Zavřít kartu"
+
+#: src/editorwindow.cpp
+msgid "Close Window"
+msgstr "Zavřít okno"
+
+#: src/editorwindow.cpp src/pagebars.cpp
+msgid "Save As…"
+msgstr "Uložit jako…"
+
+#: src/editorwindow.cpp
+msgid "Save All"
+msgstr "Uložit vše"
+
+#: src/editorwindow.cpp
+msgid "Revert to Saved…"
+msgstr "Vrátit k uložené verzi…"
+
+#: src/editorwindow.cpp
+msgid "Edit"
+msgstr "Úpravy"
+
+#: src/editorwindow.cpp
+msgid "Indent"
+msgstr "Odsadit"
+
+#: src/editorwindow.cpp
+msgid "Unindent"
+msgstr "Zrušit odsazení"
+
+#: src/editorwindow.cpp
+msgid "Find…"
+msgstr "Najít…"
+
+#: src/editorwindow.cpp
+msgid "Replace…"
+msgstr "Nahradit…"
+
+#: src/editorwindow.cpp
+msgid "Find Next"
+msgstr "Najít další"
+
+#: src/editorwindow.cpp
+msgid "Find Previous"
+msgstr "Najít předchozí"
+
+#: src/editorwindow.cpp
+msgid "Go to Line…"
+msgstr "Přejít na řádek…"
+
+#: src/editorwindow.cpp
+msgid "View"
+msgstr "Zobrazení"
+
+#: src/editorwindow.cpp
+msgid "Word Wrap"
+msgstr "Zalamování řádků"
+
+#: src/editorwindow.cpp
+msgid "Zoom In"
+msgstr "Přiblížit"
+
+#: src/editorwindow.cpp
+msgid "Zoom Out"
+msgstr "Oddálit"
+
+#: src/editorwindow.cpp
+msgid "Actual Size"
+msgstr "Skutečná velikost"
+
+#: src/editorwindow.cpp
+msgid "Enter Full Screen"
+msgstr "Přejít na celou obrazovku"
+
+#: src/editorwindow.cpp
+msgid "Exit Full Screen"
+msgstr "Ukončit celou obrazovku"
+
+#: src/editorwindow.cpp
+msgid "Window"
+msgstr "Okno"
+
+#: src/editorwindow.cpp
+msgid "Minimize"
+msgstr "Minimalizovat"
+
+#: src/editorwindow.cpp
+msgid "Zoom"
+msgstr "Zvětšit"
+
+#: src/editorwindow.cpp
+msgid "Show Previous Tab"
+msgstr "Zobrazit předchozí kartu"
+
+#: src/editorwindow.cpp
+msgid "Show Next Tab"
+msgstr "Zobrazit následující kartu"
+
+#: src/editorwindow.cpp
+msgid "A simple editor for plain text"
+msgstr "Jednoduchý editor prostého textu"
+
+#: src/editorwindow.cpp
+msgid "Copy Path"
+msgstr "Kopírovat cestu"
+
+#: src/editorwindow.cpp
+msgid "Show in Folder"
+msgstr "Zobrazit ve složce"
+
+#. TRANSLATORS: the cursor position in the status bar; "Ln" and "Col" abbreviate line and column.
+#: src/pagebars.cpp
+#, python-brace-format
+msgid "Ln {line}, Col {column}"
+msgstr "Ř {line}, Sl {column}"
+
+#. TRANSLATORS: {position} is the cursor position, such as "Ln 3, Col 7".
+#: src/pagebars.cpp
+#, python-brace-format
+msgid "{position}  ({n} selected)"
+msgid_plural "{position}  ({n} selected)"
+msgstr[0] "{position}  (vybrán {n})"
+msgstr[1] "{position}  (vybrány {n})"
+msgstr[2] "{position}  (vybráno {n})"
+
+#: src/pagebars.cpp
+msgid "Read-Only"
+msgstr "Jen pro čtení"
+
+#: src/pagebars.cpp
+#, python-brace-format
+msgid "Spaces: {width}"
+msgstr "Mezery: {width}"
+
+#: src/pagebars.cpp
+#, python-brace-format
+msgid "Tab Width: {width}"
+msgstr "Šířka tabulátoru: {width}"
+
+#: src/pagebars.cpp
+msgid "Indent with Spaces"
+msgstr "Odsazovat mezerami"
+
+#: src/pagebars.cpp
+msgid "Indent with Tabs"
+msgstr "Odsazovat tabulátory"
+
+#: src/pagebars.cpp
+#, python-brace-format
+msgid "Width: {width}"
+msgstr "Šířka: {width}"
+
+#: src/pagebars.cpp
+msgid "Unix (LF)"
+msgstr "Unix (LF)"
+
+#: src/pagebars.cpp
+msgid "Windows (CRLF)"
+msgstr "Windows (CRLF)"
+
+#: src/pagebars.cpp
+msgid "Classic Mac (CR)"
+msgstr "Klasický Mac (CR)"
+
+#: src/pagebars.cpp
+msgid "Reopen with Encoding"
+msgstr "Znovu otevřít v kódování"
+
+#: src/pagebars.cpp
+msgid "Save with Encoding"
+msgstr "Uložit v kódování"
+
+#: src/pagebars.cpp
+msgid "Byte Order Mark"
+msgstr "Značka pořadí bajtů (BOM)"
+
+#: src/pagebars.cpp
+msgid "The file has changed on disk. Saving now would overwrite that change."
+msgstr "Soubor se na disku změnil. Uložením byste tuto změnu přepsali."
+
+#: src/pagebars.cpp
+msgid "Keep My Version"
+msgstr "Ponechat mou verzi"
+
+#: src/pagebars.cpp
+msgid "Reload"
+msgstr "Načíst znovu"
+
+#: src/pagebars.cpp
+msgid "The file was deleted or moved. Your text is still here."
+msgstr "Soubor byl smazán nebo přesunut. Váš text tu stále je."
+
+#: src/pagebars.cpp
+msgid "Close"
+msgstr "Zavřít"
+
+#: src/pagebars.cpp
+#, python-brace-format
+msgid "Some characters could not be read as {encoding} and show as �."
+msgstr "Některé znaky nelze přečíst jako {encoding} a zobrazují se jako �."
+
+#: src/pagebars.cpp
+msgid "Dismiss"
+msgstr "Zavřít"
+
+#: src/pagebars.cpp
+msgid "Choose Encoding…"
+msgstr "Zvolit kódování…"
+
+#: src/pagebars.cpp
+msgid "This file does not look like text. Editing it could damage it."
+msgstr "Tento soubor nevypadá jako text. Úpravy by ho mohly poškodit."
+
+#: src/pagebars.cpp
+msgid "Edit Anyway"
+msgstr "Přesto upravit"
+
+#: src/pagebars.cpp
+msgid "You do not have permission to save this file."
+msgstr "K uložení tohoto souboru nemáte oprávnění."
+
+#: src/pagebars.cpp
+msgid "You do not have permission to open this file."
+msgstr "K otevření tohoto souboru nemáte oprávnění."
+
+#: src/pagebars.cpp
+msgid "Retry"
+msgstr "Zkusit znovu"
+
+#: src/pagebars.cpp
+msgid "The file could not be opened."
+msgstr "Soubor nelze otevřít."
+
+#: src/pagebars.cpp
+#, python-brace-format
+msgid "The file could not be opened. {error}"
+msgstr "Soubor nelze otevřít. {error}"
+
+#: src/pagebars.cpp
+msgid "The file is too large to open (more than 256 MB)."
+msgstr "Soubor je příliš velký k otevření (více než 256 MB)."
+
+#: src/pagebars.cpp
+msgid "The file could not be saved."
+msgstr "Soubor nelze uložit."
+
+#: src/pagebars.cpp
+#, python-brace-format
+msgid "The file could not be saved. {error}"
+msgstr "Soubor nelze uložit. {error}"
+
+#: src/pagebars.cpp
+#, python-brace-format
+msgid "Some characters cannot be saved as {encoding}. Nothing was saved."
+msgstr "Některé znaky nelze uložit v kódování {encoding}. Nic nebylo uloženo."
+
+#: src/pagebars.cpp
+msgid "Save as UTF-8"
+msgstr "Uložit jako UTF-8"
+
+#: src/pagebars.cpp
+msgid "Syntax highlighting is off for this large file."
+msgstr "Zvýrazňování syntaxe je u tohoto velkého souboru vypnuto."
+
+#: src/pagebars.cpp
+msgid "Highlight Anyway"
+msgstr "Přesto zvýraznit"
+
+#: src/pagebars.cpp
+#, python-brace-format
+msgid "Saving would replace the characters that could not be read as {encoding}."
+msgstr "Uložením se nahradí znaky, které nešlo přečíst jako {encoding}."
+
+#: src/pagebars.cpp
+msgid "Save Anyway"
+msgstr "Přesto uložit"
+
+#: src/pagebars.cpp
+#, python-brace-format
+msgid "This file mixes line endings. Saving will use {ending} throughout."
+msgstr "Tento soubor míchá konce řádků. Při uložení se všude použije {ending}."
+
+#: src/pagebars.cpp
+msgid "OK"
+msgstr "OK"
+
+#: src/pagebars.cpp
+#, python-brace-format
+msgid "Replaced {n} occurrence"
+msgid_plural "Replaced {n} occurrences"
+msgstr[0] "Nahrazen {n} výskyt"
+msgstr[1] "Nahrazeny {n} výskyty"
+msgstr[2] "Nahrazeno {n} výskytů"
+
+#: src/pagebars.cpp
+msgid "Find"
+msgstr "Najít"
+
+#: src/pagebars.cpp
+msgid "Match Case"
+msgstr "Rozlišovat velikost písmen"
+
+#: src/pagebars.cpp
+msgid "Whole Words"
+msgstr "Celá slova"
+
+#: src/pagebars.cpp
+msgid "Regular Expression"
+msgstr "Regulární výraz"
+
+#: src/pagebars.cpp
+msgid "In Selection"
+msgstr "Ve výběru"
+
+#: src/pagebars.cpp
+msgid "Replace with"
+msgstr "Nahradit čím"
+
+#: src/pagebars.cpp
+msgid "Replace"
+msgstr "Nahradit"
+
+#: src/pagebars.cpp
+msgid "Replace All"
+msgstr "Nahradit vše"
+
+#. TRANSLATORS: beside the find field, when the search is not a valid regular expression.
+#: src/pagebars.cpp
+msgid "Invalid"
+msgstr "Neplatné"
+
+#. TRANSLATORS: beside the find field, when the search has continued from the other end of the document.
+#: src/pagebars.cpp
+msgid "Wrapped"
+msgstr "Od začátku"
+
+#: src/pagebars.cpp
+msgid "No matches"
+msgstr "Žádné shody"
+
+#. TRANSLATORS: the current match and the number of matches, such as "2 of 5".
+#: src/pagebars.cpp
+#, python-brace-format
+msgid "{index} of {count}"
+msgstr "{index} z {count}"
+
+#: src/pagebars.cpp
+#, python-brace-format
+msgid "{n} match"
+msgid_plural "{n} matches"
+msgstr[0] "{n} shoda"
+msgstr[1] "{n} shody"
+msgstr[2] "{n} shod"
+
+#. TRANSLATORS: {count} is the number of lines; a column number can follow the line number after a colon.
+#: src/pagebars.cpp
+#, python-brace-format
+msgid "Go to line (1–{count}), :column"
+msgstr "Přejít na řádek (1–{count}), :sloupec"
+
+#: src/pagebars.cpp
+#, python-brace-format
+msgid "Opening “{name}”…"
+msgstr "Otevírání „{name}“…"
+
+#: src/syntax.cpp
+msgid "Plain Text"
+msgstr "Prostý text"
+
+#. TRANSLATORS: an encoding menu entry; the codec name in parentheses stays as it is.
+#: src/textcodec.cpp
+msgid "Unicode (UTF-8)"
+msgstr "Unicode (UTF-8)"
+
+#: src/textcodec.cpp
+msgid "Unicode (UTF-16 LE)"
+msgstr "Unicode (UTF-16 LE)"
+
+#: src/textcodec.cpp
+msgid "Unicode (UTF-16 BE)"
+msgstr "Unicode (UTF-16 BE)"
+
+#: src/textcodec.cpp
+msgid "Chinese Simplified (GB18030)"
+msgstr "Čínština zjednodušená (GB18030)"
+
+#: src/textcodec.cpp
+msgid "Chinese Traditional (Big5)"
+msgstr "Čínština tradiční (Big5)"
+
+#: src/textcodec.cpp
+msgid "Chinese Traditional (Big5-HKSCS)"
+msgstr "Čínština tradiční (Big5-HKSCS)"
+
+#: src/textcodec.cpp
+msgid "Japanese (Shift_JIS)"
+msgstr "Japonština (Shift_JIS)"
+
+#: src/textcodec.cpp
+msgid "Japanese (EUC-JP)"
+msgstr "Japonština (EUC-JP)"
+
+#: src/textcodec.cpp
+msgid "Korean (EUC-KR)"
+msgstr "Korejština (EUC-KR)"
+
+#: src/textcodec.cpp
+msgid "Western (Windows-1252)"
+msgstr "Západní (Windows-1252)"
+
+#: src/textcodec.cpp
+msgid "Western (ISO-8859-1)"
+msgstr "Západní (ISO-8859-1)"
+
+#: src/textcodec.cpp
+msgid "Western (ISO-8859-15)"
+msgstr "Západní (ISO-8859-15)"
+
+#: src/textcodec.cpp
+msgid "Central European (Windows-1250)"
+msgstr "Středoevropské (Windows-1250)"
+
+#: src/textcodec.cpp
+msgid "Central European (ISO-8859-2)"
+msgstr "Středoevropské (ISO-8859-2)"
+
+#: src/textcodec.cpp
+msgid "Cyrillic (Windows-1251)"
+msgstr "Cyrilice (Windows-1251)"
+
+#: src/textcodec.cpp
+msgid "Cyrillic (KOI8-R)"
+msgstr "Cyrilice (KOI8-R)"
+
+#: src/textcodec.cpp
+msgid "Cyrillic (KOI8-U)"
+msgstr "Cyrilice (KOI8-U)"
+
+#: src/textcodec.cpp
+msgid "Greek (Windows-1253)"
+msgstr "Řečtina (Windows-1253)"
+
+#: src/textcodec.cpp
+msgid "Turkish (Windows-1254)"
+msgstr "Turečtina (Windows-1254)"
+
+#: src/textcodec.cpp
+msgid "Hebrew (Windows-1255)"
+msgstr "Hebrejština (Windows-1255)"
+
+#: src/textcodec.cpp
+msgid "Arabic (Windows-1256)"
+msgstr "Arabština (Windows-1256)"
+
+#: src/textcodec.cpp
+msgid "Baltic (Windows-1257)"
+msgstr "Baltské (Windows-1257)"
+
+#: src/textcodec.cpp
+msgid "Vietnamese (Windows-1258)"
+msgstr "Vietnamština (Windows-1258)"
+
+#: src/textcodec.cpp
+msgid "Thai (Windows-874)"
+msgstr "Thajština (Windows-874)"
+
+#: onyx-text-editor.desktop
+msgid "Edit plain text files"
+msgstr "Úpravy souborů s prostým textem"
+
+#: onyx-text-editor.desktop
+msgid "Text;Editor;Plain;Notes;Code;"
+msgstr "Text;Editor;Prostý;Poznámky;Kód;Plain;Notes;Code;"

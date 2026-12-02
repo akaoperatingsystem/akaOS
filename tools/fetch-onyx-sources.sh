@@ -3,39 +3,55 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOCK_FILE="$ROOT_DIR/config/onyx-sources.lock"
-SOURCE_ROOT="$ROOT_DIR/build/upstream-source/cutefish"
+ONYX_ROOT="${AKAOS_ONYX_SOURCE_ROOT:-$ROOT_DIR/onyx}"
+EXPECTED=(
+    onyx-toolkit onyx-framework onyx-core onyx-compositor
+    filemanager icons wallpapers settings terminal text-editor
+    calculator calendar system-monitor video-player preview qt-plugins
+)
 
-mkdir -p "$SOURCE_ROOT"
+have_all=1
+for comp in "${EXPECTED[@]}"; do
+    if [[ ! -d "$ONYX_ROOT/$comp" ]]; then
+        have_all=0
+        break
+    fi
+done
 
-while read -r repo revision; do
-    [[ -z "$repo" || "$repo" == \#* ]] && continue
-    if [[ ! "$repo" =~ ^[a-z0-9][a-z0-9-]*$ || ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
-        echo "Invalid Onyx source entry: $repo $revision" >&2
-        exit 2
+if [[ "$have_all" -eq 1 && "${1:-}" != "--force" ]]; then
+    echo "Onyx sources present at $ONYX_ROOT (use --force to re-sync from lock)"
+    exit 0
+fi
+
+repo_url="$(awk '$1 == "onyx" { print $3; exit }' "$LOCK_FILE")"
+repo_sha="$(awk '$1 == "onyx" { print $2; exit }' "$LOCK_FILE")"
+if [[ -z "$repo_url" || -z "$repo_sha" ]]; then
+    echo "Invalid $LOCK_FILE: missing pinned onyx repository URL or commit" >&2
+    exit 1
+fi
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+echo "Fetching Onyx desktop sources ($repo_sha) from $repo_url..."
+git init -q "$tmp/onyx"
+git -C "$tmp/onyx" remote add origin "$repo_url"
+git -C "$tmp/onyx" fetch --depth 1 origin "$repo_sha"
+git -C "$tmp/onyx" checkout -q FETCH_HEAD
+
+mkdir -p "$ONYX_ROOT"
+for comp in "${EXPECTED[@]}"; do
+    [[ -d "$tmp/onyx/$comp" ]] || {
+        echo "Fetched Onyx commit $repo_sha is missing component $comp" >&2
+        exit 1
+    }
+    rm -rf "$ONYX_ROOT/$comp"
+    cp -a "$tmp/onyx/$comp" "$ONYX_ROOT/$comp"
+done
+for extra in README.md LICENSE .gitignore; do
+    if [[ -e "$tmp/onyx/$extra" && ! -e "$ONYX_ROOT/$extra" ]]; then
+        cp -a "$tmp/onyx/$extra" "$ONYX_ROOT/$extra"
     fi
-    destination="$SOURCE_ROOT/$repo"
-    url="https://github.com/cutefishos/$repo.git"
-    if [[ -d "$destination/.git" ]]; then
-        origin="$(git -C "$destination" remote get-url origin)"
-        if [[ "$origin" != "$url" ]]; then
-            echo "Refusing unexpected origin for $repo: $origin" >&2
-            exit 2
-        fi
-        git -C "$destination" fetch --depth 1 origin "$revision"
-        git -C "$destination" checkout --detach "$revision"
-    else
-        if [[ -e "$destination" ]]; then
-            echo "Refusing to overwrite non-repository path: $destination" >&2
-            exit 2
-        fi
-        git clone --no-checkout "$url" "$destination"
-        git -C "$destination" fetch --depth 1 origin "$revision"
-        git -C "$destination" checkout --detach "$revision"
-    fi
-    actual="$(git -C "$destination" rev-parse HEAD)"
-    if [[ "$actual" != "$revision" ]]; then
-        echo "Revision mismatch for $repo: $actual != $revision" >&2
-        exit 2
-    fi
-    echo "Onyx source ready: $repo $revision"
-done < "$LOCK_FILE"
+done
+
+echo "Onyx sources synchronized to $ONYX_ROOT ($repo_sha)"

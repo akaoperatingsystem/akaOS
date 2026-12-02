@@ -38,8 +38,8 @@ rm -rf "$PREFIX"
     DESTDIR="$PREFIX" "$ZIG" build \
         --cache-dir "$WORKROOT/zig-cache" \
         --prefix /usr \
-        --prefix-lib-dir lib/cutefish-ghostty-vt \
-        --prefix-include-dir include/cutefish-ghostty-vt \
+        --prefix-lib-dir lib/onyx-ghostty-vt \
+        --prefix-include-dir include/onyx-ghostty-vt \
         --system "$DEPS_ROOT/libghostty-vt-1.0.1-deps" \
         -Dtarget=x86_64-freestanding -Dcpu=baseline \
         -Doptimize=ReleaseFast -Demit-lib-vt=true -Demit-exe=false \
@@ -49,17 +49,17 @@ rm -rf "$PREFIX"
     exit 1
 }
 
-LIBRARY="$PREFIX/usr/lib/cutefish-ghostty-vt/libghostty-vt.a"
+LIBRARY="$PREFIX/usr/lib/onyx-ghostty-vt/libghostty-vt.a"
 [[ -f "$LIBRARY" ]] || { echo "ghostty build did not produce $LIBRARY" >&2; exit 1; }
 llvm-strip --strip-unneeded "$LIBRARY"
-mkdir -p "$SYSROOT/usr/lib/cutefish-ghostty-vt" "$SYSROOT/usr/include/cutefish-ghostty-vt" "$SYSROOT/usr/share/pkgconfig"
-install -m 0644 "$LIBRARY" "$SYSROOT/usr/lib/cutefish-ghostty-vt/libghostty-vt.a"
-cp -a "$PREFIX/usr/include/cutefish-ghostty-vt/." "$SYSROOT/usr/include/cutefish-ghostty-vt/"
-cat > "$SYSROOT/usr/share/pkgconfig/cutefish-ghostty-vt.pc" <<'EOF'
+mkdir -p "$SYSROOT/usr/lib/onyx-ghostty-vt" "$SYSROOT/usr/include/onyx-ghostty-vt" "$SYSROOT/usr/share/pkgconfig"
+install -m 0644 "$LIBRARY" "$SYSROOT/usr/lib/onyx-ghostty-vt/libghostty-vt.a"
+cp -a "$PREFIX/usr/include/onyx-ghostty-vt/." "$SYSROOT/usr/include/onyx-ghostty-vt/"
+cat > "$SYSROOT/usr/share/pkgconfig/onyx-ghostty-vt.pc" <<'EOF'
 prefix=/usr
-libdir=${prefix}/lib/cutefish-ghostty-vt
-includedir=${prefix}/include/cutefish-ghostty-vt
-Name: cutefish-ghostty-vt
+libdir=${prefix}/lib/onyx-ghostty-vt
+includedir=${prefix}/include/onyx-ghostty-vt
+Name: onyx-ghostty-vt
 Description: libghostty-vt, static, for Onyx Terminal
 Version: 1.0.1
 Cflags: -I${includedir} -DGHOSTTY_STATIC
@@ -72,7 +72,7 @@ if llvm-nm -u "$LIBRARY" | grep -Eq '(__libc_start_main|pthread_|dlopen|system\(
     exit 1
 fi
 PKG_CONFIG_LIBDIR="$SYSROOT/usr/share/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$SYSROOT" \
-    pkg-config --exists cutefish-ghostty-vt
+    pkg-config --exists onyx-ghostty-vt
 PKG_CONFIG_LIBDIR="$SYSROOT/usr/share/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$SYSROOT" \
-    pkg-config --modversion cutefish-ghostty-vt | grep -Fx '1.0.1'
+    pkg-config --modversion onyx-ghostty-vt | grep -Fx '1.0.1'
 echo "[DONE] libghostty-vt 1.0.1 static x86_64 library built for akaOS"

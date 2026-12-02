@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Settings
+Exec=/usr/bin/onyx-settings
+Icon=preferences-system
+Terminal=false
+Type=Application
+StartupNotify=true
+Categories=Settings;

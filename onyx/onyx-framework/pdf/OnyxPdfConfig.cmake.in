@@ -1,0 +1,7 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(OnyxToolkit)
+
+include("${CMAKE_CURRENT_LIST_DIR}/OnyxPdfTargets.cmake")
+check_required_components(OnyxPdf)

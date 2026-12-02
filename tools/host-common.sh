@@ -61,3 +61,23 @@ akaos_detect_cpu_count() {
     fi
     printf '%s\n' "$count"
 }
+
+akaos_clang_resource_include() {
+    if [[ -n "${AKAOS_LLVM_RESOURCE_DIR:-}" && -d "$AKAOS_LLVM_RESOURCE_DIR" ]]; then
+        printf '%s\n' "$AKAOS_LLVM_RESOURCE_DIR"
+        return 0
+    fi
+    if command -v clang >/dev/null 2>&1; then
+        local res_dir
+        res_dir="$(clang -print-resource-dir 2>/dev/null || true)"
+        if [[ -n "$res_dir" && -d "$res_dir/include" ]]; then
+            printf '%s\n' "$res_dir/include"
+            return 0
+        fi
+    fi
+    if [[ -d /usr/lib/llvm-21/lib/clang/21/include ]]; then
+        printf '%s\n' "/usr/lib/llvm-21/lib/clang/21/include"
+        return 0
+    fi
+    return 1
+}

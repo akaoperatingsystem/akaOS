@@ -1,0 +1,34 @@
+add_library(onyx-shell-common STATIC
+    app_launcher.cpp
+    app_launcher.h
+    application_badges.cpp
+    application_badges.h
+    applications.cpp
+    applications.h
+    count_badge.cpp
+    count_badge.h
+    file_theme_icon.cpp
+    file_theme_icon.h
+    file_thread.cpp
+    file_thread.h
+    list_model.h
+    mime_icons.cpp
+    mime_icons.h
+    pending_calls.h
+    process_info.cpp
+    process_info.h
+    running_applications.cpp
+    running_applications.h
+    sender_filter.h
+    synced_list.h
+    task_manager.cpp
+    task_manager.h
+    service_owner.h
+    task_windows.h
+    text_match.cpp
+    text_match.h
+    wm_task_windows.cpp
+    wm_task_windows.h
+)
+target_link_libraries(onyx-shell-common PUBLIC onyx-core onyx-wm Onyx::ToolkitBase
+    Onyx::Toolkit PkgConfig::TitleText)

@@ -1,0 +1,13 @@
+[Unit]
+Description=Onyx locale generation
+
+[Service]
+Type=dbus
+BusName=org.onyx.Locales
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/onyx-locales
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+# locale.gen is replaced through a new file beside it.
+ReadWritePaths=-/usr/lib/locale /etc

@@ -1,0 +1,8 @@
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SettingsKeyboard REQUIRED IMPORTED_TARGET expat icu-i18n icu-uc)
+find_library(SETTINGS_INTL_LIBRARY NAMES libintl.a intl)
+if(SETTINGS_INTL_LIBRARY)
+    target_link_libraries(settings-core PUBLIC PkgConfig::SettingsKeyboard "${SETTINGS_INTL_LIBRARY}")
+else()
+    target_link_libraries(settings-core PUBLIC PkgConfig::SettingsKeyboard)
+endif()

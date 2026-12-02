@@ -10,16 +10,17 @@ export LC_ALL=C
 export TZ=UTC
 export PYTHONDONTWRITEBYTECODE=1
 
-if [[ "$(uname -s)" != "Linux" ]] || ! grep -qi microsoft /proc/version; then
-    echo "Run this script inside Ubuntu WSL." >&2
+if [[ "$(uname -s)" != "Linux" ]]; then
+    echo "Run this script on Linux or Ubuntu WSL." >&2
     exit 2
 fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT_DIR/tools/host-common.sh"
 BUILD_DIR="$ROOT_DIR/build"
 GRAPHICS_SYSROOT="$BUILD_DIR/upstream-sysroot/graphics-x86_64"
 CXX_RUNTIME="$BUILD_DIR/cxx-runtime/llvm-21.1.8/x86_64"
-LLVM_RESOURCE_DIR="${AKAOS_LLVM_RESOURCE_DIR:-/usr/lib/llvm-21/lib/clang/21/include}"
+LLVM_RESOURCE_DIR="$(akaos_clang_resource_include || printf '%s' /usr/lib/llvm-21/lib/clang/21/include)"
 VERSION=25.2.8
 ARCHIVE_SHA256=097842f3e49d996868b38688db87b006f7d4541e93ce86d2f341d8b3e7be7c93
 WORKROOT="${AKAOS_MESA_WORKROOT:-$HOME/.cache/akaos/mesa-$VERSION/x86_64-akaos}"

@@ -1,0 +1,1112 @@
+// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include "editorwindow.h"
+#include "application.h"
+#include "colors.h"
+#include "dialogs.h"
+#include "editorsettings.h"
+#include "editorview.h"
+#include "pagebars.h"
+
+#include "base/event_loop.h"
+#include "base/i18n.h"
+#include "base/strings.h"
+#include "base/url.h"
+#include "ui/about_dialog.h"
+#include "ui/application.h"
+#include "ui/drag.h"
+#include "ui/file_chooser.h"
+#include "ui/frame_client.h"
+#include "ui/header_button.h"
+#include "ui/keys.h"
+#include "ui/menu.h"
+#include "ui/painter.h"
+#include "ui/cell_layout.h"
+#include "ui/text_layout.h"
+#include "ui/theme.h"
+#include "ui/toast.h"
+#include "ui/window.h"
+#include "ui/window_header.h"
+#include "ui/window_tab_bar.h"
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+
+using namespace onyx::ui;
+using onyx::i18n::tr;
+namespace strings = onyx::base::strings;
+
+static constexpr double headerHeight = 40;
+static constexpr const char *tabMimeType = "application/x-onyx-text-editor-tab";
+
+// The header above the tabs' pages, the current one shown.
+class EditorWindow::Content : public View
+{
+public:
+    Content()
+        : header(addChild<WindowHeader>(headerHeight))
+        , pages(addChild<View>())
+    {
+        setName("content");
+        header->setButtonMargin(4);
+        header->setButtonsCentered(true);
+        pages->setName("pages");
+    }
+
+    WindowHeader *header;
+    View *pages;
+
+protected:
+    void layout() override
+    {
+        const double width = geometry().width;
+        const double height = geometry().height;
+        header->setGeometry({0, 0, width, headerHeight});
+        pages->setGeometry({0, headerHeight, width, std::max(0.0, height - headerHeight)});
+        for (const auto &page : pages->children())
+            page->setGeometry(pages->localRect());
+    }
+};
+
+// The tab bar and the "+" after the last tab.
+class EditorWindow::HeaderContent : public View
+{
+public:
+    explicit HeaderContent(EditorWindow *owner)
+        : owner(owner)
+        , tabBar(addChild<WindowTabBar>())
+        , newTab(addChild<HeaderButton>("add", 32))
+    {
+        setName("headerContent");
+        tabBar->setName("tabBar");
+        newTab->setName("newTabButton");
+        newTab->setToolTip({});
+    }
+
+    EditorWindow *owner;
+    WindowTabBar *tabBar;
+    HeaderButton *newTab;
+
+protected:
+    // Tabs dragged from another window of this process, and files.
+    bool canDrop(const DropOffer &offer) const override
+    {
+        if (offer.hasMimeType("text/uri-list"))
+            return true;
+        const DragSource *source = offer.localSource();
+        return source && offer.hasMimeType(tabMimeType) && source->context && source->context != owner;
+    }
+
+    void dragEnter(const DragEvent &event) override
+    {
+        const DragSource *source = event.offer ? event.offer->localSource() : nullptr;
+        if (!source || !event.offer->hasMimeType(tabMimeType))
+            return;
+        const auto *from = static_cast<const EditorWindow *>(source->context);
+        const EditorPage *page = from->currentPage();
+        incoming = true;
+        tabBar->beginIncoming(page ? page->title() : std::string(), event.position.x - tabBar->geometry().x);
+        followTrack();
+    }
+
+    uint32_t dragUpdate(const DragEvent &event) override
+    {
+        if (event.offer && event.offer->hasMimeType(tabMimeType) && event.offer->localSource()) {
+            tabBar->setIncomingX(event.position.x - tabBar->geometry().x);
+            followTrack();
+            return MoveAction;
+        }
+        return CopyAction;
+    }
+
+    void dragLeave() override
+    {
+        if (!incoming)
+            return;
+        incoming = false;
+        tabBar->endIncoming(false);
+        followTrack();
+    }
+
+    uint32_t drop(const DragEvent &event) override
+    {
+        DropOffer *offer = event.offer;
+        const DragSource *source = offer ? offer->localSource() : nullptr;
+        if (source && offer->hasMimeType(tabMimeType)) {
+            const int index = tabBar->incomingIndex();
+            incoming = false;
+            tabBar->endIncoming(true);
+            followTrack();
+            auto *from = static_cast<EditorWindow *>(const_cast<void *>(source->context));
+            std::unique_ptr<EditorPage> page = from->takeDetachedPage();
+            if (page) {
+                owner->insertTab(std::move(page), index < 0 ? owner->tabCount() : index);
+                owner->window().activate();
+            }
+            return MoveAction;
+        }
+        if (offer && offer->hasMimeType("text/uri-list")) {
+            EditorWindow *window = owner;
+            // The source answers when it likes, maybe after the window closed.
+            offer->read("text/uri-list", [window, alive = std::weak_ptr<bool>(owner->m_alive)](std::string data) {
+                if (alive.expired())
+                    return;
+                std::vector<std::string> paths;
+                for (const std::string &line : strings::split(data, '\n')) {
+                    const std::string_view url = strings::trimmed(line);
+                    if (url.empty() || url[0] == '#')
+                        continue;
+                    if (const std::optional<std::string> path = onyx::base::url::toLocalFile(url))
+                        paths.push_back(*path);
+                }
+                window->openPaths(paths);
+            });
+            return CopyAction;
+        }
+        return NoAction;
+    }
+
+    void layout() override
+    {
+        const double width = geometry().width;
+        const double height = geometry().height;
+        // The terminal's inset; past the new tab button, a stretch of title
+        // bar stays free to move the window by.
+        const double left = Theme::current().smallSpacing;
+        const double right = width - (4 + 32 + 40);
+        const double tabHeight = tabBar->sizeHint().height;
+        tabBar->setGeometry({left, rounding::centeredStart(height, tabHeight), std::max(0.0, right - left), tabHeight});
+        placeNewTab();
+    }
+
+public:
+    // The bar's tabs made to match the pages: removed, moved and inserted,
+    // so the bar animates them.
+    void syncTabs(const std::vector<EditorPage *> &pages, int current)
+    {
+        for (int i = int(barPages.size()) - 1; i >= 0; --i) {
+            if (std::find(pages.begin(), pages.end(), barPages[size_t(i)]) == pages.end()) {
+                tabBar->removeTab(i);
+                barPages.erase(barPages.begin() + i);
+            }
+        }
+        for (size_t i = 0; i < pages.size(); ++i) {
+            if (i < barPages.size() && barPages[i] == pages[i])
+                continue;
+            const auto found = std::find(barPages.begin() + long(i), barPages.end(), pages[i]);
+            if (found != barPages.end()) {
+                tabBar->moveTab(int(found - barPages.begin()), int(i));
+                barPages.erase(found);
+            } else {
+                tabBar->insertTab(int(i), pages[i]->title());
+            }
+            barPages.insert(barPages.begin() + long(i), pages[i]);
+        }
+        updateLabels();
+        if (current >= 0 && tabBar->currentIndex() != current)
+            tabBar->setCurrentIndex(current);
+        followTrack();
+    }
+
+    void updateLabels()
+    {
+        for (size_t i = 0; i < barPages.size(); ++i) {
+            const std::string title = barPages[i]->title();
+            if (tabBar->tabTitle(int(i)) != title)
+                tabBar->setTabTitle(int(i), title);
+            tabBar->setTabModified(int(i), barPages[i]->modified());
+        }
+    }
+
+    // The track eases while tabs slide; the "+" follows it frame by frame,
+    // placed as the header lays out, after the bar has moved.
+    void followTrack()
+    {
+        requestLayout();
+        Window *window = this->window();
+        if (!window)
+            return;
+        if (!follower || follower->window() != window)
+            follower = std::make_unique<TrackFollower>(window, this);
+        follower->kick();
+    }
+
+private:
+    class TrackFollower final : public FrameClient
+    {
+    public:
+        TrackFollower(Window *window, HeaderContent *header)
+            : FrameClient(window)
+            , m_header(header)
+        {
+        }
+
+        void kick()
+        {
+            // Longer than the bar's slide and settle.
+            m_framesLeft = 40;
+            startTicking();
+        }
+
+    protected:
+        void tick(uint64_t) override
+        {
+            const double width = m_header->tabBar->trackWidth();
+            m_header->requestLayout();
+            // Started again, so the next frame ticks it after the bar.
+            stopTicking();
+            if (--m_framesLeft > 0 || width != m_lastWidth)
+                startTicking();
+            m_lastWidth = width;
+        }
+
+    private:
+        HeaderContent *m_header;
+        int m_framesLeft = 0;
+        double m_lastWidth = -1;
+    };
+
+    // Follows the last tab.
+    void placeNewTab()
+    {
+        // A crowded track scrolls inside the bar: the "+" stays at its end.
+        const double track = std::min(tabBar->trackWidth(), tabBar->geometry().width);
+        newTab->setGeometry({tabBar->geometry().x + track + 4, rounding::centeredStart(geometry().height, 32), 32, 32});
+    }
+
+    std::vector<EditorPage *> barPages;
+    std::unique_ptr<TrackFollower> follower;
+    bool incoming = false;
+};
+
+EditorWindow::EditorWindow(EditorApplication &application, Options options)
+    : m_application(application)
+    , m_window(std::make_unique<Window>())
+    , m_zoom(options.zoom)
+{
+    m_window->setMinimumSize({480, 320});
+    m_window->resize(options.size.width > 0 ? options.size : SizeF{900, 640});
+    if (options.restoresSize)
+        m_window->setRestoresSize("Main");
+    m_window->setBackgroundColor(EditorColor::WindowBackground);
+
+    auto content = std::make_unique<Content>();
+    m_content = content.get();
+    m_header = m_content->header->setContent<HeaderContent>(this);
+    m_window->setContentView(std::move(content));
+
+    WindowTabBar *tabBar = m_header->tabBar;
+    tabBar->setLoneTabDraggable(false);
+    tabBar->onCurrentChanged = [this](int index) { selectTab(index); };
+    tabBar->onCloseRequested = [this](int index) { closeTab(index); };
+    tabBar->onMoveRequested = [this](int from, int to) { moveTab(from, to); };
+    tabBar->onContextMenuRequested = [this](int index, PointF position) { openTabMenu(index, position); };
+    tabBar->onDetachRequested = [this](int index, PointF position) {
+        // A lone tab has nowhere to go; the window moves instead.
+        if (m_pages.size() < 2) {
+            m_header->tabBar->cancelDetach();
+            m_window->startMove();
+            return;
+        }
+        // Later, not from inside the tab bar's handler: taking the tab out
+        // removes the tab it runs in.
+        onyx::base::EventLoop::current()->post([this, index, position, alive = std::weak_ptr<bool>(m_alive)] {
+            if (!alive.expired())
+                detachTab(index, position);
+        });
+    };
+    m_header->newTab->onClicked = [this] { newTab(); };
+
+    m_window->onCloseRequested = [this] { requestClose(); };
+    m_window->onActiveChanged = [this] {
+        if (!m_window->isActive())
+            return;
+        m_application.windowActivated(this);
+        if (EditorPage *page = currentPage())
+            page->document().checkDisk();
+    };
+    m_connections.push_back(m_application.settings().changed.connect([this] { applySettings(); }));
+    m_languageChanged = Application::instance()->languageChanged.connect([this] { retranslate(); });
+    addShortcuts();
+    buildMainMenu();
+
+    if (options.detachedPage)
+        insertTab(std::move(options.detachedPage), 0);
+    else
+        newTab();
+    updateTitle();
+}
+
+EditorWindow::~EditorWindow()
+{
+    m_pageConnections.clear();
+    m_connections.clear();
+}
+
+void EditorWindow::retranslate()
+{
+    buildMainMenu();
+    if (m_tabMenu)
+        m_tabMenu->close();
+    m_tabMenu.reset();
+    for (EditorPage *page : m_pages)
+        page->retranslate();
+    m_header->updateLabels();
+    updateTitle();
+
+    if (m_preferences && m_preferences->window()) {
+        m_preferences.reset();
+        showPreferences();
+    }
+    if (m_about && m_about->window()) {
+        m_about.reset();
+        showAbout();
+    }
+    if (m_saveDialog)
+        m_saveDialog->retranslate();
+}
+
+void EditorWindow::zoomBy(int step)
+{
+    static constexpr double steps[] = {0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3};
+    static constexpr int count = int(std::size(steps));
+    if (step == 0) {
+        m_zoom = 1;
+    } else {
+        int index = count - 1;
+        for (int i = 0; i < count; ++i) {
+            if (steps[i] >= m_zoom - 0.001) {
+                index = i;
+                break;
+            }
+        }
+        index = std::clamp(index + step, 0, count - 1);
+        m_zoom = steps[index];
+    }
+    for (EditorPage *page : m_pages)
+        page->applySettings();
+}
+
+FontSpec EditorWindow::editorFont() const
+{
+    const EditorSettings &settings = m_application.settings();
+    const FontSpec system = systemFixedFont();
+    // Without a size of its own the editor draws at 10 pt, whatever the
+    // system fixed font's size.
+    const double size = settings.fontSize > 0 ? settings.fontSize : 10;
+    return FontSpec{settings.fontFamily.empty() ? system.family : settings.fontFamily,
+                    std::max(4.0, std::round(size * m_zoom * 2) / 2)};
+}
+
+WindowTabBar *EditorWindow::tabBar() const
+{
+    return m_header->tabBar;
+}
+
+View *EditorWindow::headerContent() const
+{
+    return m_header;
+}
+
+EditorPage *EditorWindow::currentPage() const
+{
+    return m_currentIndex >= 0 && m_currentIndex < int(m_pages.size()) ? m_pages[size_t(m_currentIndex)] : nullptr;
+}
+
+int EditorWindow::indexOfPage(const EditorPage *page) const
+{
+    const auto it = std::find(m_pages.begin(), m_pages.end(), page);
+    return it == m_pages.end() ? -1 : int(it - m_pages.begin());
+}
+
+void EditorWindow::attach(EditorPage *page)
+{
+    page->setEditorWindow(this);
+}
+
+void EditorWindow::pagesChanged()
+{
+    m_pageConnections.clear();
+    for (EditorPage *page : m_pages) {
+        m_pageConnections.push_back(page->tabChanged.connect([this] {
+            m_header->updateLabels();
+            updateTitle();
+        }));
+    }
+    m_header->syncTabs(m_pages, m_currentIndex);
+    updateTitle();
+}
+
+EditorPage *EditorWindow::newTab(const EditorPage::Options &options, int index)
+{
+    auto page = std::make_unique<EditorPage>(m_application, this, options);
+    EditorPage *raw = page.get();
+    insertTab(std::move(page), index < 0 ? int(m_pages.size()) : index);
+    return raw;
+}
+
+void EditorWindow::insertTab(std::unique_ptr<EditorPage> page, int index)
+{
+    EditorPage *raw = page.get();
+    index = std::clamp(index, 0, int(m_pages.size()));
+    attach(raw);
+    m_content->pages->addChild(std::move(page));
+    m_pages.insert(m_pages.begin() + index, raw);
+    m_content->requestLayout();
+    showPage(index);
+    raw->focusEditor();
+}
+
+std::unique_ptr<EditorPage> EditorWindow::takePage(int index)
+{
+    if (index < 0 || index >= int(m_pages.size()))
+        return nullptr;
+    EditorPage *page = m_pages[size_t(index)];
+    m_pages.erase(m_pages.begin() + index);
+    std::unique_ptr<View> view = m_content->pages->takeChild(page);
+    view.release();
+    std::unique_ptr<EditorPage> owned(page);
+    if (m_currentIndex >= int(m_pages.size()) || m_currentIndex > index)
+        --m_currentIndex;
+    m_currentIndex = std::clamp(m_currentIndex, m_pages.empty() ? -1 : 0, int(m_pages.size()) - 1);
+    showPage(m_currentIndex);
+    return owned;
+}
+
+void EditorWindow::showPage(int index)
+{
+    m_currentIndex = index;
+    for (size_t i = 0; i < m_pages.size(); ++i)
+        m_pages[i]->setVisible(int(i) == index);
+    pagesChanged();
+}
+
+void EditorWindow::selectTab(int index)
+{
+    if (index < 0 || index >= int(m_pages.size()))
+        return;
+    showPage(index);
+    m_pages[size_t(index)]->focusEditor();
+}
+
+void EditorWindow::cycleTab(int step)
+{
+    const int count = int(m_pages.size());
+    if (count > 1)
+        selectTab((m_currentIndex + step + count) % count);
+}
+
+void EditorWindow::moveTab(int from, int to)
+{
+    const int count = int(m_pages.size());
+    if (from == to || from < 0 || to < 0 || from >= count || to >= count)
+        return;
+    EditorPage *page = m_pages[size_t(from)];
+    m_pages.erase(m_pages.begin() + from);
+    m_pages.insert(m_pages.begin() + to, page);
+    showPage(to);
+    page->focusEditor();
+}
+
+void EditorWindow::updateTitle()
+{
+    const EditorPage *page = currentPage();
+    m_window->setTitle(page ? page->title() : tr("Text Editor"));
+}
+
+int EditorWindow::indexOfPath(const std::string &absolute, const std::string &canonical) const
+{
+    for (size_t i = 0; i < m_pages.size(); ++i) {
+        const std::string &path = m_pages[i]->document().filePath();
+        if (!path.empty() && (path == absolute || path == canonical))
+            return int(i);
+    }
+    return -1;
+}
+
+bool EditorWindow::isPristine(const EditorPage *page)
+{
+    if (!page)
+        return false;
+    const Document &document = page->document();
+    return document.isUntitled() && document.isEmpty() && !document.isModified() && !document.isLoading();
+}
+
+void EditorWindow::openFile(const std::string &path, int line)
+{
+    const int existing = indexOfPath(path, path);
+    if (existing >= 0) {
+        selectTab(existing);
+        if (line > 0)
+            currentPage()->document().goToLine(line, 1);
+        return;
+    }
+    if (isPristine(currentPage())) {
+        currentPage()->open(path, line);
+    } else {
+        EditorPage::Options options;
+        options.initialPath = path;
+        options.initialLine = line > 0 ? line - 1 : 0;
+        newTab(options);
+    }
+    EditorSettings &settings = m_application.settings();
+    const std::string folder = std::filesystem::path(path).parent_path().string();
+    if (settings.lastFolder != folder) {
+        settings.lastFolder = folder;
+        settings.commit();
+    }
+}
+
+void EditorWindow::openText(const std::string &text)
+{
+    const int pristine = isPristine(currentPage()) ? m_currentIndex : -1;
+    EditorPage::Options options;
+    options.initialText = text;
+    newTab(options);
+    if (pristine >= 0)
+        closeTab(pristine, false);
+}
+
+void EditorWindow::openPaths(const std::vector<std::string> &paths)
+{
+    if (!paths.empty())
+        m_application.openPaths(paths, 0, this);
+}
+
+void EditorWindow::confirmDiscard(const std::vector<EditorPage *> &dirty, std::function<void()> action)
+{
+    if (dirty.empty()) {
+        action();
+        return;
+    }
+    if (!m_saveDialog) {
+        m_saveDialog = std::make_unique<SaveChangesDialog>(m_window.get());
+        m_saveDialog->onSaveRequested = [this](EditorPage *page, std::function<void(bool)> done) {
+            savePage(page, [done](bool saved, bool) { done(saved); });
+        };
+    }
+    m_saveDialog->ask(dirty, std::move(action));
+}
+
+void EditorWindow::closeTab(int index, bool ask)
+{
+    if (index < 0 || index >= int(m_pages.size()))
+        return;
+    EditorPage *page = m_pages[size_t(index)];
+    if (ask && page->document().isModified()) {
+        confirmDiscard({page}, [this, page, alive = std::weak_ptr<bool>(m_alive)] {
+            if (!alive.expired())
+                closeTab(indexOfPage(page), false);
+        });
+        return;
+    }
+    std::unique_ptr<EditorPage> taken = takePage(index);
+    // The page may be the one handling this event; it goes once the event is over.
+    std::shared_ptr<EditorPage> doomed(std::move(taken));
+    onyx::base::EventLoop::current()->post([doomed] {});
+    if (m_pages.empty()) {
+        m_closeConfirmed = true;
+        requestClose();
+        return;
+    }
+    if (EditorPage *current = currentPage())
+        current->focusEditor();
+}
+
+void EditorWindow::closeCurrentTab()
+{
+    closeTab(m_currentIndex);
+}
+
+void EditorWindow::quitApplication()
+{
+    std::vector<EditorPage *> dirty;
+    for (EditorWindow *window : m_application.windows()) {
+        for (EditorPage *page : window->pages()) {
+            if (page->document().isModified())
+                dirty.push_back(page);
+        }
+    }
+    EditorApplication &application = m_application;
+    confirmDiscard(dirty, [&application] { application.quit(); });
+}
+
+void EditorWindow::requestClose()
+{
+    if (m_application.isQuitting())
+        return;
+    if (m_closeConfirmed) {
+        finishClose();
+        return;
+    }
+    // The last window going is the application quitting.
+    if (m_application.windowCount() <= 1) {
+        quitApplication();
+        return;
+    }
+    std::vector<EditorPage *> dirty;
+    for (EditorPage *page : m_pages) {
+        if (page->document().isModified())
+            dirty.push_back(page);
+    }
+    confirmDiscard(dirty, [this, alive = std::weak_ptr<bool>(m_alive)] {
+        if (alive.expired())
+            return;
+        m_closeConfirmed = true;
+        finishClose();
+    });
+}
+
+void EditorWindow::finishClose()
+{
+    m_window->hide();
+    m_application.releaseWindow(this);
+}
+
+void EditorWindow::savePage(EditorPage *page, std::function<void(bool, bool)> done)
+{
+    if (!page)
+        return;
+    Document &document = page->document();
+    std::error_code error;
+    if (document.isUntitled() || (!document.isWritable() && !std::filesystem::exists(document.filePath(), error))) {
+        saveAs(page, std::move(done));
+        return;
+    }
+    const bool saved = document.save();
+    if (!saved && document.notice() == Document::ReadOnly) {
+        saveAs(page, std::move(done));
+        return;
+    }
+    if (done)
+        done(saved, false);
+}
+
+void EditorWindow::saveAs(EditorPage *page, std::function<void(bool, bool)> done)
+{
+    if (!page)
+        return;
+    const Document &document = page->document();
+    const EditorSettings &settings = m_application.settings();
+    const std::string folder = document.isUntitled() ? settings.lastFolder
+                                                     : std::filesystem::path(document.filePath()).parent_path().string();
+    std::string name;
+    if (document.isUntitled()) {
+        std::string title = document.title();
+        for (char &c : title) {
+            if (c == '/' || c == '\\' || c == ':')
+                c = ' ';
+        }
+        name = std::string(strings::trimmed(title));
+        if (name.empty())
+            name = tr("Untitled");
+        if (name.find('.') == std::string::npos)
+            name += ".txt";
+    } else {
+        name = document.fileName();
+    }
+
+    m_saveChooser = std::make_unique<FileChooser>(m_window.get());
+    m_saveChooser->setMode(FileChooser::Mode::SaveFile);
+    m_saveChooser->setTitle(tr("Save As"));
+    if (!folder.empty())
+        m_saveChooser->setCurrentFolder(folder);
+    m_saveChooser->setCurrentFile((folder.empty() ? std::string() : folder) + "/" + name);
+    auto finished = std::make_shared<std::function<void(bool, bool)>>(std::move(done));
+    m_saveChooser->onAccepted = [this, page, finished](const std::vector<std::string> &paths, const std::string &) {
+        if (paths.empty() || indexOfPage(page) < 0)
+            return;
+        const std::string &path = paths.front();
+        const bool saved = page->document().saveAs(path);
+        if (saved) {
+            EditorSettings &settings = m_application.settings();
+            settings.lastFolder = std::filesystem::path(path).parent_path().string();
+            settings.commit();
+        }
+        // `done` may open this dialog again for the next page, so it runs last.
+        if (*finished)
+            (*finished)(saved, false);
+    };
+    m_saveChooser->onRejected = [finished] {
+        if (*finished)
+            (*finished)(false, true);
+    };
+    m_saveChooser->open();
+}
+
+void EditorWindow::saveAll()
+{
+    // A page may be closed while an earlier one is saved as.
+    auto dirty = std::make_shared<std::vector<std::pair<EditorPage *, std::weak_ptr<bool>>>>();
+    for (EditorPage *page : m_pages) {
+        if (page->document().isModified())
+            dirty->emplace_back(page, page->lifetime());
+    }
+    // A failed save shows its notice on its page; only a cancelled dialog stops the rest.
+    // Only the save waiting to finish holds the chain; it holds itself weakly.
+    auto next = std::make_shared<std::function<void()>>();
+    const std::weak_ptr<std::function<void()>> self = next;
+    *next = [this, dirty, self, alive = std::weak_ptr<bool>(m_alive)] {
+        if (alive.expired() || dirty->empty())
+            return;
+        const auto [page, lifetime] = dirty->front();
+        dirty->erase(dirty->begin());
+        if (lifetime.expired()) {
+            if (const auto again = self.lock())
+                (*again)();
+            return;
+        }
+        savePage(page, [next = self.lock()](bool, bool cancelled) {
+            if (!cancelled)
+                (*next)();
+        });
+    };
+    (*next)();
+}
+
+void EditorWindow::openDialog()
+{
+    m_openChooser = std::make_unique<FileChooser>(m_window.get());
+    m_openChooser->setMode(FileChooser::Mode::OpenFiles);
+    m_openChooser->setTitle(tr("Open"));
+    const EditorPage *page = currentPage();
+    if (page && !page->document().isUntitled())
+        m_openChooser->setCurrentFolder(std::filesystem::path(page->document().filePath()).parent_path().string());
+    else if (!m_application.settings().lastFolder.empty())
+        m_openChooser->setCurrentFolder(m_application.settings().lastFolder);
+    m_openChooser->onAccepted = [this](const std::vector<std::string> &paths, const std::string &) {
+        m_application.openPaths(paths, 0, this);
+    };
+    m_openChooser->open();
+}
+
+void EditorWindow::buildMainMenu()
+{
+    m_window->setMainMenu(nullptr);
+    m_mainMenu = std::make_unique<Menu>();
+    const uint32_t ctrl = ControlModifier;
+    const uint32_t shift = ShiftModifier;
+    const uint32_t alt = AltModifier;
+    const auto onPage = [this](std::function<void(EditorPage &)> action) {
+        return [this, action] {
+            if (EditorPage *current = currentPage())
+                action(*current);
+        };
+    };
+    const auto onDocument = [this](std::function<void(Document &)> action) {
+        return [this, action] {
+            if (EditorPage *current = currentPage())
+                action(current->document());
+        };
+    };
+
+    Menu *application = m_mainMenu->addSubmenu(tr("Text Editor"));
+    application->setRole(MenuRole::Application);
+    application->addItem(tr("About Text Editor"), [this] { showAbout(); });
+    application->addSeparator();
+    const size_t settings = application->addItem(tr("Settings\xE2\x80\xA6"), [this] { showPreferences(); });
+    application->setItemKeyEquivalent(settings, ",", ctrl);
+    application->addSeparator();
+    application->addItem(tr("Hide Text Editor"), [this] { m_window->hideApplication(); });
+    application->addSeparator();
+    const size_t quit = application->addItem(tr("Quit Text Editor"), [this] { quitApplication(); });
+    application->setItemKeyEquivalent(quit, "q", ctrl);
+
+    Menu *file = m_mainMenu->addSubmenu(tr("File"));
+    const size_t newTabRow = file->addItem(tr("New Tab"), [this] { newTab(); });
+    file->setItemKeyEquivalent(newTabRow, "t", ctrl);
+    const size_t newWindow = file->addItem(tr("New Window"), [this] { m_application.newWindow(); });
+    file->setItemKeyEquivalent(newWindow, "n", ctrl);
+    file->addSeparator();
+    const size_t open = file->addItem(tr("Open\xE2\x80\xA6"), [this] { openDialog(); });
+    file->setItemKeyEquivalent(open, "o", ctrl);
+    const size_t recentRow = open + 1;
+    Menu *recent = file->addSubmenu(tr("Open Recent"));
+    recent->onAboutToShow = [this, recent] {
+        recent->clear();
+        for (const std::string &path : m_application.recentFiles().files()) {
+            recent->addItem(std::filesystem::path(path).filename().string(), [this, path] {
+                m_application.openPaths({path}, 0, this);
+            });
+        }
+        recent->addSeparator();
+        recent->addItem(tr("Clear Recent Files"), [this] { m_application.recentFiles().clear(); });
+    };
+    file->addSeparator();
+    const size_t closeTab = file->addItem(tr("Close Tab"), [this] { closeCurrentTab(); });
+    file->setItemKeyEquivalent(closeTab, "w", ctrl);
+    const size_t closeWindow = file->addItem(tr("Close Window"), [this] { requestClose(); });
+    file->setItemKeyEquivalent(closeWindow, "w", ctrl | shift);
+    const size_t save = file->addItem(tr("Save"), [this] { savePage(currentPage()); });
+    file->setItemKeyEquivalent(save, "s", ctrl);
+    const size_t saveAsRow = file->addItem(tr("Save As\xE2\x80\xA6"), [this] { saveAs(currentPage()); });
+    file->setItemKeyEquivalent(saveAsRow, "s", ctrl | shift);
+    const size_t saveAllRow = file->addItem(tr("Save All"), [this] { saveAll(); });
+    file->setItemKeyEquivalent(saveAllRow, "s", ctrl | alt);
+    const size_t revert = file->addItem(tr("Revert to Saved\xE2\x80\xA6"), onPage([](EditorPage &p) { p.revert(); }));
+    file->onAboutToShow = [this, file, recentRow, save, saveAsRow, revert] {
+        EditorPage *page = currentPage();
+        Document *document = page ? &page->document() : nullptr;
+        file->setItemEnabled(recentRow, !m_application.recentFiles().files().empty());
+        file->setItemEnabled(save, document != nullptr);
+        file->setItemEnabled(saveAsRow, document != nullptr);
+        file->setItemEnabled(revert, document && !document->isUntitled() && document->isModified());
+    };
+
+    Menu *edit = m_mainMenu->addSubmenu(tr("Edit"));
+    const size_t undo = edit->addItem(tr("Undo"), onDocument([](Document &d) { d.undo(); }));
+    edit->setItemKeyEquivalent(undo, "z", ctrl);
+    const size_t redo = edit->addItem(tr("Redo"), onDocument([](Document &d) { d.redo(); }));
+    edit->setItemKeyEquivalent(redo, "z", ctrl | shift);
+    edit->addSeparator();
+    const size_t cut = edit->addItem(tr("Cut"), onPage([](EditorPage &p) { p.editor().cut(); }));
+    edit->setItemKeyEquivalent(cut, "x", ctrl);
+    const size_t copy = edit->addItem(tr("Copy"), onPage([](EditorPage &p) { p.editor().copy(); }));
+    edit->setItemKeyEquivalent(copy, "c", ctrl);
+    const size_t paste = edit->addItem(tr("Paste"), onPage([](EditorPage &p) { p.editor().paste(); }));
+    edit->setItemKeyEquivalent(paste, "v", ctrl);
+    const size_t selectAll = edit->addItem(tr("Select All"), onDocument([](Document &d) { d.selectAll(); }));
+    edit->setItemKeyEquivalent(selectAll, "a", ctrl);
+    edit->addSeparator();
+    const size_t indent = edit->addItem(tr("Indent"), onDocument([](Document &d) { d.indentSelection(false); }));
+    edit->setItemKeyEquivalent(indent, "Tab", NoModifier);
+    const size_t unindent = edit->addItem(tr("Unindent"), onDocument([](Document &d) { d.indentSelection(true); }));
+    edit->setItemKeyEquivalent(unindent, "Tab", shift);
+    edit->addSeparator();
+    const size_t find = edit->addItem(tr("Find\xE2\x80\xA6"), onPage([](EditorPage &p) { p.showFind(false); }));
+    edit->setItemKeyEquivalent(find, "f", ctrl);
+    const size_t replace = edit->addItem(tr("Replace\xE2\x80\xA6"), onPage([](EditorPage &p) { p.showFind(true); }));
+    edit->setItemKeyEquivalent(replace, "h", ctrl);
+    const size_t findNext = edit->addItem(tr("Find Next"), onPage([](EditorPage &p) { p.findNext(false); }));
+    edit->setItemKeyEquivalent(findNext, "g", ctrl);
+    const size_t findPrevious = edit->addItem(tr("Find Previous"), onPage([](EditorPage &p) { p.findNext(true); }));
+    edit->setItemKeyEquivalent(findPrevious, "g", ctrl | shift);
+    const size_t goToLine = edit->addItem(tr("Go to Line\xE2\x80\xA6"), onPage([](EditorPage &p) { p.showGoToLine(); }));
+    edit->setItemKeyEquivalent(goToLine, "i", ctrl);
+    edit->onAboutToShow = [this, edit, undo, redo, cut, copy] {
+        EditorPage *page = currentPage();
+        Document *document = page ? &page->document() : nullptr;
+        edit->setItemEnabled(undo, document && document->canUndo());
+        edit->setItemEnabled(redo, document && document->canRedo());
+        edit->setItemEnabled(cut, document && document->hasSelection());
+        edit->setItemEnabled(copy, document && document->hasSelection());
+    };
+
+    Menu *view = m_mainMenu->addSubmenu(tr("View"));
+    EditorSettings &editorSettings = m_application.settings();
+    const auto toggle = [&editorSettings](bool EditorSettings::*member) {
+        return [&editorSettings, member] {
+            editorSettings.*member = !(editorSettings.*member);
+            editorSettings.commit();
+        };
+    };
+    const size_t wordWrap = view->addItem(tr("Word Wrap"), toggle(&EditorSettings::wordWrap));
+    view->setItemKeyEquivalent(wordWrap, "w", alt);
+    const size_t lineNumbers = view->addItem(tr("Line Numbers"), toggle(&EditorSettings::lineNumbers));
+    const size_t currentLine = view->addItem(tr("Highlight Current Line"), toggle(&EditorSettings::highlightCurrentLine));
+    const size_t whitespace = view->addItem(tr("Show Whitespace"), toggle(&EditorSettings::showWhitespace));
+    const size_t brackets = view->addItem(tr("Match Brackets"), toggle(&EditorSettings::matchBrackets));
+    view->addSeparator();
+    const size_t zoomIn = view->addItem(tr("Zoom In"), [this] { zoomBy(1); });
+    view->setItemKeyEquivalent(zoomIn, "=", ctrl);
+    const size_t zoomOut = view->addItem(tr("Zoom Out"), [this] { zoomBy(-1); });
+    view->setItemKeyEquivalent(zoomOut, "-", ctrl);
+    const size_t actualSize = view->addItem(tr("Actual Size"), [this] { zoomBy(0); });
+    view->setItemKeyEquivalent(actualSize, "0", ctrl);
+    view->addSeparator();
+    const size_t fullScreen = view->addItem(tr("Enter Full Screen"), [this] { toggleFullScreen(); });
+    view->setItemKeyEquivalent(fullScreen, "F11", NoModifier);
+    view->onAboutToShow = [this, view, wordWrap, lineNumbers, currentLine, whitespace, brackets, actualSize,
+                           fullScreen] {
+        const EditorSettings &settings = m_application.settings();
+        view->setItemChecked(wordWrap, settings.wordWrap);
+        view->setItemChecked(lineNumbers, settings.lineNumbers);
+        view->setItemChecked(currentLine, settings.highlightCurrentLine);
+        view->setItemChecked(whitespace, settings.showWhitespace);
+        view->setItemChecked(brackets, settings.matchBrackets);
+        view->setItemEnabled(actualSize, m_zoom != 1);
+        view->setItemText(fullScreen, isFullScreen() ? tr("Exit Full Screen") : tr("Enter Full Screen"));
+    };
+
+    Menu *windowMenu = m_mainMenu->addSubmenu(tr("Window"));
+    windowMenu->setRole(MenuRole::Windows);
+    windowMenu->addItem(tr("Minimize"), [this] { m_window->minimize(); });
+    windowMenu->addItem(tr("Zoom"), [this] { m_window->setMaximized(!m_window->states().maximized); });
+    windowMenu->addSeparator();
+    const size_t previousTab = windowMenu->addItem(tr("Show Previous Tab"), [this] { cycleTab(-1); });
+    windowMenu->setItemKeyEquivalent(previousTab, "Tab", ctrl | shift);
+    const size_t nextTab = windowMenu->addItem(tr("Show Next Tab"), [this] { cycleTab(1); });
+    windowMenu->setItemKeyEquivalent(nextTab, "Tab", ctrl);
+    windowMenu->onAboutToShow = [this, windowMenu, previousTab, nextTab] {
+        const int count = int(m_pages.size());
+        windowMenu->setItemEnabled(previousTab, count > 1);
+        windowMenu->setItemEnabled(nextTab, count > 1);
+    };
+
+    m_window->setMainMenu(m_mainMenu.get());
+}
+
+void EditorWindow::showPreferences()
+{
+    if (!m_preferences)
+        m_preferences = std::make_unique<PreferencesDialog>(m_window.get(), m_application);
+    m_preferences->show();
+}
+
+void EditorWindow::showAbout()
+{
+    if (!m_about) {
+        m_about = std::make_unique<AboutDialog>(m_window.get());
+        m_about->setName(tr("Text Editor"));
+        m_about->setDescription(tr("A simple editor for plain text"));
+        m_about->setIconSource("accessories-text-editor");
+    }
+    m_about->show();
+}
+
+void EditorWindow::showNotification(const std::string &text, int milliseconds)
+{
+    if (!m_toast)
+        m_toast = std::make_unique<Toast>(m_window.get());
+    m_toast->show(text, std::chrono::milliseconds(milliseconds));
+}
+
+void EditorWindow::openTabMenu(int index, PointF position)
+{
+    if (index < 0 || index >= int(m_pages.size()))
+        return;
+    m_tabMenuIndex = index;
+    m_tabMenu = std::make_unique<Menu>();
+    const std::string path = m_pages[size_t(index)]->document().filePath();
+    if (!path.empty()) {
+        EditorApplication &application = m_application;
+        m_tabMenu->addItem(tr("Copy Path"), [&application, path] { application.copyText(path); });
+        m_tabMenu->addItem(tr("Show in Folder"), [&application, path] { application.showInFileManager(path); });
+        m_tabMenu->addSeparator();
+    }
+    m_tabMenu->addItem(tr("Close Tab"), [this] { closeTab(m_tabMenuIndex); }, "Ctrl+W");
+    m_tabMenu->popup(m_window.get(), position);
+}
+
+// A tab pulled off the bar: a window of its own under the pointer, carried
+// by the drag until it is dropped on a tab bar or let go.
+void EditorWindow::detachTab(int index, PointF position)
+{
+    if (index < 0 || index >= int(m_pages.size()) || m_pages.size() < 2) {
+        m_header->tabBar->cancelDetach();
+        return;
+    }
+    std::unique_ptr<EditorPage> page = takePage(index);
+    Options options;
+    options.detachedPage = std::move(page);
+    options.size = m_window->size();
+    options.zoom = m_zoom;
+    options.restoresSize = false;
+    EditorWindow *window = m_application.newWindow(std::move(options));
+    DragSource source;
+    source.mimeTypes = {tabMimeType};
+    source.data = [](const std::string &) { return std::string(); };
+    source.actions = MoveAction;
+    source.attachedWindow = &window->window();
+    source.attachedOffset = {std::min(position.x, window->window().size().width - 1), headerHeight / 2};
+    source.context = window;
+    source.onFinished = [this, window, index, alive = std::weak_ptr<bool>(m_alive)](DropAction action) {
+        if (alive.expired())
+            return;
+        const std::vector<EditorWindow *> windows = m_application.windows();
+        if (std::find(windows.begin(), windows.end(), window) == windows.end())
+            return;
+        // Let go on nothing: the tab goes back where it was.
+        if (action == NoAction && window->tabCount() == 1)
+            insertTab(window->takeDetachedPage(), index);
+        if (window->tabCount() == 0) {
+            window->m_closeConfirmed = true;
+            window->finishClose();
+        } else {
+            window->window().activate();
+        }
+    };
+    if (!m_header->tabBar->startDrag(std::move(source)))
+        window->window().activate();
+}
+
+std::unique_ptr<EditorPage> EditorWindow::takeDetachedPage()
+{
+    std::unique_ptr<EditorPage> page = takePage(0);
+    if (m_pages.empty())
+        m_window->hide();
+    return page;
+}
+
+bool EditorWindow::isFullScreen() const
+{
+    return m_window->states().fullScreen;
+}
+
+void EditorWindow::toggleFullScreen()
+{
+    m_window->setFullScreen(!isFullScreen());
+}
+
+void EditorWindow::applySettings()
+{
+    for (EditorPage *page : m_pages)
+        page->applySettings();
+}
+
+void EditorWindow::addShortcuts()
+{
+    Window &window = *m_window;
+    const auto page = [this](std::function<void(EditorPage &)> action) {
+        return [this, action] {
+            if (EditorPage *current = currentPage())
+                action(*current);
+        };
+    };
+    const uint32_t ctrl = ControlModifier;
+    const uint32_t shift = ShiftModifier;
+    const uint32_t alt = AltModifier;
+    window.addShortcut(ctrl, key::letter('t'), [this] { newTab(); });
+    window.addShortcut(ctrl, key::letter('n'), [this] { m_application.newWindow(); });
+    window.addShortcut(ctrl, key::letter('o'), [this] { openDialog(); });
+    window.addShortcut(ctrl, key::letter('s'), [this] { savePage(currentPage()); });
+    window.addShortcut(ctrl | shift, key::letter('s'), [this] { saveAs(currentPage()); });
+    window.addShortcut(ctrl | alt, key::letter('s'), [this] { saveAll(); });
+    window.addShortcut(ctrl, key::letter('w'), [this] { closeCurrentTab(); });
+    window.addShortcut(ctrl | shift, key::letter('w'), [this] { requestClose(); });
+    window.addShortcut(ctrl, key::letter('q'), [this] { quitApplication(); });
+    window.addShortcut(ctrl, key::PageDown, [this] { cycleTab(1); });
+    window.addShortcut(ctrl, key::Tab, [this] { cycleTab(1); });
+    window.addShortcut(ctrl, key::PageUp, [this] { cycleTab(-1); });
+    window.addShortcut(ctrl | shift, key::Tab, [this] { cycleTab(-1); });
+    for (int i = 0; i < 9; ++i) {
+        window.addShortcut(alt, uint32_t('1' + i), [this, i] { selectTab(i == 8 ? int(m_pages.size()) - 1 : i); });
+    }
+    window.addShortcut(ctrl, key::letter('f'), page([](EditorPage &p) { p.showFind(false); }));
+    window.addShortcut(ctrl, key::letter('h'), page([](EditorPage &p) { p.showFind(true); }));
+    const uint32_t f3 = key::F1 + 2;
+    const uint32_t f11 = key::F1 + 10;
+    window.addShortcut(NoModifier, f3, page([](EditorPage &p) { p.findNext(false); }));
+    window.addShortcut(ctrl, key::letter('g'), page([](EditorPage &p) { p.findNext(false); }));
+    window.addShortcut(shift, f3, page([](EditorPage &p) { p.findNext(true); }));
+    window.addShortcut(ctrl | shift, key::letter('g'), page([](EditorPage &p) { p.findNext(true); }));
+    window.addShortcut(ctrl, key::letter('i'), page([](EditorPage &p) { p.showGoToLine(); }));
+    window.addShortcut(ctrl, key::letter('l'), page([](EditorPage &p) { p.showGoToLine(); }));
+    // Ctrl+=, Ctrl++ (shifted on most layouts, or the keypad's) and Ctrl+-.
+    window.addShortcut(ctrl, '=', [this] { zoomBy(1); });
+    window.addShortcut(ctrl, '+', [this] { zoomBy(1); });
+    window.addShortcut(ctrl | shift, '+', [this] { zoomBy(1); });
+    window.addShortcut(ctrl, 0xffab, [this] { zoomBy(1); });
+    window.addShortcut(ctrl, '-', [this] { zoomBy(-1); });
+    window.addShortcut(ctrl, 0xffad, [this] { zoomBy(-1); });
+    window.addShortcut(ctrl, '0', [this] { zoomBy(0); });
+    window.addShortcut(alt, key::letter('w'), [this] {
+        EditorSettings &settings = m_application.settings();
+        settings.wordWrap = !settings.wordWrap;
+        settings.commit();
+    });
+    window.addShortcut(NoModifier, f11, [this] { toggleFullScreen(); });
+    window.addShortcut(ctrl, ',', [this] { showPreferences(); });
+}

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Calendar Reminders
+Exec=onyx-calendar-reminders
+TryExec=onyx-calendar-reminders
+NoDisplay=true
+OnlyShowIn=Onyx;

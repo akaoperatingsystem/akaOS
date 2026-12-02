@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Onyx (Wayland)
+Comment=Onyx desktop session
+Exec=/usr/bin/onyx-wayland-session
+TryExec=/usr/bin/onyx-compositor
+Type=Application
+DesktopNames=Onyx;
+X-GDM-SessionRegisters=true

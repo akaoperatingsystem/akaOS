@@ -131,7 +131,7 @@ perform_authenticated_session:
             (void)mkdir("/run/user/0", 0700);
 
             if (strcmp(env_buf, "onyx") == 0) {
-                char session_path[] = "/usr/bin/cutefish-session";
+                char session_path[] = "/usr/bin/onyx-session";
                 if (access(session_path, X_OK) != 0) {
                     puts("login: Onyx desktop is not installed");
                     return 1;
@@ -141,7 +141,7 @@ perform_authenticated_session:
                 (void)setenv("XDG_CURRENT_DESKTOP", "Onyx", 1);
                 (void)setenv("XDG_SESSION_DESKTOP", "onyx", 1);
                 (void)setenv("QT_QPA_PLATFORM", "wayland", 1);
-                (void)setenv("QT_QPA_PLATFORMTHEME", "cutefish", 1);
+                (void)setenv("QT_QPA_PLATFORMTHEME", "onyx", 1);
                 (void)setenv("QT_PLUGIN_PATH", "/usr/local/plugins", 1);
                 (void)setenv("GSETTINGS_BACKEND", "keyfile", 1);
                 puts("login: starting Onyx desktop");
@@ -170,14 +170,6 @@ perform_authenticated_session:
                     return 1;
                 }
                 (void)usleep(500000);
-            }
-
-            /* Start the helloDesktop session only when Onyx was not selected. */
-            else if (access("/bin/hellodesktop-session", X_OK) == 0) {
-                char session_path[] = "/bin/hellodesktop-session";
-                char *session_args[] = {session_path, NULL};
-                (void)spawn(session_path, session_args);
-                (void)usleep(200000);
             } else if (access("/bin/lumen", X_OK) == 0) {
                 /* Start native Lumen hardware display compositor */
                 char lm_path[] = "/bin/lumen";

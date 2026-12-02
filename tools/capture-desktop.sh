@@ -152,4 +152,4 @@ if os.path.exists(window_ppm):
     print("saved", window_png)
 EOF
 
-echo "[PASS] helloDesktop session screenshot captured"
+echo "[PASS] X11 desktop session screenshot captured"

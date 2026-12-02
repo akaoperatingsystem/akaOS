@@ -1,8 +1,8 @@
 NAME="akaOS"
-PRETTY_NAME="akaOS 0.9.28 (XSCore 0.8.28)"
+PRETTY_NAME="akaOS 0.9.29 (XSCore 0.8.29)"
 ID=akaos
-VERSION_ID="0.9.28"
-BUILD_ID="0.9.28"
+VERSION_ID="0.9.29"
+BUILD_ID="0.9.29"
 ANSI_COLOR="0;34"
 HOME_URL="https://github.com/akaoperatingsystem/akaOS"
 SUPPORT_URL="https://github.com/akaoperatingsystem/akaOS/issues"

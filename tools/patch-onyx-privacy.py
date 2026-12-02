@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply the deterministic Onyx privacy patch to the pinned Cutefish sources.
+"""Apply the deterministic Onyx privacy patch to the pinned Onyx sources.
 
 The source checkouts are never fetched or reset here.  A first run requires the
 pinned Git revisions and pristine tracked files, validates every edit in memory,
@@ -31,10 +31,10 @@ PRISTINE_MANIFEST = Path(__file__).resolve().parents[1] / "config" / "onyx-prist
 EXPECTED_REVISIONS = {
     "calculator": "c99dbc2c401d530c2a18e5b5d03084a1ebde5ebe",
     "calendar": "3b04d05111bab3780defeb7a93c9ac887297c5d9",
-    "cutefish-compositor": "ee710a6b869997a06b7cb25917285fdf551bb187",
-    "cutefish-core": "a4c62455ff628dda79d6650bae7be2eddce05099",
-    "cutefish-framework": "14c7d5788a48930bf980d84164bdf9721f379e33",
-    "cutefish-toolkit": "111537ff7c6a92f41dcd96ca60f53cacc83b770c",
+    "onyx-compositor": "ee710a6b869997a06b7cb25917285fdf551bb187",
+    "onyx-core": "a4c62455ff628dda79d6650bae7be2eddce05099",
+    "onyx-framework": "14c7d5788a48930bf980d84164bdf9721f379e33",
+    "onyx-toolkit": "111537ff7c6a92f41dcd96ca60f53cacc83b770c",
     "icons": "79e92537a2c67d7023db9fd9395b36f09de18218",
     "preview": "9b51e945760f3c7b1dcdf4879f94e2598dd50e81",
     "settings": "ea2b36b596c75c3b9eebbdab1d6f2a166b8d5dbb",
@@ -45,7 +45,7 @@ EXPECTED_REVISIONS = {
 }
 
 FORBIDDEN_REPOSITORIES = {
-    "cutefish-computer-use",
+    "onyx-computer-use",
     "computer-use",
     "telemetry",
     "analytics",
@@ -130,36 +130,36 @@ def apply_operations(text: str, operations: Iterable[Operation], label: str) -> 
 
 
 # ---------------------------------------------------------------------------
-# cutefish-compositor: remove the computer-control stack and its shell UI.
+# onyx-compositor: remove the computer-control stack and its shell UI.
 # ---------------------------------------------------------------------------
 
-COMPOSITOR = "cutefish-compositor/"
-R(COMPOSITOR + "CMakeLists.txt", '    DESCRIPTION "Cutefish Wayland compositor and window manager"',
+COMPOSITOR = "onyx-compositor/"
+R(COMPOSITOR + "CMakeLists.txt", '    DESCRIPTION "Onyx Wayland compositor and window manager"',
   '    DESCRIPTION "Onyx Wayland compositor and window manager"')
 E(COMPOSITOR + "CMakeLists.txt",
-  "cutefish_wayland_protocol(cutefish-computer-control-v1\n"
-  "    ${CUTEFISH_PRIVATE_PROTOCOL_DIR}/cutefish-computer-control-v1.xml)\n")
+  "onyx_wayland_protocol(onyx-computer-control-v1\n"
+  "    ${ONYX_PRIVATE_PROTOCOL_DIR}/onyx-computer-control-v1.xml)\n")
 R(COMPOSITOR + "CMakeLists.txt",
-  "    ${linux-drm-syncobj-v1_SOURCES} ${cutefish-shell-v1_SOURCES}\n"
-  "    ${cutefish-computer-control-v1_SOURCES})",
-  "    ${linux-drm-syncobj-v1_SOURCES} ${cutefish-shell-v1_SOURCES})")
-C(COMPOSITOR + "CMakeLists.txt", "add_library(cutefish-computer-control STATIC",
-  "add_library(cutefish-accelerators STATIC")
+  "    ${linux-drm-syncobj-v1_SOURCES} ${onyx-shell-v1_SOURCES}\n"
+  "    ${onyx-computer-control-v1_SOURCES})",
+  "    ${linux-drm-syncobj-v1_SOURCES} ${onyx-shell-v1_SOURCES})")
+C(COMPOSITOR + "CMakeLists.txt", "add_library(onyx-computer-control STATIC",
+  "add_library(onyx-accelerators STATIC")
 E(COMPOSITOR + "CMakeLists.txt",
-  "    src/wayland/protocols/cutefish_computer_control.cpp\n"
-  "    src/wayland/protocols/cutefish_computer_control.h\n")
+  "    src/wayland/protocols/onyx_computer_control.cpp\n"
+  "    src/wayland/protocols/onyx_computer_control.h\n")
 R(COMPOSITOR + "CMakeLists.txt",
-  "           cutefish-input cutefish-input-method-settings cutefish-computer-control\n",
-  "           cutefish-input cutefish-input-method-settings\n")
+  "           onyx-input onyx-input-method-settings onyx-computer-control\n",
+  "           onyx-input onyx-input-method-settings\n")
 E(COMPOSITOR + "CMakeLists.txt",
   "    src/core/computer_control_environment.cpp\n"
   "    src/core/computer_control_environment.h\n")
-R(COMPOSITOR + "CMakeLists.txt", '"PAM service file for Cutefish lock-screen authentication"',
+R(COMPOSITOR + "CMakeLists.txt", '"PAM service file for Onyx lock-screen authentication"',
   '"PAM service file for Onyx lock-screen authentication"')
-R(COMPOSITOR + "CMakeLists.txt", '"PAM service file for Cutefish fingerprint unlock"',
+R(COMPOSITOR + "CMakeLists.txt", '"PAM service file for Onyx fingerprint unlock"',
   '"PAM service file for Onyx fingerprint unlock"')
 
-R(COMPOSITOR + "src/core/compositor_options.cpp", '    parser.setApplicationDescription("Cutefish Wayland compositor");',
+R(COMPOSITOR + "src/core/compositor_options.cpp", '    parser.setApplicationDescription("Onyx Wayland compositor");',
   '    parser.setApplicationDescription("Onyx Wayland compositor");')
 E(COMPOSITOR + "src/core/compositor_options.cpp",
   '    parser.addOption({"computer-control-client",\n'
@@ -187,11 +187,11 @@ R(COMPOSITOR + "src/core/compositor_shell.cpp",
 C(COMPOSITOR + "src/core/compositor_shell.cpp", "    if (m_computerControl) {\n",
   "    bar->setAppMenus(")
 E(COMPOSITOR + "src/core/compositor_shell.cpp",
-  '            withExecutables({"/usr/bin/cutefish-computer-use"}, m_options.computerControlClients),\n')
+  '            withExecutables({"/usr/bin/onyx-computer-use"}, m_options.computerControlClients),\n')
 E(COMPOSITOR + "src/core/compositor_shell.cpp", "    dependencies.computerControl = m_computerControl.get();\n")
 R(COMPOSITOR + "src/core/compositor_shell.cpp",
   "    m_xwayland.reset();\n",
-  "#ifdef CUTEFISH_ENABLE_XWAYLAND\n    m_xwayland.reset();\n#endif\n")
+  "#ifdef ONYX_ENABLE_XWAYLAND\n    m_xwayland.reset();\n#endif\n")
 R(COMPOSITOR + "src/core/compositor_shell.cpp",
   "    if (!m_backend->initRenderer() || !m_backend->refreshDevices())\n"
   "        return false;\n",
@@ -223,16 +223,16 @@ C(COMPOSITOR + "src/core/compositor_shell.h",
   "    compositor::Output m_outputModel;")
 R(COMPOSITOR + "src/core/compositor_shell.h",
   "namespace xwayland {\nclass XwaylandServer;\n}\n",
-  "#ifdef CUTEFISH_ENABLE_XWAYLAND\nnamespace xwayland {\nclass XwaylandServer;\n}\n#endif\n")
+  "#ifdef ONYX_ENABLE_XWAYLAND\nnamespace xwayland {\nclass XwaylandServer;\n}\n#endif\n")
 R(COMPOSITOR + "src/core/compositor_shell.h",
   "    std::unique_ptr<xwayland::XwaylandServer> m_xwayland;\n",
-  "#ifdef CUTEFISH_ENABLE_XWAYLAND\n    std::unique_ptr<xwayland::XwaylandServer> m_xwayland;\n#endif\n")
+  "#ifdef ONYX_ENABLE_XWAYLAND\n    std::unique_ptr<xwayland::XwaylandServer> m_xwayland;\n#endif\n")
 E(COMPOSITOR + "src/core/compositor_shell.h",
   "    base::Subscription m_computerControlDrawn;\n"
   "    base::Subscription m_menuBarAgentControl;\n")
 
 E(COMPOSITOR + "src/wayland/protocol_globals.cpp", '#include "computer_control/controller.h"\n')
-E(COMPOSITOR + "src/wayland/protocol_globals.cpp", '#include "wayland/protocols/cutefish_computer_control.h"\n')
+E(COMPOSITOR + "src/wayland/protocol_globals.cpp", '#include "wayland/protocols/onyx_computer_control.h"\n')
 R(COMPOSITOR + "src/wayland/protocol_globals.cpp",
   "            && registerCapture() && registerComputerControl() && registerWindowPlacement()\n",
   "            && registerCapture() && registerWindowPlacement()\n")
@@ -317,13 +317,13 @@ R(COMPOSITOR + "src/session/window_debug_service.cpp",
   "    // Logical coordinates, whatever the scale.\n")
 
 E(COMPOSITOR + "tests/CMakeLists.txt",
-  "cutefish_add_test(computer_control_test cutefish-computer-control)\n"
-  "cutefish_add_test(remembered_apps_test cutefish-computer-control)\n")
+  "onyx_add_test(computer_control_test onyx-computer-control)\n"
+  "onyx_add_test(remembered_apps_test onyx-computer-control)\n")
 R(COMPOSITOR + "tests/CMakeLists.txt",
-  "cutefish_add_test(shell_test cutefish-shell cutefish-computer-control cutefish-session\n"
-  "    cutefish-wayland-input)\n"
+  "onyx_add_test(shell_test onyx-shell onyx-computer-control onyx-session\n"
+  "    onyx-wayland-input)\n"
   "target_sources(shell_test PRIVATE ${PROJECT_SOURCE_DIR}/src/core/computer_control_environment.cpp)\n",
-  "cutefish_add_test(shell_test cutefish-shell cutefish-session cutefish-wayland-input)\n")
+  "onyx_add_test(shell_test onyx-shell onyx-session onyx-wayland-input)\n")
 R(COMPOSITOR + "tests/CMakeLists.txt",
   'target_compile_definitions(window_visual_toolkit_test PRIVATE\n'
   '    TOOLKIT_RESIZE_CLIENT="$<TARGET_FILE:toolkit-resize-client>"\n'
@@ -357,7 +357,7 @@ C(COMPOSITOR + "tests/window_visual_toolkit_test.cpp", "TEST(WindowVisualToolkit
   "TEST(WindowVisualToolkit, ToolkitInteractiveResize)")
 
 for path in (
-    "protocols/cutefish-computer-control-v1.xml",
+    "protocols/onyx-computer-control-v1.xml",
     "src/computer_control/controller.cpp",
     "src/computer_control/controller.h",
     "src/computer_control/permission_consent.cpp",
@@ -366,8 +366,8 @@ for path in (
     "src/computer_control/remembered_apps.h",
     "src/core/computer_control_environment.cpp",
     "src/core/computer_control_environment.h",
-    "src/wayland/protocols/cutefish_computer_control.cpp",
-    "src/wayland/protocols/cutefish_computer_control.h",
+    "src/wayland/protocols/onyx_computer_control.cpp",
+    "src/wayland/protocols/onyx_computer_control.h",
     "tests/computer_control_test.cpp",
     "tests/remembered_apps_test.cpp",
     "tests/visuals/electron_client.js",
@@ -376,26 +376,26 @@ for path in (
 
 # User-visible compositor identity.  Executable, D-Bus, protocol, theme and
 # installation names deliberately remain compatible with the rest of the stack.
-R(COMPOSITOR + "src/compositor/output.h", '    std::string name = "Cutefish-1";', '    std::string name = "Onyx-1";')
-R(COMPOSITOR + "src/backend/headless/headless_backend.cpp", '    primary->name = "Cutefish-1";', '    primary->name = "Onyx-1";')
-R(COMPOSITOR + "src/backend/headless/headless_backend.cpp", '        model->name = "Cutefish-" + std::to_string(index + 1);',
+R(COMPOSITOR + "src/compositor/output.h", '    std::string name = "Onyx-1";', '    std::string name = "Onyx-1";')
+R(COMPOSITOR + "src/backend/headless/headless_backend.cpp", '    primary->name = "Onyx-1";', '    primary->name = "Onyx-1";')
+R(COMPOSITOR + "src/backend/headless/headless_backend.cpp", '        model->name = "Onyx-" + std::to_string(index + 1);',
   '        model->name = "Onyx-" + std::to_string(index + 1);')
-R(COMPOSITOR + "src/xwayland/xwm.cpp", '        const char name[] = "Cutefish";', '        const char name[] = "Onyx";')
-R(COMPOSITOR + "src/shell/notification/notification_server.cpp", '("Cutefish", "CutefishOS", "1.0", "1.2")',
+R(COMPOSITOR + "src/xwayland/xwm.cpp", '        const char name[] = "Onyx";', '        const char name[] = "Onyx";')
+R(COMPOSITOR + "src/shell/notification/notification_server.cpp", '("Onyx", "Onyx", "1.0", "1.2")',
   '("Onyx", "Onyx", "1.0", "1.2")')
-R(COMPOSITOR + "src/shell/menubar/device_usage.cpp", 'PW_KEY_APP_NAME, "Cutefish Privacy"', 'PW_KEY_APP_NAME, "Onyx Privacy"')
-R(COMPOSITOR + "src/session/power_button.cpp", 'std::string("handle-power-key"), std::string("Cutefish")',
+R(COMPOSITOR + "src/shell/menubar/device_usage.cpp", 'PW_KEY_APP_NAME, "Onyx Privacy"', 'PW_KEY_APP_NAME, "Onyx Privacy"')
+R(COMPOSITOR + "src/session/power_button.cpp", 'std::string("handle-power-key"), std::string("Onyx")',
   'std::string("handle-power-key"), std::string("Onyx")')
-R(COMPOSITOR + "src/session/sleep_lock.cpp", 'std::string("sleep"), std::string("Cutefish")',
+R(COMPOSITOR + "src/session/sleep_lock.cpp", 'std::string("sleep"), std::string("Onyx")',
   'std::string("sleep"), std::string("Onyx")')
-R(COMPOSITOR + "data/cutefish-screenshot.desktop", "OnlyShowIn=Cutefish;", "OnlyShowIn=Onyx;")
+R(COMPOSITOR + "data/onyx-screenshot.desktop", "OnlyShowIn=Onyx;", "OnlyShowIn=Onyx;")
 
 # ---------------------------------------------------------------------------
-# cutefish-core: crash journal/dialogs, automatic update checks, session output.
+# onyx-core: crash journal/dialogs, automatic update checks, session output.
 # ---------------------------------------------------------------------------
 
-CORE = "cutefish-core/"
-E(CORE + "cutefish-services/CMakeLists.txt",
+CORE = "onyx-core/"
+E(CORE + "onyx-services/CMakeLists.txt",
   "    crash/coredump.cpp\n"
   "    crash/coredump.h\n"
   "    crash/coredumpjournal.cpp\n"
@@ -404,14 +404,14 @@ E(CORE + "cutefish-services/CMakeLists.txt",
   "    crash/crashdialog.h\n"
   "    crash/crashmanager.cpp\n"
   "    crash/crashmanager.h\n")
-E(CORE + "cutefish-services/application.cpp", '#include "crash/crashmanager.h"\n')
-R(CORE + "cutefish-services/application.cpp",
+E(CORE + "onyx-services/application.cpp", '#include "crash/crashmanager.h"\n')
+R(CORE + "onyx-services/application.cpp",
   "    // The crash dialogs and permission prompts in this process follow too.\n",
   "    // The permission prompts in this process follow too.\n")
-E(CORE + "cutefish-services/application.cpp",
+E(CORE + "onyx-services/application.cpp",
   "    m_crashManager = std::make_unique<CrashManager>([this] { return m_themeManager->systemFixedFont(); });\n")
-E(CORE + "cutefish-services/application.h", "class CrashManager;\n")
-E(CORE + "cutefish-services/application.h", "    std::unique_ptr<CrashManager> m_crashManager;\n")
+E(CORE + "onyx-services/application.h", "class CrashManager;\n")
+E(CORE + "onyx-services/application.h", "    std::unique_ptr<CrashManager> m_crashManager;\n")
 for path in (
     "crash/coredump.cpp",
     "crash/coredump.h",
@@ -424,16 +424,16 @@ for path in (
     "tests/crash_dialog_test.cpp",
     "tests/coredump_test.cpp",
 ):
-    D(CORE + "cutefish-services/" + path)
-C(CORE + "cutefish-services/tests/CMakeLists.txt", "add_executable(crash-dialog-test")
+    D(CORE + "onyx-services/" + path)
+C(CORE + "onyx-services/tests/CMakeLists.txt", "add_executable(crash-dialog-test")
 
 # The generic permission service keeps screen sharing, but no longer exposes a
 # computer-control consent kind or remembered-app checkbox.
-E(CORE + "cutefish-services/permissions/permissionprompt.cpp", '#include "ui/check_box.h"\n')
-C(CORE + "cutefish-services/permissions/permissionprompt.cpp",
+E(CORE + "onyx-services/permissions/permissionprompt.cpp", '#include "ui/check_box.h"\n')
+C(CORE + "onyx-services/permissions/permissionprompt.cpp",
   "// A check box that tells how far its box sits inside it.", "// The window's view:")
-E(CORE + "cutefish-services/permissions/permissionprompt.cpp", '        {"computer-control", "computer"},\n')
-R(CORE + "cutefish-services/permissions/permissionprompt.cpp",
+E(CORE + "onyx-services/permissions/permissionprompt.cpp", '        {"computer-control", "computer"},\n')
+R(CORE + "onyx-services/permissions/permissionprompt.cpp",
   '    if (kind == "screen-recording")\n'
   "        m_ownedContent = std::make_unique<ScreenRecordingContent>(m_application, options);\n"
   "    else\n"
@@ -459,55 +459,55 @@ R(CORE + "tests/permissions/permission_prompt_test.cpp", 'prompt(*caller, "t", "
 
 # Keep PackageKit's user-driven check/update/cancel API.  Only the periodic
 # timer, due-check bookkeeping and unsolicited update notification are removed.
-E(CORE + "cutefish-services/softwareupdate/softwareupdate.cpp", "#include <chrono>\n#include <ctime>\n")
-E(CORE + "cutefish-services/softwareupdate/softwareupdate.cpp",
+E(CORE + "onyx-services/softwareupdate/softwareupdate.cpp", "#include <chrono>\n#include <ctime>\n")
+E(CORE + "onyx-services/softwareupdate/softwareupdate.cpp",
   'static constexpr const char *kLastCheckKey = "SoftwareUpdate/LastCheck";\n')
-E(CORE + "cutefish-services/softwareupdate/softwareupdate.cpp",
+E(CORE + "onyx-services/softwareupdate/softwareupdate.cpp",
   "static constexpr int64_t kCheckAge = 24 * 60 * 60;\n"
   "// The first check waits for the session to settle.\n"
   "static constexpr std::chrono::minutes kFirstCheckDelay(2);\n"
   "static constexpr std::chrono::hours kCheckInterval(1);\n")
-E(CORE + "cutefish-services/softwareupdate/softwareupdate.cpp", "    , m_updatesNotification(session)\n")
-E(CORE + "cutefish-services/softwareupdate/softwareupdate.cpp", "    setupNotification(m_updatesNotification);\n")
-C(CORE + "cutefish-services/softwareupdate/softwareupdate.cpp", "    m_timer.setSingleShot(true);",
+E(CORE + "onyx-services/softwareupdate/softwareupdate.cpp", "    , m_updatesNotification(session)\n")
+E(CORE + "onyx-services/softwareupdate/softwareupdate.cpp", "    setupNotification(m_updatesNotification);\n")
+C(CORE + "onyx-services/softwareupdate/softwareupdate.cpp", "    m_timer.setSingleShot(true);",
   "}\n\nSoftwareUpdate::~SoftwareUpdate()")
-E(CORE + "cutefish-services/softwareupdate/softwareupdate.cpp", "        m_backgroundCheck = false;\n")
-C(CORE + "cutefish-services/softwareupdate/softwareupdate.cpp", "void SoftwareUpdate::checkIfDue()",
+E(CORE + "onyx-services/softwareupdate/softwareupdate.cpp", "        m_backgroundCheck = false;\n")
+C(CORE + "onyx-services/softwareupdate/softwareupdate.cpp", "void SoftwareUpdate::checkIfDue()",
   "// PackageKit can be installed while the session runs")
-R(CORE + "cutefish-services/softwareupdate/softwareupdate.cpp",
+R(CORE + "onyx-services/softwareupdate/softwareupdate.cpp",
   "            if (!m_timer.isActive())\n"
   "                m_timer.start(kCheckInterval);\n",
   "")
-E(CORE + "cutefish-services/softwareupdate/softwareupdate.cpp",
+E(CORE + "onyx-services/softwareupdate/softwareupdate.cpp",
   "    m_subscriptions.push_back(m_updates->checkFinished.connect([this](bool success) { checkFinished(success); }));\n")
-E(CORE + "cutefish-services/softwareupdate/softwareupdate.cpp", "    m_timer.start(kFirstCheckDelay);\n")
-C(CORE + "cutefish-services/softwareupdate/softwareupdate.cpp", "void SoftwareUpdate::checkFinished(",
+E(CORE + "onyx-services/softwareupdate/softwareupdate.cpp", "    m_timer.start(kFirstCheckDelay);\n")
+C(CORE + "onyx-services/softwareupdate/softwareupdate.cpp", "void SoftwareUpdate::checkFinished(",
   "void SoftwareUpdate::installed()")
-C(CORE + "cutefish-services/softwareupdate/softwareupdate.cpp", "void SoftwareUpdate::notifyUpdates()",
+C(CORE + "onyx-services/softwareupdate/softwareupdate.cpp", "void SoftwareUpdate::notifyUpdates()",
   "void SoftwareUpdate::setupNotification(")
-R(CORE + "cutefish-services/softwareupdate/softwareupdate.h", '#include "base/timer.h"\n', "")
-R(CORE + "cutefish-services/softwareupdate/softwareupdate.h",
+R(CORE + "onyx-services/softwareupdate/softwareupdate.h", '#include "base/timer.h"\n', "")
+R(CORE + "onyx-services/softwareupdate/softwareupdate.h",
   "// System updates through PackageKit, installed while the session runs:\n"
   "// checked once a day and announced when there are some, installed from\n"
   "// Settings, which reads and drives them through\n"
-  "// org.cutefish.Services.SoftwareUpdate. After an install it suggests a\n"
+  "// org.onyx.Services.SoftwareUpdate. After an install it suggests a\n"
   "// restart until the next boot. Without PackageKit it does nothing.\n",
   "// System updates through PackageKit, checked and installed only when the\n"
-  "// user asks through Settings and org.cutefish.Services.SoftwareUpdate.\n"
+  "// user asks through Settings and org.onyx.Services.SoftwareUpdate.\n"
   "// After an install it suggests a restart until the next boot. Without\n"
   "// PackageKit it does nothing.\n")
-R(CORE + "cutefish-services/softwareupdate/softwareupdate.h",
+R(CORE + "onyx-services/softwareupdate/softwareupdate.h",
   "    // PackageKit on `system`; the object, the notifications and the restart\n"
   "    // on `session`. `settings` keeps the time of the last check and the boot\n"
   "    // that installed updates.\n",
   "    // PackageKit on `system`; the object, the notification and the restart\n"
   "    // on `session`. `settings` keeps the boot that installed updates.\n")
-C(CORE + "cutefish-services/softwareupdate/softwareupdate.h", "    // Checks in the background once a day", "    // Opens Settings")
-E(CORE + "cutefish-services/softwareupdate/softwareupdate.h", "    void checkFinished(bool success);\n")
-E(CORE + "cutefish-services/softwareupdate/softwareupdate.h", "    void notifyUpdates();\n")
-E(CORE + "cutefish-services/softwareupdate/softwareupdate.h", "    Notification m_updatesNotification;\n")
-E(CORE + "cutefish-services/softwareupdate/softwareupdate.h",
-  "    cutefish::base::Timer m_timer;\n"
+C(CORE + "onyx-services/softwareupdate/softwareupdate.h", "    // Checks in the background once a day", "    // Opens Settings")
+E(CORE + "onyx-services/softwareupdate/softwareupdate.h", "    void checkFinished(bool success);\n")
+E(CORE + "onyx-services/softwareupdate/softwareupdate.h", "    void notifyUpdates();\n")
+E(CORE + "onyx-services/softwareupdate/softwareupdate.h", "    Notification m_updatesNotification;\n")
+E(CORE + "onyx-services/softwareupdate/softwareupdate.h",
+  "    onyx::base::Timer m_timer;\n"
   "    bool m_backgroundCheck = false;\n")
 C(CORE + "tests/softwareupdate/softwareupdate_test.cpp", "TEST_F(SoftwareUpdateTest, ADueCheckAnnouncesTheUpdates)",
   "TEST_F(SoftwareUpdateTest, AnInstallSuggestsARestart)")
@@ -521,9 +521,9 @@ E(CORE + "session/CMakeLists.txt", "        PkgConfig::Systemd\n")
 E(CORE + "session/CMakeLists.txt",
   "install(FILES document-portal-stop.conf\n"
   "        DESTINATION /usr/lib/systemd/user/xdg-document-portal.service.d\n"
-  "        RENAME cutefish-session.conf)\n")
+  "        RENAME onyx-session.conf)\n")
 E(CORE + "session/main.cpp", '#include "journalstream.h"\n')
-E(CORE + "session/main.cpp", '    useOwnJournalStream("cutefish-session");\n\n')
+E(CORE + "session/main.cpp", '    useOwnJournalStream("onyx-session");\n\n')
 E(CORE + "session/processmanager.cpp", '#include <systemd/sd-bus.h>\n\n')
 E(CORE + "session/processmanager.cpp", '#include "journalstream.h"\n')
 E(CORE + "session/processmanager.cpp",
@@ -555,40 +555,40 @@ R(CORE + "session/tests/CMakeLists.txt",
   "session_test(shell-lifecycle SOURCES shell_lifecycle_test.cpp ${SESSION_DIR}/shellprocess.cpp\n"
   "             ${SESSION_DIR}/shellconnection.cpp)\n")
 
-R(CORE + "session/application.cpp", '    parser.setApplicationDescription("Cutefish Session");',
+R(CORE + "session/application.cpp", '    parser.setApplicationDescription("Onyx Session");',
   '    parser.setApplicationDescription("Onyx Session");')
-R(CORE + "session/application.cpp", '    setenv("DESKTOP_SESSION", "Cutefish", 1);',
+R(CORE + "session/application.cpp", '    setenv("DESKTOP_SESSION", "Onyx", 1);',
   '    setenv("DESKTOP_SESSION", "Onyx", 1);')
-R(CORE + "session/application.cpp", '    setenv("XDG_CURRENT_DESKTOP", "Cutefish", 1);',
+R(CORE + "session/application.cpp", '    setenv("XDG_CURRENT_DESKTOP", "Onyx", 1);',
   '    setenv("XDG_CURRENT_DESKTOP", "Onyx", 1);')
-R(CORE + "session/application.cpp", '    setenv("XDG_SESSION_DESKTOP", "Cutefish", 1);',
+R(CORE + "session/application.cpp", '    setenv("XDG_SESSION_DESKTOP", "Onyx", 1);',
   '    setenv("XDG_SESSION_DESKTOP", "Onyx", 1);')
-R(CORE + "session/processmanager.cpp", 'environmentValue("XDG_CURRENT_DESKTOP", "Cutefish")',
+R(CORE + "session/processmanager.cpp", 'environmentValue("XDG_CURRENT_DESKTOP", "Onyx")',
   'environmentValue("XDG_CURRENT_DESKTOP", "Onyx")')
 R(CORE + "session/processmanager.cpp", '    m_compositorProcess->start(kCompositor, m_waylandSocket, m_controlSocket, 15000,',
   '    m_compositorProcess->start(kCompositor, m_waylandSocket, m_controlSocket, 120000,')
-R(CORE + "session/cutefish-wayland.desktop", "Name=Cutefish (Wayland)", "Name=Onyx (Wayland)")
-R(CORE + "session/cutefish-wayland.desktop", "Comment=Cutefish desktop session", "Comment=Onyx desktop session")
-R(CORE + "session/cutefish-wayland.desktop", "DesktopNames=Cutefish;", "DesktopNames=Onyx;")
-R(CORE + "session/cutefish-wayland-session", "export XDG_CURRENT_DESKTOP=Cutefish", "export XDG_CURRENT_DESKTOP=Onyx")
-R(CORE + "session/cutefish-wayland-session", "export XDG_SESSION_DESKTOP=Cutefish", "export XDG_SESSION_DESKTOP=Onyx")
-R(CORE + "session/cutefish-wayland-session", "export DESKTOP_SESSION=Cutefish", "export DESKTOP_SESSION=Onyx")
-R(CORE + "cutefish-services/power/displaypolicy.cpp", 'std::string("handle-lid-switch"), std::string("Cutefish")',
+R(CORE + "session/onyx-wayland.desktop", "Name=Onyx (Wayland)", "Name=Onyx (Wayland)")
+R(CORE + "session/onyx-wayland.desktop", "Comment=Onyx desktop session", "Comment=Onyx desktop session")
+R(CORE + "session/onyx-wayland.desktop", "DesktopNames=Onyx;", "DesktopNames=Onyx;")
+R(CORE + "session/onyx-wayland-session", "export XDG_CURRENT_DESKTOP=Onyx", "export XDG_CURRENT_DESKTOP=Onyx")
+R(CORE + "session/onyx-wayland-session", "export XDG_SESSION_DESKTOP=Onyx", "export XDG_SESSION_DESKTOP=Onyx")
+R(CORE + "session/onyx-wayland-session", "export DESKTOP_SESSION=Onyx", "export DESKTOP_SESSION=Onyx")
+R(CORE + "onyx-services/power/displaypolicy.cpp", 'std::string("handle-lid-switch"), std::string("Onyx")',
   'std::string("handle-lid-switch"), std::string("Onyx")')
-R(CORE + "cutefish-services/power/displaypolicy.cpp", 'std::string("Cutefish manages lid power policy")',
+R(CORE + "onyx-services/power/displaypolicy.cpp", 'std::string("Onyx manages lid power policy")',
   'std::string("Onyx manages lid power policy")')
 for path in (
-    "applicationsfolder/cutefish-applications-folder.service.in",
-    "locales/cutefish-locales.service.in",
-    "privacy/cutefish-privacy.service.in",
+    "applicationsfolder/onyx-applications-folder.service.in",
+    "locales/onyx-locales.service.in",
+    "privacy/onyx-privacy.service.in",
 ):
-    R(CORE + path, "Description=Cutefish ", "Description=Onyx ")
+    R(CORE + path, "Description=Onyx ", "Description=Onyx ")
 for path in (
-    "applicationsfolder/org.cutefish.applications-folder.policy",
-    "locales/org.cutefish.locales.policy",
-    "privacy/org.cutefish.privacy.policy",
+    "applicationsfolder/org.onyx.applications-folder.policy",
+    "locales/org.onyx.locales.policy",
+    "privacy/org.onyx.privacy.policy",
 ):
-    R(CORE + path, "<vendor>Cutefish</vendor>", "<vendor>Onyx</vendor>")
+    R(CORE + path, "<vendor>Onyx</vendor>", "<vendor>Onyx</vendor>")
 
 # ---------------------------------------------------------------------------
 # Settings: remove the remembered-app client/page; keep network and update UI.
@@ -602,46 +602,46 @@ for path in (
     "src/pages/privacy/privacypage.cpp",
 ):
     D("settings/" + path)
-R("settings/src/pages/about/aboutpage.cpp", 'Label* name = brand->addChild<Label>("Cutefish");',
+R("settings/src/pages/about/aboutpage.cpp", 'Label* name = brand->addChild<Label>("Onyx");',
   'Label* name = brand->addChild<Label>("Onyx");')
-R("settings/src/main.cpp", '           "Cutefish Settings\\n"', '           "Onyx Settings\\n"')
+R("settings/src/main.cpp", '           "Onyx Settings\\n"', '           "Onyx Settings\\n"')
 R("settings/src/pages/shortcuts/shortcutspage.cpp",
-  'tr("Keyboard shortcuts are managed by the Cutefish compositor, which is not running.")',
+  'tr("Keyboard shortcuts are managed by the Onyx compositor, which is not running.")',
   'tr("Keyboard shortcuts are managed by the Onyx compositor, which is not running.")')
 R("settings/src/pages/hotcorners/hotcornerspage.cpp",
-  'tr("Hot corners are managed by the Cutefish compositor, which is not running.")',
+  'tr("Hot corners are managed by the Onyx compositor, which is not running.")',
   'tr("Hot corners are managed by the Onyx compositor, which is not running.")')
 R("settings/src/pages/keyboard/keyboardpage.cpp",
-  'tr("Input methods can only be selected in a Cutefish Wayland session.")',
+  'tr("Input methods can only be selected in a Onyx Wayland session.")',
   'tr("Input methods can only be selected in an Onyx Wayland session.")')
 
 # ---------------------------------------------------------------------------
 # Product-visible names in the remaining built applications and shared bits.
-# Internal Cutefish names, API names, paths and attribution are not rewritten.
+# Internal Onyx names, API names, paths and attribution are not rewritten.
 # ---------------------------------------------------------------------------
 
-R("cutefish-toolkit/CMakeLists.txt", '    DESCRIPTION "Cutefish UI toolkit"', '    DESCRIPTION "Onyx UI toolkit"')
-R("cutefish-toolkit/src/base/desktop_entry.cpp", '    return {"Cutefish"};', '    return {"Onyx"};')
-R("cutefish-framework/clients/audio/backend.cpp", 'PW_KEY_APP_NAME, "Cutefish Audio"', 'PW_KEY_APP_NAME, "Onyx Audio"')
-R("cutefish-framework/clients/audio/volume_monitor.cpp", '"Cutefish volume monitor"', '"Onyx volume monitor"')
-R("icons/src/index.theme", "Name=Cutefish", "Name=Onyx")
-R("icons/src/index.theme", "Comment=Cutefish style icon theme for Linux.", "Comment=Onyx style icon theme for Linux.")
-R("calendar/src/main.cpp", 'parser.setApplicationDescription("Cutefish Calendar");',
+R("onyx-toolkit/CMakeLists.txt", '    DESCRIPTION "Onyx UI toolkit"', '    DESCRIPTION "Onyx UI toolkit"')
+R("onyx-toolkit/src/base/desktop_entry.cpp", '    return {"Onyx"};', '    return {"Onyx"};')
+R("onyx-framework/clients/audio/backend.cpp", 'PW_KEY_APP_NAME, "Onyx Audio"', 'PW_KEY_APP_NAME, "Onyx Audio"')
+R("onyx-framework/clients/audio/volume_monitor.cpp", '"Onyx volume monitor"', '"Onyx volume monitor"')
+R("icons/src/index.theme", "Name=Onyx", "Name=Onyx")
+R("icons/src/index.theme", "Comment=Onyx style icon theme for Linux.", "Comment=Onyx style icon theme for Linux.")
+R("calendar/src/main.cpp", 'parser.setApplicationDescription("Onyx Calendar");',
   'parser.setApplicationDescription("Onyx Calendar");')
-R("calendar/src/eventfile.cpp", 'icalproperty_new_prodid("-//Cutefish//Calendar//EN")',
+R("calendar/src/eventfile.cpp", 'icalproperty_new_prodid("-//Onyx//Calendar//EN")',
   'icalproperty_new_prodid("-//Onyx//Calendar//EN")')
-R("calendar/cutefish-calendar-reminders.desktop", "OnlyShowIn=Cutefish;", "OnlyShowIn=Onyx;")
-R("terminal/src/main.cpp", '"Usage: %s [options]\\nCutefish Terminal\\n\\nOptions:\\n"',
+R("calendar/onyx-calendar-reminders.desktop", "OnlyShowIn=Onyx;", "OnlyShowIn=Onyx;")
+R("terminal/src/main.cpp", '"Usage: %s [options]\\nOnyx Terminal\\n\\nOptions:\\n"',
   '"Usage: %s [options]\\nOnyx Terminal\\n\\nOptions:\\n"')
-R("text-editor/src/main.cpp", '"Usage: %s [options] [+LINE] [FILE...] [-]\\nCutefish Text Editor\\n\\nOptions:\\n"',
+R("text-editor/src/main.cpp", '"Usage: %s [options] [+LINE] [FILE...] [-]\\nOnyx Text Editor\\n\\nOptions:\\n"',
   '"Usage: %s [options] [+LINE] [FILE...] [-]\\nOnyx Text Editor\\n\\nOptions:\\n"')
-R("calculator/src/main.cpp", '"Usage: %s [options]\\nCutefish Calculator\\n\\nOptions:\\n"',
+R("calculator/src/main.cpp", '"Usage: %s [options]\\nOnyx Calculator\\n\\nOptions:\\n"',
   '"Usage: %s [options]\\nOnyx Calculator\\n\\nOptions:\\n"')
-R("system-monitor/src/main.cpp", '"Usage: %s [options]\\nCutefish System Monitor\\n\\nOptions:\\n"',
+R("system-monitor/src/main.cpp", '"Usage: %s [options]\\nOnyx System Monitor\\n\\nOptions:\\n"',
   '"Usage: %s [options]\\nOnyx System Monitor\\n\\nOptions:\\n"')
-R("video-player/src/main.cpp", 'parser.setApplicationDescription("Cutefish Video Player");',
+R("video-player/src/main.cpp", 'parser.setApplicationDescription("Onyx Video Player");',
   'parser.setApplicationDescription("Onyx Video Player");')
-R("preview/src/main.cpp", '"Usage: %s [options] [files...]\\nCutefish Preview\\n\\nOptions:\\n"',
+R("preview/src/main.cpp", '"Usage: %s [options] [files...]\\nOnyx Preview\\n\\nOptions:\\n"',
   '"Usage: %s [options] [files...]\\nOnyx Preview\\n\\nOptions:\\n"')
 
 
@@ -657,8 +657,8 @@ SCAN_NAMES = {"CMakeLists.txt"}
 SKIP_DIRECTORIES = {".git", "third_party", "po", "docs", "doc", "tests", "test", "examples"}
 
 BANNED_ACTIVE = [
-    (re.compile(r"cutefish-computer-use|cutefish-computer-control|computer_control|"
-                r"computer-control-client|org\.cutefish\.ComputerControl1|"
+    (re.compile(r"onyx-computer-use|onyx-computer-control|computer_control|"
+                r"computer-control-client|org\.onyx\.ComputerControl1|"
                 r"canControlComputer|registerComputerControl|WaylandComputerControl|"
                 r"AgentControl|agent-control|m_computerControl"), "computer control"),
     (re.compile(r"CrashManager|crashmanager|coredumpjournal|crashdialog|crash/coredump|"
@@ -669,10 +669,11 @@ BANNED_ACTIVE = [
                 r"SENTRY_DSN|libsentry|sentry-native|Sentry::", re.IGNORECASE),
      "telemetry/uploader"),
     (re.compile(r"QWebEngine|QtWebEngine|\bWebView\b|\bwebview\b"), "webview"),
+    (re.compile(bytes.fromhex("6375746566697368").decode(), re.IGNORECASE), "legacy unbranded name"),
 ]
 
 REQUIRED_LOCAL = {
-    COMPOSITOR + "CMakeLists.txt": ("add_executable(cutefish-screenshot", "PkgConfig::WaylandCaptureClient"),
+    COMPOSITOR + "CMakeLists.txt": ("add_executable(onyx-screenshot", "PkgConfig::WaylandCaptureClient"),
     COMPOSITOR + "src/tools/screenshot.cpp": ("int main(",),
     COMPOSITOR + "src/wayland/protocol_globals.cpp": ("registerCapture()", "ImageCaptureManager", "canCaptureOutputs"),
     COMPOSITOR + "src/shell/screenshot/screen_capture.cpp": ("ScreenCapture::",),
@@ -681,7 +682,7 @@ REQUIRED_LOCAL = {
     COMPOSITOR + "src/shell/menubar/menu_bar_window.cpp": ("showNetwork", "MenuBarIndicators::Network"),
     "settings/src/pages/network/common/networklist.cpp": ("NetworkList::",),
     "settings/src/pages/softwareupdate/softwareupdate.cpp": ("SoftwareUpdate::",),
-    CORE + "cutefish-services/softwareupdate/softwareupdate.cpp": (
+    CORE + "onyx-services/softwareupdate/softwareupdate.cpp": (
         'm_object->addMethod("check"', "m_updates->check(true)", 'm_object->addMethod("update"'),
     CORE + "session/processmanager.cpp": ("setOutputForwarded(true)", "process->start(program, arguments)"),
 }
@@ -842,9 +843,9 @@ def verify_projected(root: Path, projected: dict[str, bytes]) -> None:
 
     session_cmake = read_projected(root, CORE + "session/CMakeLists.txt", projected).decode("utf-8")
     if re.search(r"libsystemd|PkgConfig::Systemd|journalstream|/usr/lib/systemd", session_cmake):
-        raise PatchError("cutefish-core/session still has a systemd or journal-stream build dependency")
-    update_cpp = read_projected(root, CORE + "cutefish-services/softwareupdate/softwareupdate.cpp", projected).decode("utf-8")
-    update_h = read_projected(root, CORE + "cutefish-services/softwareupdate/softwareupdate.h", projected).decode("utf-8")
+        raise PatchError("onyx-core/session still has a systemd or journal-stream build dependency")
+    update_cpp = read_projected(root, CORE + "onyx-services/softwareupdate/softwareupdate.cpp", projected).decode("utf-8")
+    update_h = read_projected(root, CORE + "onyx-services/softwareupdate/softwareupdate.h", projected).decode("utf-8")
     if re.search(r"m_timer|checkIfDue|checkInBackground|kCheckInterval|kFirstCheckDelay|LastCheck|"
                  r"m_backgroundCheck", update_cpp + update_h):
         raise PatchError("automatic SoftwareUpdate/PackageKit timer code is still active")
@@ -870,7 +871,7 @@ def verify_projected(root: Path, projected: dict[str, bytes]) -> None:
                     match = pattern.search(text)
                     if match:
                         raise PatchError(f"banned active {description} in {relative}: {match.group(0)!r}")
-                if repo == "cutefish-core" and relative.startswith(CORE + "session/"):
+                if repo == "onyx-core" and relative.startswith(CORE + "session/"):
                     if re.search(r"systemd/sd-|sd_journal|startWithOwnJournalStream|useOwnJournalStream", text):
                         raise PatchError(f"systemd journal API remains in session source: {relative}")
 
@@ -904,6 +905,10 @@ def patch(root: Path, check_only: bool = False) -> None:
         verify_projected(root, projected)
         print(f"Onyx privacy patch already applied and verified ({len(projected)} files, {len(DELETIONS)} deletions).")
         return
+    if not any((root / path).exists() for path in DELETIONS):
+        verify_projected(root, {})
+        print(f"Onyx forked sources already privacy-hardened and verified ({len(DELETIONS)} removals intact).")
+        return
     verify_pristine(root)
     projected, deleted = projected_files(root)
     verify_projected(root, projected)
@@ -913,7 +918,7 @@ def patch(root: Path, check_only: bool = False) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source_root", nargs="?", type=Path,
-                        default=Path(__file__).resolve().parents[1] / "build/upstream-source/cutefish")
+                        default=Path(__file__).resolve().parents[1] / "onyx")
     parser.add_argument("--check", action="store_true", help="validate the patch without writing files")
     args = parser.parse_args(argv)
     try:

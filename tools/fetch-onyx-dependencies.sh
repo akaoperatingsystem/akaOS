@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SOURCE_ROOT="$ROOT_DIR/build/upstream-source/cutefish"
+SOURCE_ROOT="$ROOT_DIR/onyx"
 DEPS_ROOT="$ROOT_DIR/build/onyx-dependencies"
 
 fetch_revision() {
@@ -25,15 +25,15 @@ fetch_revision() {
 }
 
 mkdir -p "$DEPS_ROOT"
-SKIA="$SOURCE_ROOT/cutefish-toolkit/third_party/skia"
+SKIA="$SOURCE_ROOT/onyx-toolkit/third_party/skia"
 fetch_revision https://skia.googlesource.com/skia "$SKIA" chrome/m156 ea1e651d7a105f5ca327dfd65d28957957279e2e
 git -C "$SKIA" sparse-checkout set --cone bin build_overrides experimental/ffmpeg gn include modules src third_party
 
-PDFIUM="$SOURCE_ROOT/cutefish-framework/third_party/pdfium"
+PDFIUM="$SOURCE_ROOT/onyx-framework/third_party/pdfium"
 fetch_revision https://pdfium.googlesource.com/pdfium "$PDFIUM" chromium/8158 99da130a26ad610843d041a509efd8ea68cc05b7
 git -C "$PDFIUM" sparse-checkout set --cone constants core fpdfsdk fxjs public third_party/agg23 third_party/bigint third_party/freetype
 
-PDFIUM_DEPS="$SOURCE_ROOT/cutefish-framework/third_party/pdfium-deps"
+PDFIUM_DEPS="$SOURCE_ROOT/onyx-framework/third_party/pdfium-deps"
 if [[ "$(cat "$PDFIUM_DEPS/.revision" 2>/dev/null || true)" != 99da130a26ad610843d041a509efd8ea68cc05b7 ]]; then
     rm -rf "$PDFIUM_DEPS"
     fetch_file() {

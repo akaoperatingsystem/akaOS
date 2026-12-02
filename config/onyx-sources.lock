@@ -1,16 +1,18 @@
-cutefish-toolkit 111537ff7c6a92f41dcd96ca60f53cacc83b770c
-cutefish-framework 14c7d5788a48930bf980d84164bdf9721f379e33
-cutefish-core a4c62455ff628dda79d6650bae7be2eddce05099
-cutefish-compositor ee710a6b869997a06b7cb25917285fdf551bb187
-filemanager 3887a8548995affa96281631ead5eb9915e0c98b
-icons 79e92537a2c67d7023db9fd9395b36f09de18218
-wallpapers d0e37fb7e9a6498b0d5f31c51a7df3facbae15c9
-settings ea2b36b596c75c3b9eebbdab1d6f2a166b8d5dbb
-terminal d7ba4b534240e7f79ff27609a9a1ec98312221c4
-text-editor 60a1ed611b8cbcecdb657b27e7ff77221af2c3ea
-calculator c99dbc2c401d530c2a18e5b5d03084a1ebde5ebe
-calendar 3b04d05111bab3780defeb7a93c9ac887297c5d9
-system-monitor e309f89d0f019c4ebb723da01f2b8e2c1a898b1a
-video-player c773dc6cecd7bd8c76681a7c40ac58dda5d7ac92
-preview 9b51e945760f3c7b1dcdf4879f94e2598dd50e81
-qt-plugins 8d79992d37764b6e487b7e7a16c83eab6f4b69ee
+# Pinned public Onyx Desktop source repository (akaOS upstream fork)
+onyx b4deccf0b7d810307ccf2b392ace95f8cfec5a91 https://github.com/akaoperatingsystem/onyx.git
+component onyx-toolkit
+component onyx-framework
+component onyx-core
+component onyx-compositor
+component filemanager
+component icons
+component wallpapers
+component settings
+component terminal
+component text-editor
+component calculator
+component calendar
+component system-monitor
+component video-player
+component preview
+component qt-plugins

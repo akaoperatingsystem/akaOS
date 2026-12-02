@@ -7,12 +7,13 @@ unset CC CXX CPP CFLAGS CXXFLAGS CPPFLAGS LDFLAGS LIBS AR RANLIB LD STRIP
 export LC_ALL=C TZ=UTC PYTHONDONTWRITEBYTECODE=1 SOURCE_DATE_EPOCH=1792683981 ZERO_AR_DATE=1
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-if [[ "$(uname -s)" != Linux ]] || ! grep -qi microsoft /proc/version; then
-    printf '[libva] run this script inside Ubuntu WSL\n' >&2
+if [[ "$(uname -s)" != Linux ]]; then
+    printf '[libva] run this script on Linux (or Ubuntu WSL)\n' >&2
     exit 2
 fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT_DIR/tools/host-common.sh"
 BUILD_DIR="$ROOT_DIR/build"
 SYSROOT="$BUILD_DIR/upstream-sysroot/graphics-x86_64"
 VERSION=2.22.0
@@ -28,7 +29,7 @@ STAGE="$WORKROOT/stage"
 LOG_DIR="$WORKROOT/logs"
 CROSS_FILE="$WORKROOT/meson-akaos-x86_64.ini"
 TARGET_LIBS="$WORKROOT/target-libs"
-LLVM_RESOURCE_DIR="${AKAOS_LLVM_RESOURCE_DIR:-/usr/lib/llvm-21/lib/clang/21/include}"
+LLVM_RESOURCE_DIR="$(akaos_clang_resource_include || printf '%s' /usr/lib/llvm-21/lib/clang/21/include)"
 JOBS="${AKAOS_LIBVA_BUILD_JOBS:-2}"
 
 fail() { printf '[libva] %s\n' "$*" >&2; exit 1; }

@@ -12,8 +12,9 @@ Usage: ./tools/dependencies.sh --mode build|run [options]
 
 Options:
   --arch NAME          x86_64, x86_32, aarch64, arm32, riscv64, riscv32
-  --firmware NAME      uefi, bios, or both for build; uefi or bios for run
+  --firmware NAME      uefi, bios, or both for build; uefi, bios, or both for run
   --disk-type NAME     fat32 or iso
+  --desktop NAME       onyx or none (include Onyx desktop build prerequisites)
   --test               include dependencies needed by the selected test path
   --quiet              print only when dependencies are missing
   -h, --help           show this help
@@ -27,6 +28,7 @@ mode=build
 arch=x86_64
 firmware=uefi
 disk_type=fat32
+desktop=none
 quiet=0
 test_mode=0
 
@@ -36,6 +38,7 @@ while [[ $# -gt 0 ]]; do
         --arch) arch="${2:-}"; shift 2 ;;
         --firmware) firmware="${2:-}"; shift 2 ;;
         --disk-type) disk_type="${2:-}"; shift 2 ;;
+        --desktop) desktop="${2:-}"; shift 2 ;;
         --test) test_mode=1; shift ;;
         --quiet) quiet=1; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -48,21 +51,17 @@ case "$arch" in x86_64|x86_32|aarch64|arm32|riscv64|riscv32) ;;
     *) echo "Unsupported architecture '$arch'" >&2; exit 2 ;;
 esac
 case "$disk_type" in fat32|iso) ;; *) echo "Unsupported disk type '$disk_type'" >&2; exit 2 ;; esac
-if [[ "$mode" == "build" ]]; then
-    case "$firmware" in uefi|bios|both) ;;
-        *) echo "Unsupported build firmware '$firmware'" >&2; exit 2 ;;
-    esac
-else
-    case "$firmware" in uefi|bios) ;;
-        *) echo "Unsupported run firmware '$firmware'" >&2; exit 2 ;;
-    esac
-fi
+case "$desktop" in none|onyx) ;; *) echo "Unsupported desktop '$desktop'" >&2; exit 2 ;; esac
+case "$firmware" in uefi|bios|both) ;;
+    *) echo "Unsupported $mode firmware '$firmware'" >&2; exit 2 ;;
+esac
 
 declare -a missing=()
 declare -a required_commands=()
 declare -a packages=()
 
 need_base_build=0
+need_onyx_build=0
 need_fat_tools=0
 need_grub_bios=0
 need_grub_efi=0
@@ -104,6 +103,12 @@ if [[ "$mode" == "build" ]]; then
     for command_name in clang clang++ ld.lld objcopy readelf python3 cmake ninja meson git llvm-ar llvm-nm; do
         require_command "$command_name"
     done
+    if [[ "$desktop" == "onyx" ]]; then
+        need_onyx_build=1
+        for command_name in curl pkg-config sha256sum tar make patch msgfmt g++; do
+            require_command "$command_name"
+        done
+    fi
     if command -v python3 >/dev/null 2>&1 &&
        ! python3 -c 'import PIL' >/dev/null 2>&1; then
         missing+=("Python module: Pillow (PIL)")
@@ -212,10 +217,12 @@ else
             require_command qemu-system-riscv32
             ;;
     esac
-    if [[ ( "$arch" == "x86_64" || "$arch" == "x86_32" ) && "$firmware" == "uefi" ]]; then
+    if [[ ( "$arch" == "x86_64" || "$arch" == "x86_32" ) && ( "$firmware" == "uefi" || "$firmware" == "both" ) ]]; then
         need_ovmf=1
         if ! find_ovmf_code >/dev/null 2>&1 || ! find_ovmf_vars >/dev/null 2>&1; then
-            missing+=("firmware files: OVMF code and variables")
+            if [[ "$firmware" == "uefi" ]]; then
+                missing+=("firmware files: OVMF code and variables")
+            fi
         fi
     fi
 fi
@@ -244,6 +251,7 @@ add_group_packages() {
     local group="$1"
     case "$distro_family:$group" in
         apt:base) for p in clang lld llvm binutils cmake ninja-build meson git python3 python3-pil fonts-dejavu-core; do add_unique "$p"; done ;;
+        apt:onyx) for p in curl pkg-config coreutils tar make patch gettext g++ build-essential; do add_unique "$p"; done ;;
         apt:fat) for p in dosfstools mtools; do add_unique "$p"; done ;;
         apt:grub_bios) for p in grub-pc-bin grub-common grub2-common; do add_unique "$p"; done ;;
         apt:grub_efi) for p in grub-efi-amd64-bin grub-efi-ia32-bin grub-common; do add_unique "$p"; done ;;
@@ -254,6 +262,7 @@ add_group_packages() {
         apt:ovmf) add_unique ovmf ;;
 
         pacman:base) for p in clang lld llvm binutils cmake ninja meson git python python-pillow ttf-dejavu; do add_unique "$p"; done ;;
+        pacman:onyx) for p in curl pkgconf coreutils tar make patch gettext gcc base-devel; do add_unique "$p"; done ;;
         pacman:fat) for p in dosfstools mtools; do add_unique "$p"; done ;;
         pacman:grub_bios|pacman:grub_efi) add_unique grub ;;
         pacman:xorriso) add_unique xorriso ;;
@@ -261,6 +270,7 @@ add_group_packages() {
         pacman:ovmf) add_unique edk2-ovmf ;;
 
         dnf:base) for p in clang lld llvm binutils cmake ninja-build meson git python3 python3-pillow dejavu-sans-fonts; do add_unique "$p"; done ;;
+        dnf:onyx) for p in curl pkgconf-pkg-config coreutils tar make patch gettext gcc-c++; do add_unique "$p"; done ;;
         dnf:fat) for p in dosfstools mtools; do add_unique "$p"; done ;;
         dnf:grub_bios) for p in grub2-tools grub2-tools-extra grub2-pc-modules; do add_unique "$p"; done ;;
         dnf:grub_efi) for p in grub2-tools grub2-efi-x64-modules grub2-efi-ia32-modules; do add_unique "$p"; done ;;
@@ -271,6 +281,7 @@ add_group_packages() {
         dnf:ovmf) add_unique edk2-ovmf ;;
 
         zypper:base) for p in clang lld llvm binutils cmake ninja meson git python3 python3-Pillow dejavu-fonts; do add_unique "$p"; done ;;
+        zypper:onyx) for p in curl pkg-config coreutils tar make patch gettext-tools gcc-c++; do add_unique "$p"; done ;;
         zypper:fat) for p in dosfstools mtools; do add_unique "$p"; done ;;
         zypper:grub_bios) for p in grub2 grub2-i386-pc; do add_unique "$p"; done ;;
         zypper:grub_efi) for p in grub2 grub2-x86_64-efi grub2-i386-efi; do add_unique "$p"; done ;;
@@ -281,6 +292,7 @@ add_group_packages() {
         zypper:ovmf) add_unique qemu-ovmf-x86_64 ;;
 
         apk:base) for p in clang lld llvm binutils cmake ninja meson git python3 py3-pillow font-dejavu; do add_unique "$p"; done ;;
+        apk:onyx) for p in curl pkgconf coreutils tar make patch gettext g++ build-base; do add_unique "$p"; done ;;
         apk:fat) for p in dosfstools mtools; do add_unique "$p"; done ;;
         apk:grub_bios|apk:grub_efi) add_unique grub ;;
         apk:xorriso) add_unique xorriso ;;
@@ -292,6 +304,7 @@ add_group_packages() {
 }
 
 if [[ "$need_base_build" -eq 1 ]]; then add_group_packages base; fi
+if [[ "$need_onyx_build" -eq 1 ]]; then add_group_packages onyx; fi
 if [[ "$need_fat_tools" -eq 1 ]]; then add_group_packages fat; fi
 if [[ "$need_grub_bios" -eq 1 ]]; then add_group_packages grub_bios; fi
 if [[ "$need_grub_efi" -eq 1 ]]; then add_group_packages grub_efi; fi

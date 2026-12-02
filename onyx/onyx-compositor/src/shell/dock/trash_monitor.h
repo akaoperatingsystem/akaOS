@@ -1,0 +1,77 @@
+// Copyright 2026 Reion Wong <reionwong@gmail.com>
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef ONYX_SHELL_DOCK_TRASH_MONITOR_H_
+#define ONYX_SHELL_DOCK_TRASH_MONITOR_H_
+
+#include <chrono>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "base/dbus.h"
+#include "base/file_watcher.h"
+#include "base/signal.h"
+#include "base/thread_pool.h"
+#include "base/timer.h"
+
+namespace onyx::shell {
+
+// Looked into on a worker, since a slow mount must not hold the compositor.
+class TrashMonitor
+{
+public:
+    explicit TrashMonitor(std::string mountTable = "/proc/self/mountinfo", std::string homeTrash = {});
+    ~TrashMonitor();
+
+    TrashMonitor(const TrashMonitor &) = delete;
+    TrashMonitor &operator=(const TrashMonitor &) = delete;
+
+    bool isEmpty() const { return m_empty; }
+    bool isRetrying() const { return m_retry.isActive(); }
+
+    static void moveToTrash(const std::vector<std::string> &paths,
+                            base::dbus::Connection *bus = base::dbus::Connection::session());
+    static void emptyTrash(base::dbus::Connection *bus = base::dbus::Connection::session());
+    static void openTrash(base::dbus::Connection *bus = base::dbus::Connection::session());
+
+    base::Signal<> emptyChanged;
+
+    struct State {
+        bool empty = true;
+        std::vector<std::string> paths;
+        std::map<std::string, std::vector<std::string>> entries;
+    };
+    // Any thread.
+    static State look(const std::string &mountTable, const std::string &homeTrash);
+
+private:
+    struct Unwatched {
+        std::string directory;
+        // Empty for a trash's files/, whose every change matters.
+        std::vector<std::string> names;
+    };
+
+    void refresh();
+    void watch(const State &state);
+    bool addWatch(const std::string &directory, const std::vector<std::string> &names);
+    void retryWatches();
+
+    std::string m_mountTable;
+    std::string m_homeTrash;
+    bool m_empty = true;
+    bool m_pending = false;
+    base::Job m_look;
+    base::Timer m_debounce;
+    base::Timer m_retry;
+    std::vector<base::FileWatch> m_watches;
+    std::vector<Unwatched> m_unwatched;
+    std::chrono::milliseconds m_retryDelay;
+    int m_mountWatch = 0;
+    int m_mountFd = -1;
+};
+
+} // namespace onyx::shell
+
+#endif // ONYX_SHELL_DOCK_TRASH_MONITOR_H_

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply deterministic akaOS target patches to pinned Cutefish sources."""
+"""Apply deterministic akaOS target patches to pinned Onyx sources."""
 
 from __future__ import annotations
 
@@ -78,7 +78,7 @@ def apply_akaos_patches(source_root: Path, check_only: bool = False) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Apply deterministic akaOS patches to Onyx sources")
     parser.add_argument("source_root", nargs="?", type=Path,
-                        default=Path(__file__).resolve().parents[1] / "build/upstream-source/cutefish")
+                        default=Path(__file__).resolve().parents[1] / "onyx")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     try:

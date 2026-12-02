@@ -38,6 +38,22 @@ if(DEFINED ENV{AKAOS_EXT4_ROOT} AND EXISTS "$ENV{AKAOS_EXT4_ROOT}/cxx/include/c+
     set(AKAOS_INC_SYS_USR "$ENV{AKAOS_EXT4_ROOT}/sys/usr/include")
 endif()
 
+if(DEFINED ENV{AKAOS_LLVM_RESOURCE_DIR} AND EXISTS "$ENV{AKAOS_LLVM_RESOURCE_DIR}")
+    set(AKAOS_CLANG_INC "$ENV{AKAOS_LLVM_RESOURCE_DIR}")
+else()
+    execute_process(
+        COMMAND clang -print-resource-dir
+        OUTPUT_VARIABLE _akaos_clang_res_dir
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        RESULT_VARIABLE _akaos_clang_res_rc
+    )
+    if(_akaos_clang_res_rc EQUAL 0 AND EXISTS "${_akaos_clang_res_dir}/include")
+        set(AKAOS_CLANG_INC "${_akaos_clang_res_dir}/include")
+    else()
+        set(AKAOS_CLANG_INC "/usr/lib/llvm-21/lib/clang/21/include")
+    endif()
+endif()
+
 string(JOIN " " AKAOS_TARGET_FLAGS
     "-ffreestanding -fno-builtin -fstack-protector-strong -D_FORTIFY_SOURCE=2"
     "-D__AKAOS__ -D__linux__ -D__linux -D_FILE_OFFSET_BITS=64 -D_LARGEFILE_SOURCE"
@@ -45,10 +61,10 @@ string(JOIN " " AKAOS_TARGET_FLAGS
     "-I${AKAOS_INC_SHIM}"
     "-isystem ${AKAOS_INC_SYS_LOCAL} -isystem ${AKAOS_INC_SYS_USR}")
 set(CMAKE_C_FLAGS_INIT
-    "-nostdinc -idirafter /usr/lib/llvm-21/lib/clang/21/include ${AKAOS_TARGET_FLAGS}")
+    "-nostdinc -idirafter ${AKAOS_CLANG_INC} ${AKAOS_TARGET_FLAGS}")
 string(JOIN " " AKAOS_CXX_FLAGS
     "-nostdinc -nostdinc++ -I${AKAOS_INC_CXX}"
-    "-D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE -idirafter /usr/lib/llvm-21/lib/clang/21/include"
+    "-D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE -idirafter ${AKAOS_CLANG_INC}"
     "${AKAOS_TARGET_FLAGS} -fhosted -fexceptions -frtti")
 set(CMAKE_CXX_FLAGS_INIT "${AKAOS_CXX_FLAGS}")
 

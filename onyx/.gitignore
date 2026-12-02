@@ -1,0 +1,10 @@
+*/third_party/skia/
+*/third_party/pdfium/
+*/third_party/pdfium-deps/
+build/
+*/build/
+*.o
+*.a
+*.so
+*.so.*
+.onyx-*-patched.json

@@ -1,0 +1,17 @@
+// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
+// SPDX-License-Identifier: MIT
+
+#include <gtest/gtest.h>
+
+#include <clocale>
+
+#include "ui/application.h"
+
+int main(int argc, char** argv)
+{
+    testing::InitGoogleTest(&argc, argv);
+    onyx::ui::Application application(argc, argv, onyx::ui::Application::Platform::Headless);
+    // Character widths follow the locale, as in the application.
+    std::setlocale(LC_ALL, "");
+    return RUN_ALL_TESTS();
+}

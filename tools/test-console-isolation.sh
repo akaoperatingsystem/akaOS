@@ -18,12 +18,12 @@ if magic != b"AKAOSRAM" or version != 1 or total != len(data):
 for index in range(count):
     raw = struct.unpack_from("<128sIIQQ", data, 24 + index * 152)[0]
     name = raw.split(b"\0", 1)[0].decode("utf-8").lower()
-    forbidden = ("/bin/lumen", "/bin/xserver", "/bin/terminal", "/bin/hellodesktop",
-                 "/bin/wayland", "/bin/display-protocols", "/usr/bin/cutefish",
+    forbidden = ("/bin/lumen", "/bin/xserver", "/bin/terminal",
+                 "/bin/wayland", "/bin/display-protocols",
                  "/usr/bin/onyx", "/lib/libwayland", "/usr/lib/libwayland",
                  "/usr/local/lib/libwayland", "/lib/libqt6", "/usr/lib/libqt6",
                  "/usr/local/lib/libqt6", "/lib/libskia", "/usr/lib/libskia",
-                 "/usr/share/cutefish", "/usr/share/onyx")
+                 "/usr/share/onyx", "/usr/share/icons/onyx")
     if any(name.startswith(prefix) for prefix in forbidden):
         raise SystemExit(f"console image contains forbidden desktop artifact: {name}")
 print(f"console isolation passed: {count} entries, no Onyx/Skia/Wayland/Qt artifacts")

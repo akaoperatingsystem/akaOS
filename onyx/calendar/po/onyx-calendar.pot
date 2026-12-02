@@ -1,0 +1,646 @@
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: onyx-calendar\n"
+"Report-Msgid-Bugs-To: https://github.com/akaoperatingsystem/onyx\n"
+"POT-Creation-Date: 2026-11-20 18:46+0800\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: \n"
+"Language-Team: \n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
+
+#: src/calendarmodel.cpp
+msgid "Personal"
+msgstr ""
+
+#: src/calendarmodel.cpp
+msgid "Undo New Event"
+msgstr ""
+
+#: src/calendarmodel.cpp
+msgid "Undo Edit"
+msgstr ""
+
+#: src/calendarmodel.cpp
+msgid "Undo Delete"
+msgstr ""
+
+#: src/calendarmodel.cpp
+msgid "Undo Move"
+msgstr ""
+
+#: src/reminderservice.cpp
+msgid "Today, all day"
+msgstr ""
+
+#: src/reminderservice.cpp
+msgid "Tomorrow, all day"
+msgstr ""
+
+#. TRANSLATORS: a time range, such as "9:00 – 10:00".
+#: src/reminderservice.cpp src/ui/eventviews.cpp src/ui/timegridview.cpp
+#, python-brace-format
+msgid "{start} – {end}"
+msgstr ""
+
+#: src/reminderservice.cpp
+#, python-brace-format
+msgid "Tomorrow, {time}"
+msgstr ""
+
+#. TRANSLATORS: a reminder's date and time, such as "Wednesday, 7 October, 9:00 – 10:00".
+#: src/reminderservice.cpp
+#, python-brace-format
+msgid "{date}, {time}"
+msgstr ""
+
+#: src/reminderservice.cpp
+#, python-brace-format
+msgid "Snooze {n} Minute"
+msgid_plural "Snooze {n} Minutes"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/reminderservice.cpp src/ui/calendarwindow.cpp src/ui/eventdialog.cpp
+#: src/ui/eventviews.cpp src/ui/searchresults.cpp
+msgid "New Event"
+msgstr ""
+
+#: src/subscriptions.cpp
+msgid "The calendar could not be reached."
+msgstr ""
+
+#: src/subscriptions.cpp
+#, python-brace-format
+msgid "The server answered with error {status}."
+msgstr ""
+
+#: src/subscriptions.cpp
+msgid "There is no calendar at this address."
+msgstr ""
+
+#: src/subscriptions.cpp src/ui/dialogs.cpp
+msgid "This is not a web address."
+msgstr ""
+
+#: src/subscriptions.cpp
+msgid "The calendar could not be read."
+msgstr ""
+
+#: src/subscriptions.cpp
+msgid "The calendar could not be saved."
+msgstr ""
+
+#: src/subscriptions.cpp
+msgid "This calendar is not a subscription."
+msgstr ""
+
+#: src/ui/calendarwindow.cpp src/ui/eventdialog.cpp onyx-calendar.desktop
+msgid "Calendar"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Save changes to this repeating event?"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "The new repeat applies to this and the following events."
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Change only this event, or this and the events after it?"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Only This Event"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "All Events"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "All Future Events"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+#, python-brace-format
+msgid "“{title}” deleted"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Undo"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+#, python-brace-format
+msgid "Delete “{title}”?"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "This is a repeating event."
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Move this repeating event?"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Move only this event, or this and the events after it?"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Show Details…"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Edit…"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Delete"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "New All-Day Event"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Refresh"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Export…"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Unsubscribe…"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Delete…"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+#, python-brace-format
+msgid "Subscribed to “{name}”"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+#, python-brace-format
+msgid "“{name}” could not be refreshed. {error}"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+#, python-brace-format
+msgid "Unsubscribe from “{name}”?"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Its events are removed from this computer."
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Unsubscribe"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+#, python-brace-format
+msgid "Delete “{name}”?"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+#, python-brace-format
+msgid "Its event is moved to the trash."
+msgid_plural "Its {n} events are moved to the trash."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Export"
+msgstr ""
+
+#. TRANSLATORS: keep the ASCII parentheses and the pattern in them unchanged.
+#: src/ui/calendarwindow.cpp
+msgid "Calendar files (*.ics)"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "The calendar could not be exported."
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "No events could be read from the file."
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+#, python-brace-format
+msgid "{n} event imported"
+msgid_plural "{n} events imported"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/calendarwindow.cpp src/ui/dialogs.cpp
+msgid "Import"
+msgstr ""
+
+#. TRANSLATORS: keep the ASCII parentheses and the pattern in them unchanged.
+#: src/ui/calendarwindow.cpp
+msgid "All files (*)"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Keeps track of your events."
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "About Calendar"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Settings…"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Hide Calendar"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Quit Calendar"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "File"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "New Calendar…"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "New Subscription…"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Import…"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Edit"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Edit Event…"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Find"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "View"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp src/ui/headerbar.cpp
+msgid "Day"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp src/ui/headerbar.cpp
+msgid "Week"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp src/ui/headerbar.cpp
+msgid "Month"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp src/ui/headerbar.cpp
+msgid "Year"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Hide Sidebar"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Go to Today"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Previous"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Next"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Show Sidebar"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Window"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Minimize"
+msgstr ""
+
+#: src/ui/calendarwindow.cpp
+msgid "Zoom"
+msgstr ""
+
+#: src/ui/dialogs.cpp
+msgid "Cancel"
+msgstr ""
+
+#: src/ui/dialogs.cpp
+msgid "Edit Calendar"
+msgstr ""
+
+#: src/ui/dialogs.cpp
+msgid "New Calendar"
+msgstr ""
+
+#: src/ui/dialogs.cpp
+msgid "Name"
+msgstr ""
+
+#: src/ui/dialogs.cpp src/ui/eventdialog.cpp
+msgid "Save"
+msgstr ""
+
+#: src/ui/dialogs.cpp
+msgid "Create"
+msgstr ""
+
+#: src/ui/dialogs.cpp
+msgid "Public Holidays"
+msgstr ""
+
+#: src/ui/dialogs.cpp
+msgid "New Subscription"
+msgstr ""
+
+#: src/ui/dialogs.cpp
+msgid "A calendar published on the web, such as public holidays. It is kept up to date and cannot be edited."
+msgstr ""
+
+#: src/ui/dialogs.cpp
+msgid "webcal:// or https:// address"
+msgstr ""
+
+#: src/ui/dialogs.cpp
+msgid "Subscribe"
+msgstr ""
+
+#: src/ui/dialogs.cpp
+msgid "Subscribing…"
+msgstr ""
+
+#: src/ui/dialogs.cpp
+msgid "Import Events"
+msgstr ""
+
+#: src/ui/dialogs.cpp
+#, python-brace-format
+msgid "{n} file"
+msgid_plural "{n} files"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/dialogs.cpp
+msgid "Add to"
+msgstr ""
+
+#: src/ui/dialogs.cpp
+msgid "Settings"
+msgstr ""
+
+#: src/ui/dialogs.cpp
+msgid "System Default"
+msgstr ""
+
+#: src/ui/dialogs.cpp
+msgid "Week Starts On"
+msgstr ""
+
+#: src/ui/dialogs.cpp
+msgid "Show Week Numbers"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Event"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Edit Event"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Title"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Location"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "All Day"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Starts"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Ends"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "The event ends before it starts."
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Never"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Every Day"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Every Weekday"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Every Week"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Every Month"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Every Year"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Custom"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Repeat"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "End Repeat"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "On Date"
+msgstr ""
+
+#. TRANSLATORS: as in "After 3 times".
+#: src/ui/eventdialog.cpp
+msgid "After"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Alert"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Notes"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Delete Event"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "Add"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "None"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+msgid "On the Day (9:00)"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+#, python-brace-format
+msgid "{n} Day Before (9:00)"
+msgid_plural "{n} Days Before (9:00)"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/eventdialog.cpp
+#, python-brace-format
+msgid "{n} Week Before (9:00)"
+msgid_plural "{n} Weeks Before (9:00)"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/eventdialog.cpp
+msgid "At Time of Event"
+msgstr ""
+
+#: src/ui/eventdialog.cpp
+#, python-brace-format
+msgid "{n} Minute Before"
+msgid_plural "{n} Minutes Before"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/eventdialog.cpp
+#, python-brace-format
+msgid "{n} Hour Before"
+msgid_plural "{n} Hours Before"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/eventdialog.cpp
+#, python-brace-format
+msgid "{n} Day Before"
+msgid_plural "{n} Days Before"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/eventdialog.cpp
+#, python-brace-format
+msgid "{n} Week Before"
+msgid_plural "{n} Weeks Before"
+msgstr[0] ""
+msgstr[1] ""
+
+#. TRANSLATORS: after "After" and a number field, as in "After 3 times".
+#: src/ui/eventdialog.cpp
+msgid "time"
+msgid_plural "times"
+msgstr[0] ""
+msgstr[1] ""
+
+#. TRANSLATORS: the events of a day that do not fit in it, as in "3 more".
+#: src/ui/eventviews.cpp
+#, python-brace-format
+msgid "{n} more"
+msgid_plural "{n} more"
+msgstr[0] ""
+msgstr[1] ""
+
+#. TRANSLATORS: an event that began on an earlier day, such as "until 10:00".
+#: src/ui/eventviews.cpp
+#, python-brace-format
+msgid "until {time}"
+msgstr ""
+
+#: src/ui/headerbar.cpp
+msgid "Search events"
+msgstr ""
+
+#: src/ui/headerbar.cpp src/ui/searchresults.cpp
+msgid "Today"
+msgstr ""
+
+#: src/ui/searchresults.cpp
+msgid "All day"
+msgstr ""
+
+#: src/ui/searchresults.cpp
+msgid "Tomorrow"
+msgstr ""
+
+#: src/ui/searchresults.cpp
+msgid "No Events Found"
+msgstr ""
+
+#: src/ui/sidebar.cpp
+msgid "Calendars"
+msgstr ""
+
+#: src/ui/sidebar.cpp
+msgid "Subscriptions"
+msgstr ""
+
+#. TRANSLATORS: the label of the all-day row in the day and week views, in a narrow column beside it.
+#: src/ui/timegridview.cpp
+msgid "all-day"
+msgstr ""
+
+#: onyx-calendar.desktop
+msgid "Keep track of events and appointments"
+msgstr ""
+
+#: onyx-calendar.desktop
+msgid "Events;Appointments;Schedule;Date;"
+msgstr ""
+
+#: onyx-calendar-reminders.desktop
+msgid "Calendar Reminders"
+msgstr ""

@@ -43,7 +43,7 @@ def scan_artifacts(root, label):
 
 def main():
     parser = argparse.ArgumentParser(description="Verify Onyx source and artifact privacy exclusions")
-    parser.add_argument("--source-root", type=Path, default=ROOT / "build/upstream-source/cutefish")
+    parser.add_argument("--source-root", type=Path, default=ROOT / "onyx")
     parser.add_argument("--sysroot", type=Path)
     parser.add_argument("--stage", type=Path)
     args = parser.parse_args()

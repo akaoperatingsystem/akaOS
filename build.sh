@@ -692,7 +692,7 @@ if [[ "$dependency_disk" == "auto" ]]; then
     esac
 fi
 dependency_args=(--mode build --arch "$arch" --firmware "$dependency_firmware" \
-    --disk-type "$dependency_disk")
+    --disk-type "$dependency_disk" --desktop "$target_desktop")
 if [[ "$bios_test" -eq 1 ]]; then dependency_args+=(--test); fi
 if [[ "$check_deps_only" -eq 1 ]]; then
     exec bash "$ROOT_DIR/tools/dependencies.sh" "${dependency_args[@]}"

@@ -100,7 +100,7 @@ try:
         raise SystemExit("Onyx session did not start")
     if not wait_for("root@akaOS:", 60):
         raise SystemExit("Onyx audit shell did not become ready")
-    if not wait_for("cutefish-compositor started", 160):
+    if not wait_for("onyx-compositor started", 160):
         raise SystemExit("Onyx compositor did not finish startup")
     if not wait_for("Trusted shell client adopted", 180):
         raise SystemExit("Onyx shell client was not adopted")
@@ -141,10 +141,10 @@ try:
         time.sleep(3.0)
 
     for cmd in (
-        "/usr/bin/cutefish-terminal &",
-        "/usr/bin/cutefish-text-editor /etc/os-release &",
-        "/usr/bin/cutefish-calculator &",
-        "/usr/bin/cutefish-settings -m appearance &",
+        "/usr/bin/onyx-terminal &",
+        "/usr/bin/onyx-text-editor /etc/os-release &",
+        "/usr/bin/onyx-calculator &",
+        "/usr/bin/onyx-settings -m appearance &",
     ):
         send(cmd)
         time.sleep(3.5)
@@ -196,9 +196,9 @@ try:
     else:
         raise SystemExit("Onyx process audit did not complete")
     ps_slice = contents()[marker_before:]
-    for required_proc in ("cutefish-compositor", "cutefish-session", "cutefish-services",
-                          "cutefish-filemanager", "cutefish-terminal", "cutefish-text-editor",
-                          "cutefish-calculator", "cutefish-settings"):
+    for required_proc in ("onyx-compositor", "onyx-session", "onyx-services",
+                          "onyx-filemanager", "onyx-terminal", "onyx-text-editor",
+                          "onyx-calculator", "onyx-settings"):
         if required_proc not in ps_slice:
             raise SystemExit(f"{required_proc} process did not remain running")
     grab_ppm(ppm)
@@ -212,12 +212,13 @@ finally:
     handle.close()
 
 text = contents()
-required = ("cutefish-session", "cutefish-compositor", "cutefish-terminal",
-            "cutefish-text-editor", "cutefish-calculator", "cutefish-settings")
+required = ("onyx-session", "onyx-compositor", "onyx-terminal",
+            "onyx-text-editor", "onyx-calculator", "onyx-settings")
 missing = [name for name in required if name not in text]
 if missing:
     raise SystemExit("Missing live Onyx processes: " + ", ".join(missing))
-for forbidden in ("cutefish-computer-use", "cutefish-computer-control", "telemetry", "analytics"):
+for forbidden in (bytes.fromhex("6375746566697368").decode(), "onyx-computer-use", "onyx-computer-control",
+                  "computer-use", "computer-control", "telemetry", "analytics"):
     if forbidden in text:
         raise SystemExit("Forbidden Onyx process or service observed: " + forbidden)
 if not os.path.isfile(ppm):

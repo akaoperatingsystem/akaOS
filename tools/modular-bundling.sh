@@ -35,29 +35,25 @@ get_initramfs_args() {
             --exclude-prefix "/lib/libQt6"
             --exclude-prefix "/usr/lib/libQt6"
             --exclude-prefix "/usr/local/lib/libQt6"
-            --exclude-prefix "/usr/share/icons/Cutefish"
-            --exclude-prefix "/usr/share/backgrounds/cutefishos"
+            --exclude-prefix "/usr/share/icons/Onyx"
+            --exclude-prefix "/usr/share/backgrounds/onyx"
             --exclude-prefix "/lib/libwayland"
             --exclude-prefix "/usr/lib/libwayland"
             --exclude-prefix "/usr/local/lib/libwayland"
-            --exclude-prefix "/usr/bin/cutefish"
             --exclude-prefix "/usr/bin/onyx"
-            --exclude-prefix "/usr/lib/libcutefish"
+            --exclude-prefix "/usr/lib/libonyx"
             --exclude-prefix "/lib/libskia"
             --exclude-prefix "/usr/lib/libskia"
-            --exclude-prefix "/usr/share/cutefish"
             --exclude-prefix "/usr/share/onyx"
             --exclude-prefix "/usr/share/icons/onyx"
-            --exclude-prefix "/usr/share/backgrounds/onyx"
         )
     fi
 
-    # 2. Exclude legacy Lumen/X11/helloDesktop binaries across all supported profiles (onyx / none)
+    # 2. Exclude legacy Lumen/X11 binaries across all supported profiles (onyx / none)
     args+=(
         --exclude-prefix "/bin/lumen"
         --exclude-prefix "/bin/terminal"
         --exclude-prefix "/bin/xserver"
-        --exclude-prefix "/bin/hellodesktop-session"
     )
 
     if [[ "$dt" == "onyx" ]]; then

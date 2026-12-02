@@ -1,0 +1,2 @@
+// Generated from fontconfig.conf.
+static const char kFontConfigTemplate[] = R"onyx(@FONTCONFIG_TEMPLATE@)onyx";

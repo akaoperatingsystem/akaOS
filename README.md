@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/akaOS-v0.9.28-blue.svg" alt="akaOS Version">
-  <img src="https://img.shields.io/badge/XSCore-v0.8.28-green.svg" alt="XSCore Version">
+  <img src="https://img.shields.io/badge/akaOS-v0.9.29-blue.svg" alt="akaOS Version">
+  <img src="https://img.shields.io/badge/XSCore-v0.8.29-green.svg" alt="XSCore Version">
   <img src="https://img.shields.io/badge/License-BSD--3--Clause-blue.svg" alt="License">
   <img src="https://img.shields.io/github/stars/akaoperatingsystem/akaOS?style=social" alt="GitHub Stars">
 </p>
@@ -26,7 +26,7 @@
 ## Overview
 **akaOS** is an independent, original Unix-like operating system engineered from the hardware up around the **XSCore** kernel.
 
-akaOS runs entirely on its own microkernel, freestanding C runtime library (libc), dynamic ELF linker (`ld-akaos`), native display server, compositor (`lumen`), and userspace utilities. It is **not** Linux; it does not embed the Linux kernel, and does not depend on Linux at runtime.
+akaOS runs entirely on its own microkernel, freestanding C runtime library (libc), dynamic ELF linker (`ld-akaos`), native display server, compositors (`onyx-compositor`, `lumen`), and userspace utilities. It is **not** Linux; it does not embed the Linux kernel, and does not depend on Linux at runtime.
 
 ---
 
@@ -37,7 +37,7 @@ akaOS runs entirely on its own microkernel, freestanding C runtime library (libc
 | **XSCore Kernel** | Modular preemptive microkernel, 4-level paging, kernel threads, COW demand paging. |
 | **Security** | Boot-time KASLR, Seccomp-BPF syscall filtering, fine-grained POSIX Capabilities. |
 | **Storage** | Native drivers for NVMe, AHCI/SATA, ATA, FDC; persistent akaFS overlay. |
-| **Graphics** | DRM/KMS engine, VirtIO-GPU acceleration, hardened Onyx Wayland desktop (Skia/Cutefish) and Lumen compositor. |
+| **Graphics** | DRM/KMS engine, VirtIO-GPU acceleration, hardened Onyx Wayland desktop (Skia/Qt6) and Lumen compositor. |
 | **Network** | VirtIO-Net driver, TCP/UDP BSD sockets, ARP/IPv4 packet routing. |
 | **Self-Hosting** | Native `make`, GNU Binutils, and native C compiler drivers (`cc`, `gcc`). |
 
@@ -60,12 +60,17 @@ akaOS runs entirely on its own microkernel, freestanding C runtime library (libc
 ## Quick Start
 
 ```sh
-# 1. Automated Build (includes optimization & strip)
-./build.sh
+# 1. Verify host build & QEMU dependencies
+./build.sh --check-deps
 
-# 2. Launch interactive menu
-./run.sh
+# 2. Build akaOS with the Onyx Desktop (or --desktop none for headless console)
+./build.sh --arch x86_64 --desktop onyx
+
+# 3. Boot akaOS in QEMU
+./run.sh --arch x86_64 --desktop onyx
 ```
+
+The public forked Onyx Desktop source tree is published at **[akaoperatingsystem/onyx](https://github.com/akaoperatingsystem/onyx)** and tracked under [`onyx/`](onyx). See **[docs/BUILDING.md](docs/BUILDING.md)** for complete firmware, boot mode, and architecture flags.
 
 ---
 

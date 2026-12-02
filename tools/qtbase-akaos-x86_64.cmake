@@ -59,14 +59,29 @@ if(DEFINED QT_HOST_PATH AND
         CACHE FILEPATH "Host Qt Wayland scanner" FORCE)
 endif()
 
+if(DEFINED ENV{AKAOS_LLVM_RESOURCE_DIR} AND EXISTS "$ENV{AKAOS_LLVM_RESOURCE_DIR}")
+    set(akaos_clang_inc "$ENV{AKAOS_LLVM_RESOURCE_DIR}")
+else()
+    execute_process(
+        COMMAND clang -print-resource-dir
+        OUTPUT_VARIABLE _akaos_clang_res
+        ERROR_QUIET
+        OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(_akaos_clang_res AND EXISTS "${_akaos_clang_res}/include")
+        set(akaos_clang_inc "${_akaos_clang_res}/include")
+    else()
+        set(akaos_clang_inc "/usr/lib/llvm-21/lib/clang/21/include")
+    endif()
+endif()
+
 set(akaos_target_flags
     "-ffreestanding -fno-builtin -fstack-protector-strong -D_FORTIFY_SOURCE=2 -D__AKAOS__ -D__linux__ -D_POSIX_THREAD_ATTR_STACKSIZE=200809L -I${akaos_root}/sdk/include -I${akaos_root}/userspace/libc/include -isystem ${akaos_graphics_sysroot}/usr/local/include")
 set(CMAKE_C_FLAGS_INIT
-    "-nostdinc -idirafter /usr/lib/llvm-21/lib/clang/21/include ${akaos_target_flags}")
+    "-nostdinc -idirafter ${akaos_clang_inc} ${akaos_target_flags}")
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS_INIT}" CACHE STRING
     "akaOS C compiler flags" FORCE)
 set(akaos_cxx_flags
-    "-nostdinc -nostdinc++ -I${akaos_cxx_runtime}/include/c++/v1 -D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE -idirafter /usr/lib/llvm-21/lib/clang/21/include ${akaos_target_flags} -fhosted -fexceptions -frtti")
+    "-nostdinc -nostdinc++ -I${akaos_cxx_runtime}/include/c++/v1 -D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE -idirafter ${akaos_clang_inc} ${akaos_target_flags} -fhosted -fexceptions -frtti")
 set(CMAKE_CXX_FLAGS_INIT "${akaos_cxx_flags}")
 set(CMAKE_CXX_FLAGS "${akaos_cxx_flags}" CACHE STRING
     "akaOS C++ compiler flags" FORCE)

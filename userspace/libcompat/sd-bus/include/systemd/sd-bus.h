@@ -3,7 +3,7 @@
 #define AKAOS_SD_BUS_COMPAT_H
 
 /*
- * A libdbus-backed subset of the sd-bus ABI used by akaOS/Cutefish.
+ * A libdbus-backed subset of the sd-bus ABI used by akaOS/Onyx.
  * This is intentionally source/ABI compatible for the declarations below;
  * it is not a replacement for the complete libsystemd API.
  */

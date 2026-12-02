@@ -2,8 +2,9 @@
 # Cross compiler wrapper: compile with Clang, link directly with LLD.
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT_DIR/tools/host-common.sh"
 unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH
-LLVM_RESOURCE_DIR="${AKAOS_LLVM_RESOURCE_DIR:-/usr/lib/llvm-21/lib/clang/21/include}"
+LLVM_RESOURCE_DIR="$(akaos_clang_resource_include || printf '%s' /usr/lib/llvm-21/lib/clang/21/include)"
 if [[ $# -eq 1 && "$1" == "-dumpmachine" ]]; then
     printf '%s\n' "${AKAOS_AUTOCONF_HOST:-x86_64-akaos-linux-gnu}"
     exit 0
@@ -15,6 +16,7 @@ compile_mode=0
 has_source=0
 shared_link=0
 relocatable_link=0
+static_link=0
 optimization=""
 for arg in "$@"; do
     case "$arg" in
@@ -22,6 +24,7 @@ for arg in "$@"; do
         *.c|*.cc|*.cpp|*.cxx|*.C|*.m|*.mm|*.S|*.s) has_source=1 ;;
         -shared) shared_link=1 ;;
         -r) relocatable_link=1 ;;
+        -static) static_link=1 ;;
         -O0|-O|-O1|-O2|-O3|-O4|-Og|-Os|-Oz|-Ofast) optimization="$arg" ;;
     esac
 done
@@ -75,6 +78,20 @@ while (($#)); do
         -fuse-ld=*) ;;
         -pie)
             if (( ! shared_link )); then args+=("$arg"); fi
+            ;;
+        -lc)
+            if (( ! compile_mode && ! static_link )) && [[ -f "$ROOT_DIR/build/libc.so.6" ]]; then
+                args+=("$ROOT_DIR/build/libc.so.6")
+            else
+                args+=("$arg")
+            fi
+            ;;
+        -lm)
+            if (( ! compile_mode && ! static_link )) && [[ -f "$ROOT_DIR/build/libm.so.6" ]]; then
+                args+=("$ROOT_DIR/build/libm.so.6")
+            else
+                args+=("$arg")
+            fi
             ;;
         *.c|*.cc|*.cpp|*.cxx|*.C|*.m|*.mm|*.S|*.s|*.o|*.lo|*.a|*.so|*.so.*|-L*|-l*|-shared|-static|-nostdlib|-s|-r|--gc-sections|--eh-frame-hdr|--allow-shlib-undefined|--no-undefined|--as-needed|--no-as-needed)
             args+=("$arg")

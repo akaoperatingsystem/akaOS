@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
-# Build the upstream Openbox window manager and the helloDesktop theme.
+# Build the upstream Openbox window manager.
 #
-# The window manager of helloDesktop is the unmodified upstream Openbox.  The
-# frame of a window is drawn by Openbox itself, and the traffic light
-# buttons of the macOS class look come from the theme that this script
-# installs next to the window manager.
+# Openbox is an X11 window manager built against the upstream X11 client stack.
 #
 # The build host can carry include and pkg-config search paths for an unrelated
 # toolchain.  Clang honours CPATH even under -nostdinc and pkg-config prefers
@@ -32,8 +29,6 @@ STAGE="$WORKROOT/stage"
 LOG_DIR="$WORKROOT/logs"
 STAGE_PREFIX="$STAGE/usr/local"
 CC_WRAPPER="$ROOT_DIR/tools/akaos-cc-x86_64.sh"
-THEME_NAME="hellodesktop"
-THEME_SOURCE="$ROOT_DIR/userspace/share/themes/$THEME_NAME/openbox-3"
 
 for command_name in curl sha256sum tar clang pkg-config make; do
     if ! command -v "$command_name" >/dev/null 2>&1; then
@@ -61,11 +56,6 @@ for required_library in libX11.so.6 libXext.so.6 libXrender.so.1 libpng16.so.16;
         exit 2
     fi
 done
-if [[ ! -f "$THEME_SOURCE/themerc" ]]; then
-    echo "Missing the helloDesktop theme in $THEME_SOURCE" >&2
-    echo "Run tools/generate-hellodesktop-theme.py first." >&2
-    exit 2
-fi
 
 mkdir -p "$SRC_DIR" "$BUILD_ROOT" "$STAGE" "$LOG_DIR"
 
@@ -183,66 +173,4 @@ for subtree in include lib share bin etc; do
     fi
 done
 
-# Install the helloDesktop theme.
-#
-# The theme carries the masks of the three traffic light buttons of the macOS
-# class look, and the window manager tints each mask with the colour of the
-# button, so the three buttons of a window frame carry their own colour.
-THEME_TARGET="$GRAPHICS_SYSROOT/usr/local/share/themes/$THEME_NAME/openbox-3"
-mkdir -p "$THEME_TARGET"
-cp -f "$THEME_SOURCE"/* "$THEME_TARGET/"
-
-# Point the window manager at the theme, and put the traffic light buttons on
-# the left of the title bar in the order of macOS: close, minimize, maximize.
-RC_XML="$GRAPHICS_SYSROOT/usr/local/etc/xdg/openbox/rc.xml"
-if [[ ! -f "$RC_XML" ]]; then
-    echo "[openbox] the window manager configuration file is missing from the graphics sysroot" >&2
-    exit 1
-fi
-python3 - "$RC_XML" "$THEME_NAME" <<'PYTHON'
-import re
-import sys
-
-path, theme_name = sys.argv[1], sys.argv[2]
-with open(path, encoding="utf-8") as handle:
-    text = handle.read()
-
-# The theme section of the configuration is changed in place, so that the
-# rest of the file of the window manager keeps the form it was written in.
-section = re.search(r"<theme\b[^>]*>.*?</theme>", text, re.S)
-if section is None:
-    raise SystemExit("the configuration has no theme section")
-body = section.group(0)
-
-
-def replace(element, value):
-    global body
-    pattern = r"(<%s\b[^>]*>)(.*?)(</%s>)" % (element, element)
-    if not re.search(pattern, body, re.S):
-        raise SystemExit("the configuration has no %s element" % element)
-    body = re.sub(pattern, lambda match: match.group(1) + value + match.group(3),
-                  body, count=1, flags=re.S)
-
-
-replace("name", theme_name)
-replace("titleLayout", "CIML")
-text = text[:section.start()] + body + text[section.end():]
-with open(path, "w", encoding="utf-8") as handle:
-    handle.write(text)
-PYTHON
-
-if ! grep -q "<titleLayout>CIML</titleLayout>" "$RC_XML"; then
-    echo "[openbox] the traffic light buttons were not placed on the left" >&2
-    exit 1
-fi
-if ! grep -q ">$THEME_NAME<" "$RC_XML"; then
-    echo "[openbox] the helloDesktop theme was not selected" >&2
-    exit 1
-fi
-if [[ ! -f "$THEME_TARGET/themerc" || ! -f "$THEME_TARGET/close.xbm" ||
-      ! -f "$THEME_TARGET/iconify.xbm" || ! -f "$THEME_TARGET/max.xbm" ]]; then
-    echo "[openbox] the helloDesktop theme is missing its masks" >&2
-    exit 1
-fi
-
-echo "[DONE] Upstream Openbox $VERSION with the helloDesktop theme"
+echo "[DONE] Upstream Openbox $VERSION"

@@ -1,0 +1,384 @@
+// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <ctime>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "base/dbus.h"
+#include "base/event_loop.h"
+#include "base/settings.h"
+#include "softwareupdate/softwareupdate.h"
+#include "support/wait.h"
+
+using namespace onyx::base;
+using namespace std::chrono_literals;
+
+static const char kPackageKit[] = "org.freedesktop.PackageKit";
+static const char kPackageKitPath[] = "/org/freedesktop/PackageKit";
+
+namespace {
+
+struct Notice {
+    uint32_t replacesId;
+    std::string summary;
+    std::string body;
+    std::vector<std::string> actions;
+};
+
+using PackageEntry = std::tuple<uint32_t, std::string, std::string>;
+
+// PackageKit, the notification server and the session, on a connection of
+// their own, so every call crosses the bus. PackageKit is on the system bus,
+// which the session bus stands in for.
+class Fakes
+{
+public:
+    Fakes()
+        : m_bus(dbus::Connection::open(dbus::Connection::Bus::Session))
+    {
+        m_daemon = std::make_unique<dbus::Object>(m_bus.get(), kPackageKitPath, kPackageKit);
+        m_daemon->addMethod("CreateTransaction", [this] { return createTransaction(); });
+        m_daemon->addMethod("GetTransactionList", [this] {
+            std::vector<dbus::ObjectPath> paths;
+            if (!m_held.empty())
+                paths.push_back({m_held});
+            return paths;
+        });
+        EXPECT_TRUE(m_daemon->publish());
+
+        m_notifications = std::make_unique<dbus::Object>(m_bus.get(), "/org/freedesktop/Notifications",
+                                                         "org.freedesktop.Notifications");
+        m_notifications->addMethod("Notify", "susssasa{sv}i", "u", [this](dbus::MethodCall &call) {
+            std::string appName;
+            uint32_t replacesId = 0;
+            std::string icon;
+            std::string summary;
+            std::string body;
+            std::vector<std::string> actions;
+            dbus::VariantMap hints;
+            int32_t timeout = 0;
+            ASSERT_TRUE(call.read(appName, replacesId, icon, summary, body, actions, hints, timeout));
+            notices.push_back({replacesId, summary, body, actions});
+            call.reply(replacesId ? replacesId : uint32_t(notices.size()));
+        });
+        m_notifications->addMethod("CloseNotification", [](uint32_t) {});
+        m_notifications->addSignal("NotificationClosed", "uu");
+        m_notifications->addSignal("ActionInvoked", "us");
+        EXPECT_TRUE(m_notifications->publish());
+
+        m_session = std::make_unique<dbus::Object>(m_bus.get(), "/Session", "org.onyx.Session");
+        m_session->addMethod("reboot", [this] { calls.push_back("reboot"); });
+        EXPECT_TRUE(m_session->publish());
+
+        EXPECT_TRUE(m_bus->requestName("org.freedesktop.Notifications"));
+        EXPECT_TRUE(m_bus->requestName("org.onyx.Session"));
+    }
+
+    bool registerPackageKit() { return m_bus->requestName(kPackageKit); }
+
+    void click(uint32_t id) { m_notifications->emitSignal("ActionInvoked", id, std::string("default")); }
+
+    // The update held by holdUpdate.
+    void finishUpdate()
+    {
+        const std::string path = std::exchange(m_held, std::string());
+        updates.clear();
+        m_objects[path]->emitSignal("Finished", uint32_t(1), uint32_t(10));
+    }
+
+    std::vector<PackageEntry> updates = {
+        {5, "tzdata;2026f-0+deb13u1;all;debian-stable-updates", "time zone and daylight-saving time data"},
+        {8, "openssl;3.5.4-1~deb13u2;amd64;debian-security", "Secure Sockets Layer toolkit"},
+    };
+    bool failRefresh = false;
+    // Leaves an update running until finishUpdate() or Cancel.
+    bool holdUpdate = false;
+
+    // PackageKit's methods and the session's reboot, in order.
+    std::vector<std::string> calls;
+    std::vector<Notice> notices;
+
+private:
+    dbus::ObjectPath createTransaction()
+    {
+        const std::string path = "/" + std::to_string(++m_transactions) + "_test";
+        auto object = std::make_unique<dbus::Object>(m_bus.get(), path, "org.freedesktop.PackageKit.Transaction");
+        dbus::Object *transaction = object.get();
+        object->addProperty("Role", [] { return uint32_t(22); });
+        object->addProperty("TransactionFlags", [] { return uint64_t(1) << 1; });
+        object->addProperty("Status", [] { return uint32_t(8); });
+        object->addProperty("Percentage", [] { return uint32_t(30); });
+        object->addProperty("AllowCancel", [] { return true; });
+        object->addSignal("Packages", "a(uss)");
+        object->addSignal("ErrorCode", "us");
+        object->addSignal("Finished", "uu");
+        object->addMethod("SetHints", [](const std::vector<std::string> &) {});
+        object->addMethod("Cancel", [this, transaction, path] {
+            calls.push_back("Cancel");
+            if (path == m_held) {
+                m_held.clear();
+                transaction->emitSignal("Finished", uint32_t(3), uint32_t(10));
+            }
+        });
+        object->addMethod("RefreshCache", [this, transaction](bool) {
+            calls.push_back("RefreshCache");
+            if (failRefresh)
+                transaction->emitSignal("ErrorCode", uint32_t(2), std::string("No network connection"));
+            transaction->emitSignal("Finished", uint32_t(failRefresh ? 2 : 1), uint32_t(10));
+        });
+        object->addMethod("GetUpdates", [this, transaction](uint64_t) {
+            calls.push_back("GetUpdates");
+            transaction->emitSignal("Packages", updates);
+            transaction->emitSignal("Finished", uint32_t(1), uint32_t(10));
+        });
+        object->addMethod("UpdatePackages", [this, path](uint64_t, const std::vector<std::string> &) {
+            calls.push_back("UpdatePackages");
+            m_held = path;
+            heldObject()->emitPropertiesChanged({"Status", "Percentage", "AllowCancel"});
+            if (!holdUpdate)
+                finishUpdate();
+        });
+        EXPECT_TRUE(object->publish());
+        m_objects[path] = std::move(object);
+        return {path};
+    }
+
+    dbus::Object *heldObject() { return m_objects[m_held].get(); }
+
+    std::unique_ptr<dbus::Connection> m_bus;
+    std::unique_ptr<dbus::Object> m_daemon;
+    std::unique_ptr<dbus::Object> m_notifications;
+    std::unique_ptr<dbus::Object> m_session;
+    std::map<std::string, std::unique_ptr<dbus::Object>> m_objects;
+    int m_transactions = 0;
+    std::string m_held;
+};
+
+class SoftwareUpdateTest : public testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        char directory[] = "/tmp/softwareupdate-test-XXXXXX";
+        ASSERT_TRUE(mkdtemp(directory));
+        m_directory = directory;
+        settings = std::make_unique<Settings>(m_directory + "/services.conf");
+    }
+
+    void TearDown() override
+    {
+        service.reset();
+        settings.reset();
+        std::filesystem::remove_all(m_directory);
+    }
+
+    void start(bool withPackageKit = true)
+    {
+        if (withPackageKit)
+            ASSERT_TRUE(fakes.registerPackageKit());
+        service.reset();
+        m_properties.clear();
+        service = std::make_unique<SoftwareUpdate>(dbus::Connection::session(), dbus::Connection::session(),
+                                                   *settings);
+        service->openSettings = [this] { ++settingsOpened; };
+        service->bootId = [this] { return boot; };
+        ASSERT_TRUE(service->publish());
+        m_proxy = dbus::Proxy(dbus::Connection::session(), dbus::Connection::session()->uniqueName(),
+                              "/org/onyx/Services/SoftwareUpdate", "org.onyx.Services.SoftwareUpdate");
+        m_changed = m_proxy.onPropertiesChanged([this](const dbus::VariantMap &changed,
+                                                       const std::vector<std::string> &) {
+            for (const auto &[name, value] : changed)
+                m_properties.insert_or_assign(name, value);
+        });
+    }
+
+    size_t updateCount()
+    {
+        std::optional<dbus::Reply> reply;
+        dbus::PendingCall pending = m_proxy.getPropertyAsync("updates", [&](const dbus::Reply &answer) {
+            reply = answer;
+        });
+        testsupport::waitFor(loop, [&] { return reply.has_value(); });
+        const std::optional<dbus::Variant> value = reply ? reply->value<dbus::Variant>() : std::nullopt;
+        using Entries = std::vector<std::tuple<std::string, std::string, std::string>>;
+        return value ? value->get<Entries>().value_or(Entries()).size() : 0;
+    }
+
+    // As the last PropertiesChanged had it.
+    std::string state()
+    {
+        const auto it = m_properties.find("state");
+        return it == m_properties.end() ? std::string() : it->second.value<std::string>();
+    }
+
+    // Asks the service, which answers on this thread, so the call cannot block.
+    std::string read(const std::string &name)
+    {
+        std::optional<dbus::Reply> reply;
+        dbus::PendingCall pending = m_proxy.getPropertyAsync(name, [&](const dbus::Reply &answer) { reply = answer; });
+        testsupport::waitFor(loop, [&] { return reply.has_value(); });
+        const std::optional<dbus::Variant> value = reply ? reply->value<dbus::Variant>() : std::nullopt;
+        return value ? value->get<std::string>().value_or(std::string()) : std::string();
+    }
+
+    // Calls the service as Settings does; the reply comes once the loop runs.
+    std::optional<dbus::Reply> call(const std::string &method)
+    {
+        std::optional<dbus::Reply> reply;
+        dbus::PendingCall pending = m_proxy.callAsync(method, [&](const dbus::Reply &answer) { reply = answer; });
+        testsupport::waitFor(loop, [&] { return reply.has_value(); });
+        return reply;
+    }
+
+    bool settlesIn(const std::string &expected)
+    {
+        return testsupport::waitFor(loop, [&] { return state() == expected; });
+    }
+
+    bool called(const std::string &method)
+    {
+        return testsupport::waitFor(loop, [&] {
+            return std::find(fakes.calls.begin(), fakes.calls.end(), method) != fakes.calls.end();
+        });
+    }
+
+    void settle() { testsupport::wait(loop, 150ms); }
+
+    EventLoop loop;
+    Fakes fakes;
+    std::unique_ptr<Settings> settings;
+    std::unique_ptr<SoftwareUpdate> service;
+    std::string boot = "boot-a";
+    int settingsOpened = 0;
+
+private:
+    std::string m_directory;
+    dbus::Proxy m_proxy;
+    dbus::Match m_changed;
+    dbus::VariantMap m_properties;
+};
+
+} // namespace
+
+TEST_F(SoftwareUpdateTest, ASessionStartsFromTheKnownLists)
+{
+    start();
+    ASSERT_TRUE(settlesIn("available"));
+    EXPECT_EQ(fakes.calls, (std::vector<std::string> {"GetUpdates"}));
+    settle();
+    EXPECT_TRUE(fakes.notices.empty());
+    EXPECT_FALSE(settings->contains("SoftwareUpdate/LastCheck"));
+}
+
+TEST_F(SoftwareUpdateTest, AnInstallSuggestsARestart)
+{
+    start();
+    ASSERT_TRUE(settlesIn("available"));
+    ASSERT_TRUE(call("update"));
+    ASSERT_TRUE(settlesIn("restart"));
+    EXPECT_EQ(fakes.calls, (std::vector<std::string> {"GetUpdates", "UpdatePackages", "GetUpdates"}));
+    EXPECT_EQ(settings->stringValue("SoftwareUpdate/RestartBoot"), "boot-a");
+    ASSERT_TRUE(testsupport::waitFor(loop, [&] { return fakes.notices.size() == 1; }));
+    EXPECT_EQ(fakes.notices[0].summary, "Updates Installed");
+    EXPECT_EQ(fakes.notices[0].body, "Restart the computer to finish installing them.");
+    EXPECT_EQ(fakes.notices[0].actions, (std::vector<std::string> {"default", ""}));
+
+    ASSERT_TRUE(call("restart"));
+    ASSERT_TRUE(called("reboot"));
+}
+
+TEST_F(SoftwareUpdateTest, TheSuggestionLastsUntilTheNextBoot)
+{
+    fakes.updates.clear();
+    settings->setValue("SoftwareUpdate/RestartBoot", std::string("boot-a"));
+    start();
+    ASSERT_TRUE(settlesIn("restart"));
+
+    // Another start in the same boot still suggests it; the next boot does not.
+    start();
+    ASSERT_TRUE(settlesIn("restart"));
+    boot = "boot-b";
+    start();
+    ASSERT_TRUE(settlesIn("up-to-date"));
+}
+
+TEST_F(SoftwareUpdateTest, SettingsStopsAnUpdate)
+{
+    fakes.holdUpdate = true;
+    start();
+    ASSERT_TRUE(settlesIn("available"));
+    ASSERT_TRUE(call("update"));
+    ASSERT_TRUE(settlesIn("updating"));
+    ASSERT_TRUE(called("UpdatePackages"));
+    ASSERT_TRUE(call("cancel"));
+    ASSERT_TRUE(settlesIn("available"));
+    EXPECT_EQ(fakes.calls, (std::vector<std::string> {"GetUpdates", "UpdatePackages", "Cancel"}));
+    EXPECT_EQ(read("error"), "");
+    EXPECT_EQ(updateCount(), 2u);
+    EXPECT_FALSE(settings->contains("SoftwareUpdate/RestartBoot"));
+}
+
+TEST_F(SoftwareUpdateTest, ARestartedServiceFollowsTheRunningUpdate)
+{
+    fakes.holdUpdate = true;
+    start();
+    ASSERT_TRUE(settlesIn("available"));
+    ASSERT_TRUE(call("update"));
+    ASSERT_TRUE(called("UpdatePackages"));
+
+    // The update goes on in PackageKit while the service is replaced.
+    start();
+    ASSERT_TRUE(settlesIn("updating"));
+    EXPECT_EQ(read("phase"), "downloading");
+    fakes.finishUpdate();
+    ASSERT_TRUE(settlesIn("restart"));
+    ASSERT_TRUE(testsupport::waitFor(loop, [&] { return fakes.notices.size() == 1; }));
+    EXPECT_EQ(fakes.notices[0].summary, "Updates Installed");
+}
+
+TEST_F(SoftwareUpdateTest, ACheckFromSettingsDoesNotNotify)
+{
+    start();
+    ASSERT_TRUE(settlesIn("available"));
+    ASSERT_TRUE(call("check"));
+    ASSERT_TRUE(testsupport::waitFor(loop, [&] { return fakes.calls.size() == 3; }));
+    ASSERT_TRUE(settlesIn("available"));
+    settle();
+    EXPECT_TRUE(fakes.notices.empty());
+}
+
+TEST_F(SoftwareUpdateTest, WithoutPackageKitNothingHappens)
+{
+    start(false);
+    settle();
+    settle();
+    EXPECT_EQ(read("state"), "unknown");
+    EXPECT_TRUE(fakes.calls.empty());
+    EXPECT_TRUE(fakes.notices.empty());
+    std::optional<dbus::Reply> reply = call("check");
+    ASSERT_TRUE(reply);
+    settle();
+    EXPECT_TRUE(fakes.calls.empty());
+}
+
+TEST_F(SoftwareUpdateTest, PackageKitInstalledLaterIsFoundOnACheck)
+{
+    start(false);
+    settle();
+    EXPECT_EQ(read("state"), "unknown");
+    ASSERT_TRUE(fakes.registerPackageKit());
+    ASSERT_TRUE(call("check"));
+    ASSERT_TRUE(settlesIn("available"));
+    EXPECT_EQ(fakes.calls, (std::vector<std::string> {"GetUpdates"}));
+}

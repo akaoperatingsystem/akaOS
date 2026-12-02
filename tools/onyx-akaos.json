@@ -2,20 +2,20 @@
   "format": 1,
   "entries": [
     {
-      "path": "cutefish-toolkit/src/base/CMakeLists.txt",
+      "path": "onyx-toolkit/src/base/CMakeLists.txt",
       "before_sha256": "af03c4f9dc7e1bf068abccdbb8cc39ed5bdda24e5f38674e6b65dd8d7e0361ed",
-      "after_sha256": "752c7b68ea5871c2661f6ef1431f00d8d2408bc0c6e00b18fa09b7a84bd2fe42",
+      "after_sha256": "9672fdacb9c1d8c55e8d93f99c59c48b64bdb7bbab66a623de0218863c7423ba",
       "hunks": [
         {
-          "old": "    CUTEFISH_LOCALE_DIR=\"${CMAKE_INSTALL_FULL_LOCALEDIR}\"\n)\n\ntarget_link_libraries(cutefish-toolkit-base\n    PRIVATE\n        PkgConfig::Icu\n        PkgConfig::Systemd\n        Threads::Threads\n)\n\ninstall(TARGETS cutefish-toolkit-base EXPORT CutefishToolkitTargets\n",
-          "new": "    CUTEFISH_LOCALE_DIR=\"${CMAKE_INSTALL_FULL_LOCALEDIR}\"\n)\n\nif(DEFINED AKAOS_SYSROOT AND EXISTS \"${AKAOS_SYSROOT}/usr/local/lib/libintl.a\")\n    set(AKAOS_TOOLKIT_INTL_LIB \"${AKAOS_SYSROOT}/usr/local/lib/libintl.a\")\nelse()\n    set(AKAOS_TOOLKIT_INTL_LIB \"\")\nendif()\n\ntarget_link_libraries(cutefish-toolkit-base\n    PRIVATE\n        PkgConfig::Icu\n        PkgConfig::Systemd\n        Threads::Threads\n        ${AKAOS_TOOLKIT_INTL_LIB}\n)\n\ninstall(TARGETS cutefish-toolkit-base EXPORT CutefishToolkitTargets\n"
+          "old": "    ONYX_LOCALE_DIR=\"${CMAKE_INSTALL_FULL_LOCALEDIR}\"\n)\n\ntarget_link_libraries(onyx-toolkit-base\n    PRIVATE\n        PkgConfig::Icu\n        PkgConfig::Systemd\n        Threads::Threads\n)\n\ninstall(TARGETS onyx-toolkit-base EXPORT OnyxToolkitTargets\n",
+          "new": "    ONYX_LOCALE_DIR=\"${CMAKE_INSTALL_FULL_LOCALEDIR}\"\n)\n\nif(DEFINED AKAOS_SYSROOT AND EXISTS \"${AKAOS_SYSROOT}/usr/local/lib/libintl.a\")\n    set(AKAOS_TOOLKIT_INTL_LIB \"${AKAOS_SYSROOT}/usr/local/lib/libintl.a\")\nelse()\n    set(AKAOS_TOOLKIT_INTL_LIB \"\")\nendif()\n\ntarget_link_libraries(onyx-toolkit-base\n    PRIVATE\n        PkgConfig::Icu\n        PkgConfig::Systemd\n        Threads::Threads\n        ${AKAOS_TOOLKIT_INTL_LIB}\n)\n\ninstall(TARGETS onyx-toolkit-base EXPORT OnyxToolkitTargets\n"
         }
       ]
     },
     {
-      "path": "cutefish-toolkit/src/base/event_loop.cpp",
+      "path": "onyx-toolkit/src/base/event_loop.cpp",
       "before_sha256": "4a9ac911f3baf53554fb257cabcb2315fd43438e00222dd7578fd12fbcbec8ec",
-      "after_sha256": "088cd0df7b755ed82652e3c3a6aec6b21a127bc412f9cb28d2bf27e0a866e4b0",
+      "after_sha256": "da09c3689df17c9b3aa865c5edbac91804ba1c78b4fb97d9a79d2d2a0ceb2bf9",
       "hunks": [
         {
           "old": "\n#include <algorithm>\n#include <cerrno>\n#include <cstdio>\n#include <sys/epoll.h>\n#include <sys/eventfd.h>\n#include <sys/timerfd.h>\n#include <unistd.h>\n\n#include \"base/auto_reset.h\"\n",
@@ -44,17 +44,17 @@
       ]
     },
     {
-      "path": "cutefish-toolkit/src/gpu/egl_context.cpp",
+      "path": "onyx-toolkit/src/gpu/egl_context.cpp",
       "before_sha256": "c4742739c7c3e767466a09f86456051cb4ec9d6e9b4eeb819df0035aaf8b48bf",
-      "after_sha256": "c133568e00c20772308d5d4fcd0ec7912f6b79f537e3868f7c1bbee99905879f",
+      "after_sha256": "bd1850499d0167e0c4d4712e2f6020ad0065579d9967eb6f2b22b0d0030d8524",
       "hunks": [
         {
           "old": "    self->m_initializer = std::thread([self, display] {\n        self->m_initialized = self->initialize(display);\n        // The context is made current again on the thread that draws.\n        if (self->m_initialized)\n            eglMakeCurrent(self->m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);\n        eglReleaseThread();\n    });\n    return context;\n}\n",
           "new": "    self->m_initializer = std::thread([self, display] {\n        self->m_initialized = self->initialize(display);\n        // The context is made current again on the thread that draws.\n        if (self->m_initialized && !self->m_isSoftware && self->m_display != EGL_NO_DISPLAY) {\n            eglMakeCurrent(self->m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);\n            eglReleaseThread();\n        }\n    });\n    return context;\n}\n"
         },
         {
-          "old": "    m_initializer.join();\n    if (!m_initialized)\n        std::exit(1);\n    eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, m_context);\n}\n\nbool EglContext::initialize(wl_display* display)\n{\n    m_display = eglGetPlatformDisplay(EGL_PLATFORM_WAYLAND_KHR, display, nullptr);\n    if (m_display == EGL_NO_DISPLAY || !eglInitialize(m_display, nullptr, nullptr)) {\n        fprintf(stderr, \"cutefish-toolkit: cannot initialise EGL\\n\");\n",
-          "new": "    m_initializer.join();\n    if (!m_initialized)\n        std::exit(1);\n    if (!m_isSoftware && m_display != EGL_NO_DISPLAY)\n        eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, m_context);\n}\n\nbool EglContext::initialize(wl_display* display)\n{\n    if (!std::getenv(\"AKAOS_ALLOW_SOFTWARE_EGL\")\n        && ::access(\"/dev/dri/renderD128\", F_OK) != 0) {\n        m_isSoftware = true;\n        return true;\n    }\n    m_display = eglGetPlatformDisplay(EGL_PLATFORM_WAYLAND_KHR, display, nullptr);\n    if (m_display == EGL_NO_DISPLAY || !eglInitialize(m_display, nullptr, nullptr)) {\n        fprintf(stderr, \"cutefish-toolkit: cannot initialise EGL\\n\");\n"
+          "old": "    m_initializer.join();\n    if (!m_initialized)\n        std::exit(1);\n    eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, m_context);\n}\n\nbool EglContext::initialize(wl_display* display)\n{\n    m_display = eglGetPlatformDisplay(EGL_PLATFORM_WAYLAND_KHR, display, nullptr);\n    if (m_display == EGL_NO_DISPLAY || !eglInitialize(m_display, nullptr, nullptr)) {\n        fprintf(stderr, \"onyx-toolkit: cannot initialise EGL\\n\");\n",
+          "new": "    m_initializer.join();\n    if (!m_initialized)\n        std::exit(1);\n    if (!m_isSoftware && m_display != EGL_NO_DISPLAY)\n        eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, m_context);\n}\n\nbool EglContext::initialize(wl_display* display)\n{\n    if (!std::getenv(\"AKAOS_ALLOW_SOFTWARE_EGL\")\n        && ::access(\"/dev/dri/renderD128\", F_OK) != 0) {\n        m_isSoftware = true;\n        return true;\n    }\n    m_display = eglGetPlatformDisplay(EGL_PLATFORM_WAYLAND_KHR, display, nullptr);\n    if (m_display == EGL_NO_DISPLAY || !eglInitialize(m_display, nullptr, nullptr)) {\n        fprintf(stderr, \"onyx-toolkit: cannot initialise EGL\\n\");\n"
         },
         {
           "old": "        const GLubyte* value = glGetString(name);\n        return std::string(value ? reinterpret_cast<const char*>(value) : \"\");\n    };\n    m_programCache = std::make_unique<ProgramCache>(glString(GL_VENDOR) + \"\\n\" + glString(GL_RENDERER) + \"\\n\"\n                                                    + glString(GL_VERSION));\n    GrContextOptions options;\n    options.fPersistentCache = m_programCache.get();\n",
@@ -63,9 +63,9 @@
       ]
     },
     {
-      "path": "cutefish-toolkit/src/gpu/egl_context.h",
+      "path": "onyx-toolkit/src/gpu/egl_context.h",
       "before_sha256": "ef59322f2f0726c19dfb4f737ab8008c40af5628ad876048e5b7684e0444dc93",
-      "after_sha256": "acb07c258498d3f4deceb59a468ffb693d490ac2a2c3382306d21d38205c9b45",
+      "after_sha256": "51472865a19c588546c58fcfc2c98a26b14f60282a633a16330100f09c25fabb",
       "hunks": [
         {
           "old": "        waitUntilReady();\n        return m_stencilBits;\n    }\n\n    // Swaps never wait for a frame callback: windows pace themselves.\n    EGLSurface createSurface(wl_egl_window* window);\n",
@@ -78,9 +78,9 @@
       ]
     },
     {
-      "path": "cutefish-toolkit/src/ui/bitmap_painter.cpp",
+      "path": "onyx-toolkit/src/ui/bitmap_painter.cpp",
       "before_sha256": "9180e91d81ec8bdbe26788b13885b79d5ef411bc2bcb93dc03b26f49e68107e0",
-      "after_sha256": "42562ebfa40644d159dfd335047160103bfa2e9343a203f1fb62bf83a19ef27d",
+      "after_sha256": "ac8ff532776ea1f3feaec130fe0a6812c073a831138fc2388dd528240ae20b36",
       "hunks": [
         {
           "old": "{\n    if (!m_canvas || bitmap.isNull() || target.isEmpty())\n        return;\n    const sk_sp<SkImage> image = SkImages::RasterFromPixmapCopy(skPixmap(bitmap));\n    if (!image)\n        return;\n    SkPaint paint;\n",
@@ -89,13 +89,13 @@
       ]
     },
     {
-      "path": "cutefish-toolkit/src/wayland/wayland_window.cpp",
+      "path": "onyx-toolkit/src/wayland/wayland_window.cpp",
       "before_sha256": "956341b484cc0b96452d0e691fa081c30169802a2b9659beb896f04bea79c325",
-      "after_sha256": "2eec1ac372aa173bfbab1972f683c75d4b35b9d8e1f54be6e976071fd8cea7ae",
+      "after_sha256": "e1b2ad49fe7f184c6b5cfbd799d1e43ffc82d7af95689ea5c26c72ce8f294fa9",
       "hunks": [
         {
-          "old": "#include <GLES3/gl3.h>\n#include <algorithm>\n#include <cmath>\n#include <wayland-egl.h>\n\n#include <cutefish-main-menu-v1-client-protocol.h>\n",
-          "new": "#include <GLES3/gl3.h>\n#include <algorithm>\n#include <cmath>\n#include <cstring>\n#include <fcntl.h>\n#include <sys/mman.h>\n#include <unistd.h>\n#include <wayland-client.h>\n#include <wayland-egl.h>\n\n#include <cutefish-main-menu-v1-client-protocol.h>\n"
+          "old": "#include <GLES3/gl3.h>\n#include <algorithm>\n#include <cmath>\n#include <wayland-egl.h>\n\n#include <onyx-main-menu-v1-client-protocol.h>\n",
+          "new": "#include <GLES3/gl3.h>\n#include <algorithm>\n#include <cmath>\n#include <cstring>\n#include <fcntl.h>\n#include <sys/mman.h>\n#include <unistd.h>\n#include <wayland-client.h>\n#include <wayland-egl.h>\n\n#include <onyx-main-menu-v1-client-protocol.h>\n"
         },
         {
           "old": "{\n}\n\nWaylandWindow::~WaylandWindow()\n{\n    for (SubsurfaceClient* client : std::vector<SubsurfaceClient*>(m_subsurfaces))\n        client->parentGone();\n    auto& gpu = *m_gpu;\n    if (m_eglSurface != EGL_NO_SURFACE) {\n        gpu.makeCurrent(m_eglSurface);\n",
@@ -103,7 +103,7 @@
         },
         {
           "old": "    auto& gpu = *m_gpu;\n    const int width = int(std::lround(size.width * bufferScale(scale)));\n    const int height = int(std::lround(size.height * bufferScale(scale)));\n    if (!m_eglWindow) {\n        m_eglWindow = wl_egl_window_create(m_shell->surface(), width, height);\n        m_eglSurface = gpu.createSurface(m_eglWindow);\n",
-          "new": "    auto& gpu = *m_gpu;\n    const int width = int(std::lround(size.width * bufferScale(scale)));\n    const int height = int(std::lround(size.height * bufferScale(scale)));\n    if (width <= 0 || height <= 0)\n        return false;\n\n    if (gpu.isSoftware() && m_connection->shm()) {\n        if (width != m_bufferWidth || height != m_bufferHeight) {\n            m_bufferWidth = width;\n            m_bufferHeight = height;\n            m_shmDrawn = false;\n        }\n        const size_t stride = size_t(width) * 4;\n        const size_t byteSize = stride * size_t(height);\n        if (!m_shmDrawn || m_shmPixels.size() != byteSize)\n            m_shmPixels.assign(byteSize, 0);\n        const SkImageInfo info = SkImageInfo::Make(width, height, kBGRA_8888_SkColorType, kPremul_SkAlphaType);\n        const SkSurfaceProps properties = application->text().surfaceProps();\n        const sk_sp<SkSurface> surface = SkSurfaces::WrapPixels(info, m_shmPixels.data(), stride, &properties);\n        if (!surface)\n            return false;\n        const bool hadFrame = m_shmDrawn;\n        const std::vector<Rect> damage = paint(surface->getCanvas(), hadFrame ? 1 : 0);\n        m_shmDrawn = true;\n\n        ShmSlot* chosen = nullptr;\n        for (ShmSlot& slot : m_shmSlots) {\n            if (!slot.busy) {\n                chosen = &slot;\n                break;\n            }\n        }\n        if (!chosen)\n            chosen = &m_shmSlots[0];\n        if (!chosen->buffer || chosen->width != width || chosen->height != height || chosen->busy) {\n            if (chosen->buffer) {\n                wl_buffer_destroy(chosen->buffer);\n                chosen->buffer = nullptr;\n            }\n            if (chosen->data && chosen->data != MAP_FAILED) {\n                munmap(chosen->data, chosen->size);\n                chosen->data = nullptr;\n                chosen->size = 0;\n            }\n            const int fd = memfd_create(\"cutefish-window\", MFD_CLOEXEC);\n            if (fd < 0 || ftruncate(fd, off_t(byteSize)) < 0) {\n                if (fd >= 0) close(fd);\n                return false;\n            }\n            void* mapped = mmap(nullptr, byteSize, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);\n            if (mapped == MAP_FAILED) {\n                close(fd);\n                return false;\n            }\n            wl_shm_pool* pool = wl_shm_create_pool(m_connection->shm(), fd, int32_t(byteSize));\n            wl_buffer* buffer = wl_shm_pool_create_buffer(pool, 0, width, height, int32_t(stride),\n                                                          WL_SHM_FORMAT_ARGB8888);\n            wl_shm_pool_destroy(pool);\n            close(fd);\n            if (!buffer) {\n                munmap(mapped, byteSize);\n                return false;\n            }\n            wl_buffer_add_listener(buffer, &kShmBufferListener, chosen);\n            chosen->buffer = buffer;\n            chosen->data = mapped;\n            chosen->size = byteSize;\n            chosen->width = width;\n            chosen->height = height;\n            chosen->busy = false;\n        }\n        std::memcpy(chosen->data, m_shmPixels.data(), byteSize);\n        chosen->busy = true;\n        noteFrameDrawn(m_window, width, height, false);\n\n        for (SubsurfaceClient* client : std::vector<SubsurfaceClient*>(m_subsurfaces))\n            client->parentCommitting();\n        m_shell->prepareCommit(int(size.width), int(size.height), opaque);\n        wl_surface_attach(m_shell->surface(), chosen->buffer, 0, 0);\n        if (!hadFrame || damage.empty()) {\n            wl_surface_damage_buffer(m_shell->surface(), 0, 0, width, height);\n        } else {\n            for (const Rect& rect : damage)\n                wl_surface_damage_buffer(m_shell->surface(), rect.x, rect.y, rect.width, rect.height);\n        }\n        wl_surface_commit(m_shell->surface());\n        for (SubsurfaceClient* client : std::vector<SubsurfaceClient*>(m_subsurfaces))\n            client->parentCommitted();\n        return true;\n    }\n\n    if (!m_eglWindow) {\n        m_eglWindow = wl_egl_window_create(m_shell->surface(), width, height);\n        m_eglSurface = gpu.createSurface(m_eglWindow);\n"
+          "new": "    auto& gpu = *m_gpu;\n    const int width = int(std::lround(size.width * bufferScale(scale)));\n    const int height = int(std::lround(size.height * bufferScale(scale)));\n    if (width <= 0 || height <= 0)\n        return false;\n\n    if (gpu.isSoftware() && m_connection->shm()) {\n        if (width != m_bufferWidth || height != m_bufferHeight) {\n            m_bufferWidth = width;\n            m_bufferHeight = height;\n            m_shmDrawn = false;\n        }\n        const size_t stride = size_t(width) * 4;\n        const size_t byteSize = stride * size_t(height);\n        if (!m_shmDrawn || m_shmPixels.size() != byteSize)\n            m_shmPixels.assign(byteSize, 0);\n        const SkImageInfo info = SkImageInfo::Make(width, height, kBGRA_8888_SkColorType, kPremul_SkAlphaType);\n        const SkSurfaceProps properties = application->text().surfaceProps();\n        const sk_sp<SkSurface> surface = SkSurfaces::WrapPixels(info, m_shmPixels.data(), stride, &properties);\n        if (!surface)\n            return false;\n        const bool hadFrame = m_shmDrawn;\n        const std::vector<Rect> damage = paint(surface->getCanvas(), hadFrame ? 1 : 0);\n        m_shmDrawn = true;\n\n        ShmSlot* chosen = nullptr;\n        for (ShmSlot& slot : m_shmSlots) {\n            if (!slot.busy) {\n                chosen = &slot;\n                break;\n            }\n        }\n        if (!chosen)\n            chosen = &m_shmSlots[0];\n        if (!chosen->buffer || chosen->width != width || chosen->height != height || chosen->busy) {\n            if (chosen->buffer) {\n                wl_buffer_destroy(chosen->buffer);\n                chosen->buffer = nullptr;\n            }\n            if (chosen->data && chosen->data != MAP_FAILED) {\n                munmap(chosen->data, chosen->size);\n                chosen->data = nullptr;\n                chosen->size = 0;\n            }\n            const int fd = memfd_create(\"onyx-window\", MFD_CLOEXEC);\n            if (fd < 0 || ftruncate(fd, off_t(byteSize)) < 0) {\n                if (fd >= 0) close(fd);\n                return false;\n            }\n            void* mapped = mmap(nullptr, byteSize, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);\n            if (mapped == MAP_FAILED) {\n                close(fd);\n                return false;\n            }\n            wl_shm_pool* pool = wl_shm_create_pool(m_connection->shm(), fd, int32_t(byteSize));\n            wl_buffer* buffer = wl_shm_pool_create_buffer(pool, 0, width, height, int32_t(stride),\n                                                          WL_SHM_FORMAT_ARGB8888);\n            wl_shm_pool_destroy(pool);\n            close(fd);\n            if (!buffer) {\n                munmap(mapped, byteSize);\n                return false;\n            }\n            wl_buffer_add_listener(buffer, &kShmBufferListener, chosen);\n            chosen->buffer = buffer;\n            chosen->data = mapped;\n            chosen->size = byteSize;\n            chosen->width = width;\n            chosen->height = height;\n            chosen->busy = false;\n        }\n        std::memcpy(chosen->data, m_shmPixels.data(), byteSize);\n        chosen->busy = true;\n        noteFrameDrawn(m_window, width, height, false);\n\n        for (SubsurfaceClient* client : std::vector<SubsurfaceClient*>(m_subsurfaces))\n            client->parentCommitting();\n        m_shell->prepareCommit(int(size.width), int(size.height), opaque);\n        wl_surface_attach(m_shell->surface(), chosen->buffer, 0, 0);\n        if (!hadFrame || damage.empty()) {\n            wl_surface_damage_buffer(m_shell->surface(), 0, 0, width, height);\n        } else {\n            for (const Rect& rect : damage)\n                wl_surface_damage_buffer(m_shell->surface(), rect.x, rect.y, rect.width, rect.height);\n        }\n        wl_surface_commit(m_shell->surface());\n        for (SubsurfaceClient* client : std::vector<SubsurfaceClient*>(m_subsurfaces))\n            client->parentCommitted();\n        return true;\n    }\n\n    if (!m_eglWindow) {\n        m_eglWindow = wl_egl_window_create(m_shell->surface(), width, height);\n        m_eglSurface = gpu.createSurface(m_eglWindow);\n"
         },
         {
           "old": "\nbool WaylandWindow::presentUnchanged(SizeF size, double scale, bool opaque)\n{\n    if (!m_shell || !m_eglWindow || int(std::lround(size.width * bufferScale(scale))) != m_bufferWidth\n        || int(std::lround(size.height * bufferScale(scale))) != m_bufferHeight\n        || !m_shell->canCommitUnchanged(int(size.width), int(size.height), opaque))\n        return false;\n",
@@ -112,24 +112,24 @@
       ]
     },
     {
-      "path": "cutefish-toolkit/src/wayland/wayland_window.h",
+      "path": "onyx-toolkit/src/wayland/wayland_window.h",
       "before_sha256": "8a11b36988f8b9c11ca856aacd47b9c8dfc8b28871c87185bfd329706f6414e4",
-      "after_sha256": "4421987bc0df671db58ecb5240dd2ad45432c5bab62dba80612ce2a0eee9aa69",
+      "after_sha256": "7a154dc2980e571638a19aa7873e28fa6541c9b6c339848ee3c6c50a0710c3ec",
       "hunks": [
         {
-          "old": "#include \"wayland/shell_surface.h\"\n\nclass SkSurface;\nstruct wl_egl_window;\n\nnamespace cutefish::ui::gpu {\n",
-          "new": "#include \"wayland/shell_surface.h\"\n\nclass SkSurface;\nstruct wl_buffer;\nstruct wl_buffer_listener;\nstruct wl_egl_window;\n\nnamespace cutefish::ui::gpu {\n"
+          "old": "#include \"wayland/shell_surface.h\"\n\nclass SkSurface;\nstruct wl_egl_window;\n\nnamespace onyx::ui::gpu {\n",
+          "new": "#include \"wayland/shell_surface.h\"\n\nclass SkSurface;\nstruct wl_buffer;\nstruct wl_buffer_listener;\nstruct wl_egl_window;\n\nnamespace onyx::ui::gpu {\n"
         },
         {
-          "old": "    // What the last frames drew there, newest first: a buffer a few frames\n    // old takes only what changed since.\n    std::deque<std::vector<Rect>> m_offscreenDamage;\n    int m_bufferWidth = 0;\n    int m_bufferHeight = 0;\n};\n\n} // namespace cutefish::ui::wayland\n",
-          "new": "    // What the last frames drew there, newest first: a buffer a few frames\n    // old takes only what changed since.\n    std::deque<std::vector<Rect>> m_offscreenDamage;\n    struct ShmSlot {\n        wl_buffer* buffer = nullptr;\n        void* data = nullptr;\n        size_t size = 0;\n        int width = 0;\n        int height = 0;\n        bool busy = false;\n    };\n    static void onShmBufferRelease(void* data, wl_buffer* buffer);\n    static const wl_buffer_listener kShmBufferListener;\n\n    int m_bufferWidth = 0;\n    int m_bufferHeight = 0;\n    ShmSlot m_shmSlots[3];\n    std::vector<uint8_t> m_shmPixels;\n    bool m_shmDrawn = false;\n};\n\n} // namespace cutefish::ui::wayland\n"
+          "old": "    // What the last frames drew there, newest first: a buffer a few frames\n    // old takes only what changed since.\n    std::deque<std::vector<Rect>> m_offscreenDamage;\n    int m_bufferWidth = 0;\n    int m_bufferHeight = 0;\n};\n\n} // namespace onyx::ui::wayland\n",
+          "new": "    // What the last frames drew there, newest first: a buffer a few frames\n    // old takes only what changed since.\n    std::deque<std::vector<Rect>> m_offscreenDamage;\n    struct ShmSlot {\n        wl_buffer* buffer = nullptr;\n        void* data = nullptr;\n        size_t size = 0;\n        int width = 0;\n        int height = 0;\n        bool busy = false;\n    };\n    static void onShmBufferRelease(void* data, wl_buffer* buffer);\n    static const wl_buffer_listener kShmBufferListener;\n\n    int m_bufferWidth = 0;\n    int m_bufferHeight = 0;\n    ShmSlot m_shmSlots[3];\n    std::vector<uint8_t> m_shmPixels;\n    bool m_shmDrawn = false;\n};\n\n} // namespace onyx::ui::wayland\n"
         }
       ]
     },
     {
-      "path": "cutefish-core/cutefish-services/schedule/scheduleutils.cpp",
+      "path": "onyx-core/onyx-services/schedule/scheduleutils.cpp",
       "before_sha256": "b4313f016429839eacee809284ba9850aa9a2b8649c64f2045d26e5d578890cc",
-      "after_sha256": "ba1be2e7f01f6d55a8ab0fbc30f7332602d071929d3c31c630e24be38e5cd900",
+      "after_sha256": "9877a0b0355bd4df261bc4c53ccb52158d3e999940c77767e263ff801ee6359a",
       "hunks": [
         {
           "old": "#include \"base/strings.h\"\n\n#include <cmath>\n\nusing namespace std::chrono;\n\n",
@@ -137,7 +137,7 @@
         },
         {
           "old": "    return text[0] == '-' ? -value : value;\n}\n\nDate DateTime::date() const\n{\n    return Date(floor<days>(zone->to_local(time)));\n}\n\nMilliseconds DateTime::timeOfDay() const\n{\n    const local_time<Milliseconds> local = zone->to_local(time);\n    return local - floor<days>(local);\n}\n\nZone systemZone()\n{\n    try {\n        return current_zone();\n    } catch (const std::exception &) {\n        return locate_zone(\"UTC\");\n    }\n}\n\nZone zone(const std::string &id)\n{\n    try {\n        return locate_zone(id);\n    } catch (const std::exception &) {\n        return nullptr;\n    }\n}\n\nDateTime currentDateTime()\n",
-          "new": "    return text[0] == '-' ? -value : value;\n}\n\nstatic std::mutex &tzMutex()\n{\n    static std::mutex mutex;\n    return mutex;\n}\n\nstatic Zone internZone(const std::string &id)\n{\n    std::lock_guard<std::mutex> lock(tzMutex());\n    static std::unordered_map<std::string, TimeZone> zones;\n    auto [it, inserted] = zones.emplace(id, TimeZone {id});\n    return &it->second;\n}\n\nstatic bool hasZoneData(const std::string &id)\n{\n    if (id == \"UTC\" || id == \"Etc/UTC\" || id == \"GMT\")\n        return true;\n    std::error_code ec;\n    return std::filesystem::is_regular_file(\"/usr/share/zoneinfo/\" + id, ec);\n}\n\ntemplate<typename Fn>\nstatic auto withTz(const std::string &tz, Fn &&fn)\n{\n    std::lock_guard<std::mutex> lock(tzMutex());\n    const char *prev = std::getenv(\"TZ\");\n    std::string saved = prev ? prev : std::string();\n    const bool hadPrev = prev != nullptr;\n    if (tz.empty() || tz == \"UTC\")\n        setenv(\"TZ\", \"UTC0\", 1);\n    else\n        setenv(\"TZ\", tz.c_str(), 1);\n    tzset();\n    auto result = fn();\n    if (hadPrev)\n        setenv(\"TZ\", saved.c_str(), 1);\n    else\n        unsetenv(\"TZ\");\n    tzset();\n    return result;\n}\n\nstatic sys_time<Milliseconds> localToSys(Date date, Milliseconds timeOfDay, Zone z, bool later)\n{\n    const std::string id = z ? z->id : \"UTC\";\n    const auto wholeSecs = floor<seconds>(timeOfDay);\n    const Milliseconds sub = timeOfDay - wholeSecs;\n    if (id == \"UTC\" || id == \"Etc/UTC\" || id == \"GMT\")\n        return sys_days(date) + timeOfDay;\n\n    return withTz(id, [&] {\n        std::tm tm {};\n        tm.tm_year = int(date.year()) - 1900;\n        tm.tm_mon = unsigned(date.month()) - 1U;\n        tm.tm_mday = unsigned(date.day());\n        const auto hms = hh_mm_ss<seconds>(wholeSecs);\n        tm.tm_hour = hms.hours().count();\n        tm.tm_min = hms.minutes().count();\n        tm.tm_sec = hms.seconds().count();\n        tm.tm_isdst = later ? 0 : 1;\n        std::time_t t = std::mktime(&tm);\n        if (t == std::time_t(-1)) {\n            tm.tm_isdst = -1;\n            t = std::mktime(&tm);\n        }\n        return sys_time<Milliseconds>(seconds(t) + sub);\n    });\n}\n\nstatic local_time<Milliseconds> sysToLocal(sys_time<Milliseconds> tp, Zone z)\n{\n    const std::string id = z ? z->id : \"UTC\";\n    if (id == \"UTC\" || id == \"Etc/UTC\" || id == \"GMT\")\n        return local_time<Milliseconds>(tp.time_since_epoch());\n\n    const auto secs = floor<seconds>(tp);\n    const Milliseconds sub = tp - secs;\n    const std::time_t t = std::time_t(secs.time_since_epoch().count());\n    return withTz(id, [&] {\n        std::tm tm {};\n        localtime_r(&t, &tm);\n        const year_month_day ymd(year(tm.tm_year + 1900), month(unsigned(tm.tm_mon + 1)),\n                                 day(unsigned(tm.tm_mday)));\n        return local_days(ymd) + hours(tm.tm_hour) + minutes(tm.tm_min) + seconds(tm.tm_sec) + sub;\n    });\n}\n\nDate DateTime::date() const\n{\n    return Date(floor<days>(sysToLocal(time, zone)));\n}\n\nMilliseconds DateTime::timeOfDay() const\n{\n    const local_time<Milliseconds> local = sysToLocal(time, zone);\n    return local - floor<days>(local);\n}\n\nZone systemZone()\n{\n    if (const char *tz = std::getenv(\"TZ\"); tz && *tz && hasZoneData(tz))\n        return internZone(tz);\n    if (const auto etcTz = cutefish::base::file::read(\"/etc/timezone\")) {\n        const std::string trimmed(cutefish::base::strings::trimmed(*etcTz));\n        if (!trimmed.empty() && hasZoneData(trimmed))\n            return internZone(trimmed);\n    }\n    return internZone(\"UTC\");\n}\n\nZone zone(const std::string &id)\n{\n    if (id.empty() || !hasZoneData(id))\n        return nullptr;\n    return internZone(id);\n}\n\nDateTime currentDateTime()\n"
+          "new": "    return text[0] == '-' ? -value : value;\n}\n\nstatic std::mutex &tzMutex()\n{\n    static std::mutex mutex;\n    return mutex;\n}\n\nstatic Zone internZone(const std::string &id)\n{\n    std::lock_guard<std::mutex> lock(tzMutex());\n    static std::unordered_map<std::string, TimeZone> zones;\n    auto [it, inserted] = zones.emplace(id, TimeZone {id});\n    return &it->second;\n}\n\nstatic bool hasZoneData(const std::string &id)\n{\n    if (id == \"UTC\" || id == \"Etc/UTC\" || id == \"GMT\")\n        return true;\n    std::error_code ec;\n    return std::filesystem::is_regular_file(\"/usr/share/zoneinfo/\" + id, ec);\n}\n\ntemplate<typename Fn>\nstatic auto withTz(const std::string &tz, Fn &&fn)\n{\n    std::lock_guard<std::mutex> lock(tzMutex());\n    const char *prev = std::getenv(\"TZ\");\n    std::string saved = prev ? prev : std::string();\n    const bool hadPrev = prev != nullptr;\n    if (tz.empty() || tz == \"UTC\")\n        setenv(\"TZ\", \"UTC0\", 1);\n    else\n        setenv(\"TZ\", tz.c_str(), 1);\n    tzset();\n    auto result = fn();\n    if (hadPrev)\n        setenv(\"TZ\", saved.c_str(), 1);\n    else\n        unsetenv(\"TZ\");\n    tzset();\n    return result;\n}\n\nstatic sys_time<Milliseconds> localToSys(Date date, Milliseconds timeOfDay, Zone z, bool later)\n{\n    const std::string id = z ? z->id : \"UTC\";\n    const auto wholeSecs = floor<seconds>(timeOfDay);\n    const Milliseconds sub = timeOfDay - wholeSecs;\n    if (id == \"UTC\" || id == \"Etc/UTC\" || id == \"GMT\")\n        return sys_days(date) + timeOfDay;\n\n    return withTz(id, [&] {\n        std::tm tm {};\n        tm.tm_year = int(date.year()) - 1900;\n        tm.tm_mon = unsigned(date.month()) - 1U;\n        tm.tm_mday = unsigned(date.day());\n        const auto hms = hh_mm_ss<seconds>(wholeSecs);\n        tm.tm_hour = hms.hours().count();\n        tm.tm_min = hms.minutes().count();\n        tm.tm_sec = hms.seconds().count();\n        tm.tm_isdst = later ? 0 : 1;\n        std::time_t t = std::mktime(&tm);\n        if (t == std::time_t(-1)) {\n            tm.tm_isdst = -1;\n            t = std::mktime(&tm);\n        }\n        return sys_time<Milliseconds>(seconds(t) + sub);\n    });\n}\n\nstatic local_time<Milliseconds> sysToLocal(sys_time<Milliseconds> tp, Zone z)\n{\n    const std::string id = z ? z->id : \"UTC\";\n    if (id == \"UTC\" || id == \"Etc/UTC\" || id == \"GMT\")\n        return local_time<Milliseconds>(tp.time_since_epoch());\n\n    const auto secs = floor<seconds>(tp);\n    const Milliseconds sub = tp - secs;\n    const std::time_t t = std::time_t(secs.time_since_epoch().count());\n    return withTz(id, [&] {\n        std::tm tm {};\n        localtime_r(&t, &tm);\n        const year_month_day ymd(year(tm.tm_year + 1900), month(unsigned(tm.tm_mon + 1)),\n                                 day(unsigned(tm.tm_mday)));\n        return local_days(ymd) + hours(tm.tm_hour) + minutes(tm.tm_min) + seconds(tm.tm_sec) + sub;\n    });\n}\n\nDate DateTime::date() const\n{\n    return Date(floor<days>(sysToLocal(time, zone)));\n}\n\nMilliseconds DateTime::timeOfDay() const\n{\n    const local_time<Milliseconds> local = sysToLocal(time, zone);\n    return local - floor<days>(local);\n}\n\nZone systemZone()\n{\n    if (const char *tz = std::getenv(\"TZ\"); tz && *tz && hasZoneData(tz))\n        return internZone(tz);\n    if (const auto etcTz = onyx::base::file::read(\"/etc/timezone\")) {\n        const std::string trimmed(onyx::base::strings::trimmed(*etcTz));\n        if (!trimmed.empty() && hasZoneData(trimmed))\n            return internZone(trimmed);\n    }\n    return internZone(\"UTC\");\n}\n\nZone zone(const std::string &id)\n{\n    if (id.empty() || !hasZoneData(id))\n        return nullptr;\n    return internZone(id);\n}\n\nDateTime currentDateTime()\n"
         },
         {
           "old": "\nDateTime at(Date date, Milliseconds timeOfDay, Zone zone, bool later)\n{\n    const local_time<Milliseconds> local = local_days(date) + timeOfDay;\n    const local_info info = zone->get_info(floor<seconds>(local));\n    seconds offset = info.first.offset;\n    if (info.result == local_info::ambiguous && later)\n        offset = info.second.offset;\n    return {sys_time<Milliseconds>(local.time_since_epoch() - offset), zone};\n}\n\nMilliseconds timeOfDay(int hours, int minutes, int seconds)\n",
@@ -146,7 +146,7 @@
       ]
     },
     {
-      "path": "cutefish-core/cutefish-services/schedule/scheduleutils.h",
+      "path": "onyx-core/onyx-services/schedule/scheduleutils.h",
       "before_sha256": "f6e8b14b0582948464a1056d75f0f314e0a60c4838031bdcd970bbca10cf59ee",
       "after_sha256": "019c731d0ed4e341d5fd2243a9dcf371c3c7b76f113c0eddce0b236865daf2c4",
       "hunks": [
@@ -157,9 +157,9 @@
       ]
     },
     {
-      "path": "cutefish-core/polkit-agent/polkitagentlistener.cpp",
+      "path": "onyx-core/polkit-agent/polkitagentlistener.cpp",
       "before_sha256": "f71655a12a77293994b0e808d0d25d01eae932816ef68376beca2487b30a736e",
-      "after_sha256": "6f829c2a4760fe978c0f5d95d022c7c013165aed75906fbb734cdf3cd9c29c6a",
+      "after_sha256": "975c4044a87224d6d7fa9ada87b550b828e36ad1eeda8151ce30247b45416c4c",
       "hunks": [
         {
           "old": "            onPolkitOwnerChanged(oldOwner, newOwner);\n    });\n\n    return sendRegistration();\n}\n\nbool PolKitAgentListener::sendRegistration()\n",
@@ -168,9 +168,9 @@
       ]
     },
     {
-      "path": "cutefish-core/session/xwaylandenvironment.cpp",
+      "path": "onyx-core/session/xwaylandenvironment.cpp",
       "before_sha256": "581668f0acb2572602295fb140bb3ea8033b1c30fc4da73261293210c057b724",
-      "after_sha256": "fcbbde4dd1aafb0d87797c1cc2beb147eb6ff9d415e5ef5cd0bb31f5b1db5cdd",
+      "after_sha256": "48f6fec5fa9d9757950df530af6766b4a96f3fcf298aa96f20074b4d0dc126f1",
       "hunks": [
         {
           "old": "{\n    unsetenv(\"DISPLAY\");\n    unsetenv(\"XAUTHORITY\");\n    m_waiting = true;\n    m_timeout.start(std::chrono::milliseconds(timeoutMs));\n    check();\n",
@@ -179,9 +179,9 @@
       ]
     },
     {
-      "path": "cutefish-compositor/src/backend/drm/drm_backend.cpp",
+      "path": "onyx-compositor/src/backend/drm/drm_backend.cpp",
       "before_sha256": "afd807259275e29e1462185b1365e75e0fea71725e40b649a972fce31c892e04",
-      "after_sha256": "30f33778e1bb8721326daa37e004e66a132773ef281953caee41c4be3bead7b6",
+      "after_sha256": "ea7c27fa39550bfecee33bb6a221d66662c8fbaf793abf16483852921009803f",
       "hunks": [
         {
           "old": "\n#include \"backend/drm/drm_backend.h\"\n\n#include <algorithm>\n#include <cerrno>\n#include <cstring>\n#include <drm_fourcc.h>\n#include <filesystem>\n#include <gbm.h>\n#include <map>\n#include <set>\n#include <sys/epoll.h>\n#include <utility>\n#include <vector>\n#include <xf86drm.h>\n",
@@ -234,9 +234,9 @@
       ]
     },
     {
-      "path": "cutefish-compositor/src/backend/drm/drm_backend.h",
+      "path": "onyx-compositor/src/backend/drm/drm_backend.h",
       "before_sha256": "338558de961316d3e91ac785e903d2b5108afd60b4aff1a9d6a09e9f1c4026d9",
-      "after_sha256": "4dbb01f5197ca7404218eb3a9eef216db6aed461b8febe61dc0a2ddd94a1ef33",
+      "after_sha256": "76ce5ff6b6d3de6882e6a02d9d2951d74872d592041592203430a36fbebfada9",
       "hunks": [
         {
           "old": "    void onSessionActiveChanged(bool active);\n    void closeDevice();\n    void retireDevice();\n\n    static void pageFlipHandler(int fd, unsigned int sequence, unsigned int tvSec,\n                                unsigned int tvUsec, unsigned int crtcId, void *userData);\n",
@@ -249,9 +249,9 @@
       ]
     },
     {
-      "path": "cutefish-compositor/src/backend/drm/drm_output.cpp",
+      "path": "onyx-compositor/src/backend/drm/drm_output.cpp",
       "before_sha256": "03a0a44c335b0c9cab1c3a83254891fdc0e9cb207bdf7ca4dc7daf3d731204e0",
-      "after_sha256": "9cdff6fa0048497a20a142f4188422f9435459515b27ee14d983808a8d84f762",
+      "after_sha256": "d1897d56d74774207e79fc1f06f664cf71ec4b8ac5616af0d612e3eede89609c",
       "hunks": [
         {
           "old": "    // of the deadline, where rounding up would start the frame late.\n    const auto remaining = *deadline - m_now();\n    const auto ms = std::chrono::floor<std::chrono::milliseconds>(remaining).count();\n    m_wakeup.start(std::chrono::milliseconds(std::max<int64_t>(0, ms)));\n}\n\nuint64_t DrmOutput::aimedNs() const\n",
@@ -260,9 +260,9 @@
       ]
     },
     {
-      "path": "cutefish-compositor/src/backend/input/libinput_backend.cpp",
+      "path": "onyx-compositor/src/backend/input/libinput_backend.cpp",
       "before_sha256": "2cde06b109e55cbfb99af42d475f62f57dffed906c2ad6204f97f6346fea7ea0",
-      "after_sha256": "dd4a887873871fb14a1a613b1a293f1a29b8846771d1a1ee802ab1c1fe43b2e4",
+      "after_sha256": "2d462d94756c6336b94cffa178421858bf54ea34af1a918eec3be747e4155d5b",
       "hunks": [
         {
           "old": "\n#include \"backend/input/libinput_backend.h\"\n\n#include <cerrno>\n#include <fcntl.h>\n#include <libinput.h>\n#include <libudev.h>\n#include <linux/input-event-codes.h>\n",
@@ -279,24 +279,24 @@
       ]
     },
     {
-      "path": "cutefish-compositor/src/backend/input/libinput_backend.h",
+      "path": "onyx-compositor/src/backend/input/libinput_backend.h",
       "before_sha256": "531c27750d4b79dcaf946b38f3d92787b90a4f695317420ef34d0070f0db345e",
-      "after_sha256": "566d9d6e866cb8616362638ba91041e95382083feacc2549df3a63e160e03093",
+      "after_sha256": "574d5e0d56c851d874b24abb47d8033ea45d0c52aa606558d837a89dfa470a0b",
       "hunks": [
         {
           "old": "    void updateTouchscreenList();\n    void applyTouchscreenSettings(libinput_device *device);\n\n    static int openRestricted(const char *path, int flags, void *userData);\n    static void closeRestricted(int fd, void *userData);\n\n",
           "new": "    void updateTouchscreenList();\n    void applyTouchscreenSettings(libinput_device *device);\n\n    void dispatchAkaosInput();\n\n    static int openRestricted(const char *path, int flags, void *userData);\n    static void closeRestricted(int fd, void *userData);\n\n"
         },
         {
-          "old": "    std::map<std::pair<libinput_device *, uint32_t>, uint32_t> m_touchpadButtons;\n    std::map<libinput_device *, input::KeyboardModifierLayout> m_keyboardLayouts;\n    uint32_t m_leds = 0;\n};\n\n} // namespace cutefish::backend\n",
-          "new": "    std::map<std::pair<libinput_device *, uint32_t>, uint32_t> m_touchpadButtons;\n    std::map<libinput_device *, input::KeyboardModifierLayout> m_keyboardLayouts;\n    uint32_t m_leds = 0;\n    int m_akaosInputFd = -1;\n    int m_akaosInputWatch = 0;\n    bool m_akaosHasAbs = false;\n    int32_t m_akaosAbsX = 0;\n    int32_t m_akaosAbsY = 0;\n    double m_akaosRelX = 0.0;\n    double m_akaosRelY = 0.0;\n};\n\n} // namespace cutefish::backend\n"
+          "old": "    std::map<std::pair<libinput_device *, uint32_t>, uint32_t> m_touchpadButtons;\n    std::map<libinput_device *, input::KeyboardModifierLayout> m_keyboardLayouts;\n    uint32_t m_leds = 0;\n};\n\n} // namespace onyx::backend\n",
+          "new": "    std::map<std::pair<libinput_device *, uint32_t>, uint32_t> m_touchpadButtons;\n    std::map<libinput_device *, input::KeyboardModifierLayout> m_keyboardLayouts;\n    uint32_t m_leds = 0;\n    int m_akaosInputFd = -1;\n    int m_akaosInputWatch = 0;\n    bool m_akaosHasAbs = false;\n    int32_t m_akaosAbsX = 0;\n    int32_t m_akaosAbsY = 0;\n    double m_akaosRelX = 0.0;\n    double m_akaosRelY = 0.0;\n};\n\n} // namespace onyx::backend\n"
         }
       ]
     },
     {
-      "path": "cutefish-compositor/src/backend/session/libseat_session.cpp",
+      "path": "onyx-compositor/src/backend/session/libseat_session.cpp",
       "before_sha256": "81a3d8ed4bf8d9c5454a7a968818e6dc3aa3cb746a4ec45998cc5a95a1117f12",
-      "after_sha256": "bcf62b730f1032b44a3620465f32f0f4b8871252641693546534b104926840ca",
+      "after_sha256": "caf896c1c92d5a9ab82cf6e2b2466c21de8ce469c768779f157a7770d15c5695",
       "hunks": [
         {
           "old": "#include \"backend/session/libseat_session.h\"\n\n\n#include <sys/epoll.h>\n#include <unistd.h>\n\n",
@@ -317,20 +317,20 @@
       ]
     },
     {
-      "path": "cutefish-compositor/src/backend/session/libseat_session.h",
+      "path": "onyx-compositor/src/backend/session/libseat_session.h",
       "before_sha256": "3404e656fb52274d42a465f2758b23370d6aa3a7b7b261b22bcb9204e7debae6",
-      "after_sha256": "6ad7a5ccc438f00dfecff9f610ba73b669f02b1d6622ce4cec7015ff552c6f18",
+      "after_sha256": "7aa6e8d7549ca5c09a14947e846162cbe09a123df2476d7529af9ce597cdaa69",
       "hunks": [
         {
-          "old": "    bool m_active = false;\n    // Device id -> the descriptor libseat handed out, which libseat never closes.\n    std::unordered_map<int, int> m_deviceFds;\n};\n\n} // namespace cutefish::backend\n",
-          "new": "    bool m_active = false;\n    // Device id -> the descriptor libseat handed out, which libseat never closes.\n    std::unordered_map<int, int> m_deviceFds;\n    int m_nextLocalDeviceId = 1;\n};\n\n} // namespace cutefish::backend\n"
+          "old": "    bool m_active = false;\n    // Device id -> the descriptor libseat handed out, which libseat never closes.\n    std::unordered_map<int, int> m_deviceFds;\n};\n\n} // namespace onyx::backend\n",
+          "new": "    bool m_active = false;\n    // Device id -> the descriptor libseat handed out, which libseat never closes.\n    std::unordered_map<int, int> m_deviceFds;\n    int m_nextLocalDeviceId = 1;\n};\n\n} // namespace onyx::backend\n"
         }
       ]
     },
     {
-      "path": "cutefish-compositor/src/compositor/shm_pool.cpp",
+      "path": "onyx-compositor/src/compositor/shm_pool.cpp",
       "before_sha256": "d2f422e8f891aa19880cf6c2569bc3b4b81e00782d7991d3db14208d1d577b11",
-      "after_sha256": "0bea3447ac7aa1762d96631af47ecb00b080ae3848e3da6821338d76d238f49d",
+      "after_sha256": "63ec7eb404596c58c60d618408720d16432cf844c4ee0dd8516de44999fb822e",
       "hunks": [
         {
           "old": "        return false;\n    }\n\n    void *data = mremap(m_data, m_size, static_cast<size_t>(newSize), MREMAP_MAYMOVE);\n    if (data == MAP_FAILED) {\n        CF_WARNING(cfCompositor).printf(\n                \"Failed to grow a shm pool to %d bytes: %s\", newSize, strerror(errno));\n        return false;\n    }\n\n    m_data = data;\n    m_size = static_cast<size_t>(newSize);\n",
@@ -339,13 +339,13 @@
       ]
     },
     {
-      "path": "cutefish-compositor/src/render/backdrop_filter.cpp",
+      "path": "onyx-compositor/src/render/backdrop_filter.cpp",
       "before_sha256": "be29c97c39c170c0d12a5e8e4472a9a8012bcc28189a1962fbf37017c4341b89",
-      "after_sha256": "4391adf86d8f56b9456011101e3529d0c050eeb8e831bf9ab81f42846cbf93c9",
+      "after_sha256": "5366721d409a92b7a4264749d0b2f3cb277a5198960a25ebba365f3d4ff17fa7",
       "hunks": [
         {
-          "old": "\nnamespace cutefish::render {\n\nbool BackdropFilter::initialize(const char *fragmentOverride)\n{\n    GlProgram blur =\n            GlProgram::create(shaders::texture_vertex_shader,\n                              (fragmentOverride ? std::string(fragmentOverride)\n                                                : fragmentPrecisionDefines() + shaders::blur_fragment_shader)\n                                      .c_str());\n    GlProgram mask = GlProgram::create(\n            shaders::texture_vertex_shader,\n",
-          "new": "\nnamespace cutefish::render {\n\nbool BackdropFilter::initialize(const char *fragmentOverride, bool software)\n{\n    m_software = software;\n    static constexpr const char kSoftBlur[] = R\"GLSL(\nprecision mediump float;\nvarying vec2 vTexCoord;\nuniform sampler2D uTexture;\nuniform vec2 uStep;\nuniform float uCenterWeight;\nuniform vec2 uTaps[15];\nuniform int uTapCount;\nuniform vec4 uClamp;\nvoid main() {\n    vec4 color = texture2D(uTexture, clamp(vTexCoord, uClamp.xy, uClamp.zw)) * uCenterWeight;\n    for (int i = 0; i < 3; ++i) {\n        if (i >= uTapCount) break;\n        vec2 d = uTaps[i].x * uStep;\n        color += (texture2D(uTexture, clamp(vTexCoord + d, uClamp.xy, uClamp.zw))\n                + texture2D(uTexture, clamp(vTexCoord - d, uClamp.xy, uClamp.zw))) * uTaps[i].y;\n    }\n    gl_FragColor = color;\n}\n)GLSL\";\n    GlProgram blur =\n            GlProgram::create(shaders::texture_vertex_shader,\n                              (fragmentOverride ? std::string(fragmentOverride)\n                                                : (software ? std::string(kSoftBlur)\n                                                            : fragmentPrecisionDefines() + shaders::blur_fragment_shader))\n                                      .c_str());\n    GlProgram mask = GlProgram::create(\n            shaders::texture_vertex_shader,\n"
+          "old": "\nnamespace onyx::render {\n\nbool BackdropFilter::initialize(const char *fragmentOverride)\n{\n    GlProgram blur =\n            GlProgram::create(shaders::texture_vertex_shader,\n                              (fragmentOverride ? std::string(fragmentOverride)\n                                                : fragmentPrecisionDefines() + shaders::blur_fragment_shader)\n                                      .c_str());\n    GlProgram mask = GlProgram::create(\n            shaders::texture_vertex_shader,\n",
+          "new": "\nnamespace onyx::render {\n\nbool BackdropFilter::initialize(const char *fragmentOverride, bool software)\n{\n    m_software = software;\n    static constexpr const char kSoftBlur[] = R\"GLSL(\nprecision mediump float;\nvarying vec2 vTexCoord;\nuniform sampler2D uTexture;\nuniform vec2 uStep;\nuniform float uCenterWeight;\nuniform vec2 uTaps[15];\nuniform int uTapCount;\nuniform vec4 uClamp;\nvoid main() {\n    vec4 color = texture2D(uTexture, clamp(vTexCoord, uClamp.xy, uClamp.zw)) * uCenterWeight;\n    for (int i = 0; i < 3; ++i) {\n        if (i >= uTapCount) break;\n        vec2 d = uTaps[i].x * uStep;\n        color += (texture2D(uTexture, clamp(vTexCoord + d, uClamp.xy, uClamp.zw))\n                + texture2D(uTexture, clamp(vTexCoord - d, uClamp.xy, uClamp.zw))) * uTaps[i].y;\n    }\n    gl_FragColor = color;\n}\n)GLSL\";\n    GlProgram blur =\n            GlProgram::create(shaders::texture_vertex_shader,\n                              (fragmentOverride ? std::string(fragmentOverride)\n                                                : (software ? std::string(kSoftBlur)\n                                                            : fragmentPrecisionDefines() + shaders::blur_fragment_shader))\n                                      .c_str());\n    GlProgram mask = GlProgram::create(\n            shaders::texture_vertex_shader,\n"
         },
         {
           "old": "        return;\n\n    // Sample beyond the mask; the sigma floor keeps the one-tap case finite.\n    const float sigma =\n            (glass.enabled ? std::max(glass.blurSigma, 0.05f) : std::max(glass.plainSigma, 0.05f))\n            * scale;\n    const float quality = backdropQuality(glass, scale);\n    const base::Rect output(sources.front().offset.toPoint(), sources.front().oriented());\n    const base::Rect visibleBounds = bounds.intersected(clip).intersected(output);\n    if (visibleBounds.isEmpty())\n",
@@ -354,9 +354,9 @@
       ]
     },
     {
-      "path": "cutefish-compositor/src/render/backdrop_filter.h",
+      "path": "onyx-compositor/src/render/backdrop_filter.h",
       "before_sha256": "f47dfeeeea66947fe56ef45a5af2389bdc04cdb0a96add83c5b2bf6eb1866426",
-      "after_sha256": "16bb0f475e672c388db99ecee5b178220e5c0ff85961c5b0bba9b45d676ec8ac",
+      "after_sha256": "6e599f63552f4faf3a56b02d518935d35dad6f86494f45f938b7f1a359f516e0",
       "hunks": [
         {
           "old": "    {\n    }\n\n    bool initialize(const char *fragmentOverride = nullptr);\n    void resetTextures();\n    // Called with the context current.\n    void frameEnded();\n",
@@ -369,9 +369,9 @@
       ]
     },
     {
-      "path": "cutefish-compositor/src/render/drop_shadow.cpp",
+      "path": "onyx-compositor/src/render/drop_shadow.cpp",
       "before_sha256": "6810793b3b93e3fc215fd9b92708666a7a686d806053026bb657a719c6f03ebb",
-      "after_sha256": "78aa411305ad242489fe0039bc7125ace5dc0239b088c7a71c3df260a5bf8393",
+      "after_sha256": "17975579ca1eb0e213cca14bcc22f281067497ae589225ed4ac1e95a1670d196",
       "hunks": [
         {
           "old": "\n} // namespace\n\nbool DropShadow::initialize()\n{\n    m_program = GlProgram::create(shaders::texture_vertex_shader, shaders::blur_fragment_shader);\n    return m_program != 0;\n}\n",
@@ -388,24 +388,24 @@
       ]
     },
     {
-      "path": "cutefish-compositor/src/render/drop_shadow.h",
+      "path": "onyx-compositor/src/render/drop_shadow.h",
       "before_sha256": "4045c9463b0fcbeb9c54b14261a2755ef3f0889cc11e9f728b2b82d309598a6e",
-      "after_sha256": "e8b9c9f7e4d55ba4fe15c9d5b532b2eb7506fd782a90acb4b0ef13869eae7301",
+      "after_sha256": "bb08ebe704b86a1daee6953a158d4520af94e2cad20bac4b8fab7417b6390487",
       "hunks": [
         {
           "old": "class DropShadow\n{\npublic:\n    bool initialize();\n\n    // Needs a raster scale of 1, so logical units are image pixels, and no\n    // rounded clip set.\n",
           "new": "class DropShadow\n{\npublic:\n    bool initialize(bool software = false);\n\n    // Needs a raster scale of 1, so logical units are image pixels, and no\n    // rounded clip set.\n"
         },
         {
-          "old": "              const base::PointF &extent = {1, 1}) const;\n\n    GlProgram m_program;\n};\n\n} // namespace cutefish::render\n",
-          "new": "              const base::PointF &extent = {1, 1}) const;\n\n    GlProgram m_program;\n    bool m_software = false;\n};\n\n} // namespace cutefish::render\n"
+          "old": "              const base::PointF &extent = {1, 1}) const;\n\n    GlProgram m_program;\n};\n\n} // namespace onyx::render\n",
+          "new": "              const base::PointF &extent = {1, 1}) const;\n\n    GlProgram m_program;\n    bool m_software = false;\n};\n\n} // namespace onyx::render\n"
         }
       ]
     },
     {
-      "path": "cutefish-compositor/src/render/egl_context.cpp",
+      "path": "onyx-compositor/src/render/egl_context.cpp",
       "before_sha256": "a9b51d026cc4017b56473f39f96e24ef285f7e16e0e288d5b5e3f8f7d711973f",
-      "after_sha256": "215c97657c2ba6ebc3096de3605a4b7ad469ce867ce2298a93aee9406aa6fd8f",
+      "after_sha256": "dd067abb19e7411c536a6cffb18dd8f4c4037acdc691a318d81b5eac185cf738",
       "hunks": [
         {
           "old": "// found in the LICENSE file.\n\n#include \"render/egl_context.h\"\n\n#include <EGL/eglext.h>\n#include <GLES3/gl3.h>\n",
@@ -426,9 +426,9 @@
       ]
     },
     {
-      "path": "cutefish-compositor/src/render/egl_render_target.cpp",
+      "path": "onyx-compositor/src/render/egl_render_target.cpp",
       "before_sha256": "4d5b5f97e88d6c638d456a543d854875707c00167c77f08531700aebe6c9dec0",
-      "after_sha256": "5966bc12ea54d32d9f9206dbe694fa77693bcdc1d2a93add7ca557732e156e0e",
+      "after_sha256": "2076a6cca11121634c0cc35e3fce205bc1f18557c4024c4d8356347ad3affe78",
       "hunks": [
         {
           "old": "    , m_gbmSurface(gbmSurface)\n    , m_size(size)\n{\n    const char *list = eglQueryString(display, EGL_EXTENSIONS);\n    const std::string_view names = list ? list : \"\";\n    const bool partialUpdate = hasExtension(names, \"EGL_KHR_partial_update\");\n",
@@ -449,13 +449,13 @@
       ]
     },
     {
-      "path": "cutefish-compositor/src/render/egl_render_target.h",
+      "path": "onyx-compositor/src/render/egl_render_target.h",
       "before_sha256": "e97490eb7db49f8d9f88fb353a7db70cd25a7f6cd4b056286ede041f9da66abd",
-      "after_sha256": "2989068acc23f5d3bf71cccabd13e24d74a30c56475b02b85248c78fc1ea6e38",
+      "after_sha256": "aacc2c94a0d27da99de60a7b90096da7f1242bc2fa8c0902c04083adf0e856f9",
       "hunks": [
         {
-          "old": "#include <EGL/egl.h>\n#include <EGL/eglext.h>\n#include \"base/region.h\"\nstruct gbm_surface;\n\nnamespace cutefish::render {\n",
-          "new": "#include <EGL/egl.h>\n#include <EGL/eglext.h>\n#include \"base/region.h\"\n#include \"ui/bitmap.h\"\nstruct gbm_surface;\n\nnamespace cutefish::render {\n"
+          "old": "#include <EGL/egl.h>\n#include <EGL/eglext.h>\n#include \"base/region.h\"\nstruct gbm_surface;\n\nnamespace onyx::render {\n",
+          "new": "#include <EGL/egl.h>\n#include <EGL/eglext.h>\n#include \"base/region.h\"\n#include \"ui/bitmap.h\"\nstruct gbm_surface;\n\nnamespace onyx::render {\n"
         },
         {
           "old": "                                                   gbm_surface *surface, const base::Size &size);\n    static std::unique_ptr<EglRenderTarget> createPbuffer(EGLDisplay display, EGLConfig config,\n                                                          const base::Size &size);\n\n    void beginFrame() { m_damagePrepared = false; }\n\n",
@@ -468,17 +468,17 @@
       ]
     },
     {
-      "path": "cutefish-compositor/src/render/egl_renderer.cpp",
+      "path": "onyx-compositor/src/render/egl_renderer.cpp",
       "before_sha256": "cf695bce4066bc402651ef1a4500f8e757f6a4f15a94a9fee3c1fbb9c2cfd300",
-      "after_sha256": "f08894e62cd4995a73feac3d902b796b881fd88e55c46a455ea97fbd26eba52d",
+      "after_sha256": "af9fe6213f93625a0c6d9d4a9a3b77f83a7085016d0247951ffa70c7cb14ab53",
       "hunks": [
         {
           "old": "// found in the LICENSE file.\n\n#include \"render/egl_renderer.h\"\n\n#include <GLES3/gl3.h>\n// Extension declarations require the core GL types first.\n",
           "new": "// found in the LICENSE file.\n\n#include \"render/egl_renderer.h\"\n#include \"render/shape_mask.h\"\n#include <cstring>\n\n#include <GLES3/gl3.h>\n// Extension declarations require the core GL types first.\n"
         },
         {
-          "old": "\nnamespace cutefish::render {\n\nEglRenderer::EglRenderer(std::shared_ptr<EglContext> context, gbm_device *device)\n    : m_context(std::move(context))\n    , m_fences(*m_context)\n",
-          "new": "\nnamespace cutefish::render {\n\nnamespace {\n\nclass SoftwareTexture final : public Texture\n{\npublic:\n    SoftwareTexture(ui::Bitmap bmp, PixelFormat fmt)\n        : bitmap(std::move(bmp))\n        , m_format(fmt)\n    {\n    }\n\n    base::Size size() const override { return bitmap.size(); }\n    PixelFormat format() const override { return m_format; }\n\n    ui::Bitmap bitmap;\n\nprivate:\n    PixelFormat m_format;\n};\n\nclass SoftwarePendingImage final : public PendingImage\n{\npublic:\n    explicit SoftwarePendingImage(ui::Bitmap bmp)\n        : m_bitmap(std::move(bmp))\n    {\n    }\n\n    ui::Bitmap take() override { return std::move(m_bitmap); }\n\nprivate:\n    ui::Bitmap m_bitmap;\n};\n\nvoid forceBitmapOpaque(ui::Bitmap &bitmap)\n{\n    const int w = bitmap.width();\n    const int h = bitmap.height();\n    for (int y = 0; y < h; ++y) {\n        uint8_t *row = bitmap.scanLine(y);\n        for (int x = 0; x < w; ++x)\n            row[x * 4 + 3] = 0xff;\n    }\n}\n\nui::Bitmap bitmapFromPixels(const base::Size &size, const uint8_t *pixels,\n                            int stride, PixelFormat format)\n{\n    if (size.isEmpty() || !pixels || stride < size.width() * 4)\n        return {};\n    ui::Bitmap bmp = pixelFormatIsBgr(format)\n            ? ui::Bitmap::copyOf(pixels, size.width(), size.height(), stride,\n                                 ui::Bitmap::Format::Argb32Premultiplied)\n            : ui::Bitmap::wrap(const_cast<uint8_t *>(pixels), size.width(), size.height(),\n                               stride, ui::Bitmap::Format::Rgba8888Premultiplied)\n                      .converted(ui::Bitmap::Format::Argb32Premultiplied);\n    if (!bmp.isNull() && !pixelFormatHasAlpha(format))\n        forceBitmapOpaque(bmp);\n    return bmp;\n}\n\n} // namespace\n\nEglRenderer::EglRenderer(std::shared_ptr<EglContext> context, gbm_device *device)\n    : m_context(std::move(context))\n    , m_fences(*m_context)\n"
+          "old": "\nnamespace onyx::render {\n\nEglRenderer::EglRenderer(std::shared_ptr<EglContext> context, gbm_device *device)\n    : m_context(std::move(context))\n    , m_fences(*m_context)\n",
+          "new": "\nnamespace onyx::render {\n\nnamespace {\n\nclass SoftwareTexture final : public Texture\n{\npublic:\n    SoftwareTexture(ui::Bitmap bmp, PixelFormat fmt)\n        : bitmap(std::move(bmp))\n        , m_format(fmt)\n    {\n    }\n\n    base::Size size() const override { return bitmap.size(); }\n    PixelFormat format() const override { return m_format; }\n\n    ui::Bitmap bitmap;\n\nprivate:\n    PixelFormat m_format;\n};\n\nclass SoftwarePendingImage final : public PendingImage\n{\npublic:\n    explicit SoftwarePendingImage(ui::Bitmap bmp)\n        : m_bitmap(std::move(bmp))\n    {\n    }\n\n    ui::Bitmap take() override { return std::move(m_bitmap); }\n\nprivate:\n    ui::Bitmap m_bitmap;\n};\n\nvoid forceBitmapOpaque(ui::Bitmap &bitmap)\n{\n    const int w = bitmap.width();\n    const int h = bitmap.height();\n    for (int y = 0; y < h; ++y) {\n        uint8_t *row = bitmap.scanLine(y);\n        for (int x = 0; x < w; ++x)\n            row[x * 4 + 3] = 0xff;\n    }\n}\n\nui::Bitmap bitmapFromPixels(const base::Size &size, const uint8_t *pixels,\n                            int stride, PixelFormat format)\n{\n    if (size.isEmpty() || !pixels || stride < size.width() * 4)\n        return {};\n    ui::Bitmap bmp = pixelFormatIsBgr(format)\n            ? ui::Bitmap::copyOf(pixels, size.width(), size.height(), stride,\n                                 ui::Bitmap::Format::Argb32Premultiplied)\n            : ui::Bitmap::wrap(const_cast<uint8_t *>(pixels), size.width(), size.height(),\n                               stride, ui::Bitmap::Format::Rgba8888Premultiplied)\n                      .converted(ui::Bitmap::Format::Argb32Premultiplied);\n    if (!bmp.isNull() && !pixelFormatHasAlpha(format))\n        forceBitmapOpaque(bmp);\n    return bmp;\n}\n\n} // namespace\n\nEglRenderer::EglRenderer(std::shared_ptr<EglContext> context, gbm_device *device)\n    : m_context(std::move(context))\n    , m_fences(*m_context)\n"
         },
         {
           "old": "    , m_pass(m_context)\n    , m_device(device)\n{\n}\n\nEglRenderer::~EglRenderer()\n{\n    if (!m_colorProgram && !m_textureProgram && !m_externalProgram && !m_backdrop\n        && !m_dropShadow && !textureCacheSize())\n        return;\n",
@@ -623,9 +623,9 @@
       ]
     },
     {
-      "path": "cutefish-compositor/src/render/egl_renderer.h",
+      "path": "onyx-compositor/src/render/egl_renderer.h",
       "before_sha256": "0b1608c504c66e836285e5ce4b38d76a27e23f22bf64976681e71f6a392d5ac0",
-      "after_sha256": "29a3fc8ceb8bc5593b1965e8aac642dde8440cb5a43099bd88c0efaa186d0076",
+      "after_sha256": "797d00afda5d08d86bc1e26a8c8e83aa1fd543091cdac24c772d995bbf1356ee",
       "hunks": [
         {
           "old": "#include \"render/gpu_timer.h\"\n#include \"render/renderer.h\"\n#include \"base/region.h\"\n#include \"base/timer.h\"\n#include \"base/transform.h\"\n\n",
@@ -646,7 +646,7 @@
       ]
     },
     {
-      "path": "cutefish-compositor/src/render/shaders/rounded_clip.glsl",
+      "path": "onyx-compositor/src/render/shaders/rounded_clip.glsl",
       "before_sha256": "01c3353efd7813f13c994a9958f8e8f1745b7a930f9eeaf9557b70711981e112",
       "after_sha256": "5672fb56b1ecf8ea4731f080b414f69655749dd9ccf8ba77cc8e699c112e7639",
       "hunks": [
@@ -657,20 +657,20 @@
       ]
     },
     {
-      "path": "cutefish-compositor/src/wayland/server.cpp",
+      "path": "onyx-compositor/src/wayland/server.cpp",
       "before_sha256": "78475e4283dd278646bb4210b53c2c98097846ed53be6c9a3820b6fe6ffa4432",
-      "after_sha256": "9175c47681f7f59c447a3e655413ad8fbbf3720993ac2447d35e36288f52a0f7",
+      "after_sha256": "edd3d40ed5cda131e3ec1d1ec4abfca5decaedf7b88eb86f9fe7a5fbddfb263c",
       "hunks": [
         {
-          "old": "\nvoid Server::onSocketActivated()\n{\n    dispatch(std::chrono::milliseconds(0));\n    flush();\n}\n\n} // namespace cutefish::wayland\n",
-          "new": "\nvoid Server::onSocketActivated()\n{\n    const int efd = fileDescriptor();\n    for (int pass = 0; pass < 16; ++pass) {\n        dispatch(std::chrono::milliseconds(0));\n        flush();\n        if (efd < 0)\n            break;\n        epoll_event ev {};\n        if (::epoll_wait(efd, &ev, 1, 0) <= 0)\n            break;\n    }\n}\n\n} // namespace cutefish::wayland\n"
+          "old": "\nvoid Server::onSocketActivated()\n{\n    dispatch(std::chrono::milliseconds(0));\n    flush();\n}\n\n} // namespace onyx::wayland\n",
+          "new": "\nvoid Server::onSocketActivated()\n{\n    const int efd = fileDescriptor();\n    for (int pass = 0; pass < 16; ++pass) {\n        dispatch(std::chrono::milliseconds(0));\n        flush();\n        if (efd < 0)\n            break;\n        epoll_event ev {};\n        if (::epoll_wait(efd, &ev, 1, 0) <= 0)\n            break;\n    }\n}\n\n} // namespace onyx::wayland\n"
         }
       ]
     },
     {
       "path": "settings/src/pages/datetime/timezonemap.cpp",
       "before_sha256": "06c4b0fad300d1ba93e0579e85417e5cce23e73ca83590629f64e668e18a69ed",
-      "after_sha256": "d689c979c02e3f5caa8375348464fa0c3e4e6dfa42c0b128e82073dc9d340c6d",
+      "after_sha256": "c538a20f8efeeff7b3789577b42e4336d356b126edc5d92d5af9095ba33d02ca",
       "hunks": [
         {
           "old": "#include <sstream>\n#include <unistd.h>\n\n#include <unicode/unistr.h>\n\n#include \"base/file.h\"\n",

@@ -1,0 +1,17 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(OnyxToolkit)
+
+foreach(_component IN LISTS OnyxClients_FIND_COMPONENTS)
+    set(_targets "${CMAKE_CURRENT_LIST_DIR}/OnyxClient${_component}Targets.cmake")
+    if(EXISTS "${_targets}")
+        include("${_targets}")
+        set(OnyxClients_${_component}_FOUND TRUE)
+    else()
+        set(OnyxClients_${_component}_FOUND FALSE)
+    endif()
+    unset(_targets)
+endforeach()
+
+check_required_components(OnyxClients)

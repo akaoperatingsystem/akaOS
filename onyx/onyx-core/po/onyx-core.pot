@@ -1,0 +1,312 @@
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: onyx-core\n"
+"Report-Msgid-Bugs-To: https://github.com/akaoperatingsystem/onyx\n"
+"POT-Creation-Date: 2026-11-22 18:34+0800\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: \n"
+"Language-Team: \n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
+
+#: onyx-services/battery/battery.cpp
+msgid "Calculating…"
+msgstr ""
+
+#: onyx-services/battery/battery.cpp
+#, python-brace-format
+msgid "{time} until fully charged"
+msgstr ""
+
+#: onyx-services/battery/battery.cpp
+#, python-brace-format
+msgid "{time} remaining"
+msgstr ""
+
+#: onyx-services/battery/battery.cpp
+msgid "Fully charged."
+msgstr ""
+
+#: onyx-services/battery/battery.cpp
+#, python-brace-format
+msgid "Charging paused at {percent}%"
+msgstr ""
+
+#: onyx-services/battery/battery.cpp
+msgid "Not charging"
+msgstr ""
+
+#. TRANSLATORS: days in a short battery time such as "1d 2h 5m".
+#: onyx-services/battery/battery.cpp
+#, python-brace-format
+msgid "{n}d"
+msgstr ""
+
+#. TRANSLATORS: hours in a short battery time such as "2h 5m".
+#: onyx-services/battery/battery.cpp
+#, python-brace-format
+msgid "{n}h"
+msgstr ""
+
+#. TRANSLATORS: minutes in a short battery time such as "2h 5m".
+#: onyx-services/battery/battery.cpp
+#, python-brace-format
+msgid "{n}m"
+msgstr ""
+
+#. TRANSLATORS: when the battery was last fully charged, under a minute ago.
+#: onyx-services/battery/battery.cpp
+msgid "now"
+msgstr ""
+
+#: onyx-services/battery/battery.cpp
+#, python-brace-format
+msgid "{time} ago"
+msgstr ""
+
+#: onyx-services/battery/batterywarning.cpp
+msgid "Low Battery"
+msgstr ""
+
+#: onyx-services/battery/batterywarning.cpp
+msgid "Battery Critically Low"
+msgstr ""
+
+#: onyx-services/battery/batterywarning.cpp
+msgid "Battery Empty"
+msgstr ""
+
+#: onyx-services/battery/batterywarning.cpp
+#, python-brace-format
+msgid "{percent}% of battery remaining ({time})."
+msgstr ""
+
+#: onyx-services/battery/batterywarning.cpp
+#, python-brace-format
+msgid "{percent}% of battery remaining."
+msgstr ""
+
+#: onyx-services/battery/batterywarning.cpp
+msgid "Save your work and connect to power. The computer will shut down when the battery is nearly empty."
+msgstr ""
+
+#: onyx-services/battery/batterywarning.cpp
+msgid "Connect to power. The computer will hibernate when the battery is nearly empty."
+msgstr ""
+
+#: onyx-services/battery/batterywarning.cpp
+msgid "Save your work and connect to power. The computer will go to sleep when the battery is nearly empty."
+msgstr ""
+
+#: onyx-services/battery/batterywarning.cpp
+msgid "Connect to power soon."
+msgstr ""
+
+#: onyx-services/battery/batterywarning.cpp
+msgid "The computer is about to shut down. Connect to power to keep it running."
+msgstr ""
+
+#: onyx-services/battery/batterywarning.cpp
+msgid "The computer is about to hibernate. Connect to power to keep it running."
+msgstr ""
+
+#: onyx-services/battery/batterywarning.cpp
+msgid "The computer is about to go to sleep. Connect to power to keep it running."
+msgstr ""
+
+#: onyx-services/battery/batterywarning.cpp
+msgid "Connect to power now."
+msgstr ""
+
+#: onyx-services/bundlerunner/installdialog.cpp
+#: onyx-services/permissions/permissionprompt.cpp
+msgid "Cancel"
+msgstr ""
+
+#: onyx-services/bundlerunner/installdialog.cpp
+msgid "Install"
+msgstr ""
+
+#: onyx-services/bundlerunner/installdialog.cpp
+#: onyx-services/crash/crashdialog.cpp
+msgid "OK"
+msgstr ""
+
+#: onyx-services/bundlerunner/installdialog.cpp
+#, python-brace-format
+msgid "To open “{name}”, Reef has to be downloaded and installed."
+msgstr ""
+
+#: onyx-services/bundlerunner/installdialog.cpp
+msgid "Installing…"
+msgstr ""
+
+#: onyx-services/bundlerunner/installdialog.cpp
+msgid "Downloading…"
+msgstr ""
+
+#: onyx-services/bundlerunner/installdialog.cpp
+msgid "Looking for Reef…"
+msgstr ""
+
+#: onyx-services/bundlerunner/installdialog.cpp
+msgid "Reef is not available for this computer."
+msgstr ""
+
+#: onyx-services/bundlerunner/installdialog.cpp
+msgid "Reef could not be installed."
+msgstr ""
+
+#: onyx-services/bundlerunner/installdialog.cpp
+msgid "Stop"
+msgstr ""
+
+#: onyx-services/bundlerunner/installdialog.cpp
+msgid "Install Reef"
+msgstr ""
+
+#: onyx-services/crash/crashdialog.cpp
+#, python-brace-format
+msgid "“{name}” quit unexpectedly"
+msgstr ""
+
+#: onyx-services/crash/crashdialog.cpp
+msgid "Close"
+msgstr ""
+
+#: onyx-services/crash/crashdialog.cpp
+msgid "Reopen"
+msgstr ""
+
+#: onyx-services/crash/crashdialog.cpp
+#, python-brace-format
+msgid "Reason: {reason}"
+msgstr ""
+
+#: onyx-services/crash/crashdialog.cpp
+msgid "It is restarted automatically."
+msgstr ""
+
+#: onyx-services/crash/crashmanager.cpp
+msgid "Application Runtime"
+msgstr ""
+
+#: onyx-services/locale/language.cpp
+msgid "Some applications may need to be restarted for the change to take effect."
+msgstr ""
+
+#: onyx-services/permissions/permissionprompt.cpp
+#, python-brace-format
+msgid "Share your screen with “{name}”"
+msgstr ""
+
+#: onyx-services/permissions/permissionprompt.cpp
+msgid "Choose a display or a window. What is shown on it will be visible to the application until it stops sharing."
+msgstr ""
+
+#: onyx-services/permissions/permissionprompt.cpp
+msgid "Choose a window. Its contents will be visible to the application until it stops sharing."
+msgstr ""
+
+#: onyx-services/permissions/permissionprompt.cpp
+msgid "Choose a display. Everything shown on it, including other windows, will be visible to the application until it stops sharing."
+msgstr ""
+
+#: onyx-services/permissions/permissionprompt.cpp
+msgid "Share"
+msgstr ""
+
+#: onyx-services/permissions/permissionprompt.cpp
+msgid "Windows"
+msgstr ""
+
+#: onyx-services/permissions/permissionprompt.cpp
+msgid "Displays"
+msgstr ""
+
+#: onyx-services/permissions/permissionprompt.cpp
+msgid "Always allow this app"
+msgstr ""
+
+#: onyx-services/permissions/permissionprompt.cpp
+msgid "Let “An app” control this computer?"
+msgstr ""
+
+#: onyx-services/permissions/permissionprompt.cpp
+#, python-brace-format
+msgid "Let “{name}” control this computer?"
+msgstr ""
+
+#: onyx-services/permissions/permissionprompt.cpp
+msgid "It will see your screen and use the pointer and keyboard until you stop it with the Stop button in the menu bar. Using the pointer or keyboard yourself pauses it, and it cannot answer system dialogs like this one."
+msgstr ""
+
+#: onyx-services/permissions/permissionprompt.cpp
+msgid "Allow"
+msgstr ""
+
+#: onyx-services/softwareupdate/softwareupdate.cpp
+msgid "Updates Installed"
+msgstr ""
+
+#: onyx-services/softwareupdate/softwareupdate.cpp
+msgid "Restart the computer to finish installing them."
+msgstr ""
+
+#: onyx-services/softwareupdate/softwareupdate.cpp
+msgid "Software Updates Available"
+msgstr ""
+
+#: onyx-services/softwareupdate/softwareupdate.cpp
+#, python-brace-format
+msgid "{n} update is available for this computer."
+msgid_plural "{n} updates are available for this computer."
+msgstr[0] ""
+msgstr[1] ""
+
+#: session/processmanager.cpp
+msgid "Log out cancelled"
+msgstr ""
+
+#: session/processmanager.cpp
+msgid "Restart cancelled"
+msgstr ""
+
+#: session/processmanager.cpp
+msgid "Shutdown cancelled"
+msgstr ""
+
+#: session/processmanager.cpp
+msgid "An application cancelled it."
+msgstr ""
+
+#: session/processmanager.cpp
+msgid "An application did not quit."
+msgstr ""
+
+#: session/processmanager.cpp
+#, python-brace-format
+msgid "{name} cancelled it."
+msgstr ""
+
+#: session/processmanager.cpp
+#, python-brace-format
+msgid "{name} did not quit."
+msgstr ""
+
+#. TRANSLATORS: the sender of a notification from the session itself.
+#: session/processmanager.cpp
+msgid "System"
+msgstr ""
+
+#: session/onyx-wayland.desktop
+msgid "Onyx (Wayland)"
+msgstr ""
+
+#: session/onyx-wayland.desktop
+msgid "Onyx desktop session"
+msgstr ""

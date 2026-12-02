@@ -1,0 +1,137 @@
+// Copyright 2026 Reion Wong <reionwong@gmail.com>
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef ONYX_SHELL_OSD_OSD_H_
+#define ONYX_SHELL_OSD_OSD_H_
+
+#include <memory>
+#include <string>
+
+#include "base/signal.h"
+#include "base/timer.h"
+#include "shell/shell.h"
+
+namespace onyx::base::dbus {
+class Object;
+}
+
+namespace onyx::shell {
+
+class LevelTrack;
+class ShellWindow;
+
+// Setters answer asynchronously; changed() follows what the services report.
+class OsdLevels
+{
+public:
+    virtual ~OsdLevels() = default;
+
+    // Volumes on PipeWire's cubic scale, 1 being normal.
+    virtual bool hasSink() const = 0;
+    virtual double volume() const = 0;
+    virtual bool muted() const = 0;
+    virtual void setVolume(double volume) = 0;
+    virtual void setMuted(bool muted) = 0;
+
+    virtual bool hasMicrophone() const = 0;
+    virtual double microphoneVolume() const = 0;
+    virtual bool microphoneMuted() const = 0;
+    virtual void setMicrophoneMuted(bool muted) = 0;
+
+    // Percent.
+    virtual bool brightnessEnabled() const = 0;
+    virtual int brightness() const = 0;
+    virtual void setBrightness(int value) = 0;
+
+    // Zero without a keyboard backlight.
+    virtual int keyboardMaximum() const = 0;
+    virtual int keyboardBrightness() const = 0;
+    virtual void setKeyboardBrightness(int value) = 0;
+
+    base::Signal<> changed;
+    // The keyboard backlight's own hotkey changed it.
+    base::Signal<> keyboardChangedByFirmware;
+};
+
+std::unique_ptr<OsdLevels> createSessionOsdLevels(base::dbus::Connection *sessionBus);
+
+// Serves org.onyx.Osd at /Osd, which the compositor's media keys call.
+class Osd : public Component
+{
+public:
+    enum class Kind {
+        Volume,
+        Microphone,
+        Brightness,
+        KeyboardBrightness,
+    };
+
+    static constexpr int kWidth = 280;
+    static constexpr int kTrackHeight = 22;
+    static constexpr int kPadding = 16;
+    static constexpr int kHeight = kTrackHeight + 2 * kPadding;
+    static constexpr int kTopMargin = 6;
+    static constexpr double kRadius = 18;
+    static constexpr std::chrono::milliseconds kHideDelay {1500};
+    // How long a requested value stands for the reported one.
+    static constexpr std::chrono::milliseconds kSettle {500};
+
+    Osd(Shell *shell, std::unique_ptr<OsdLevels> levels);
+    ~Osd() override;
+
+    bool registerService();
+
+    void volumeUp();
+    void volumeDown();
+    void toggleMute();
+    void toggleMicrophoneMute();
+    void brightnessUp();
+    void brightnessDown();
+    void keyboardBrightnessUp();
+    void keyboardBrightnessDown();
+
+    Kind kind() const { return m_kind; }
+    ShellWindow *window() const { return m_window.get(); }
+    LevelTrack *track() const { return m_track; }
+    bool isShown() const;
+    base::Rect geometry() const;
+
+private:
+    void present(Kind kind);
+    void hide();
+    void place();
+    void update();
+    void applyGlass();
+    void settle();
+    double position() const;
+    std::string iconFile() const;
+
+    double volume() const;
+    bool muted() const;
+    bool microphoneMuted() const;
+    double brightness() const;
+    int keyboardBrightness() const;
+    void stepBrightness(int steps);
+    void stepKeyboardBrightness(int steps);
+
+    Shell *m_shell;
+    std::unique_ptr<OsdLevels> m_levels;
+    std::unique_ptr<ShellWindow> m_window;
+    LevelTrack *m_track = nullptr;
+    Kind m_kind = Kind::Volume;
+    // Negative for none.
+    double m_pendingVolume = -1;
+    int m_pendingMuted = -1;
+    int m_pendingMicrophoneMuted = -1;
+    double m_pendingBrightness = -1;
+    int m_pendingKeyboardBrightness = -1;
+    base::Timer m_hideTimer;
+    base::Timer m_settleTimer;
+    std::unique_ptr<base::dbus::Object> m_service;
+    std::vector<base::Subscription> m_subscriptions;
+};
+
+} // namespace onyx::shell
+
+#endif // ONYX_SHELL_OSD_OSD_H_

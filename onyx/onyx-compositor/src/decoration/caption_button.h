@@ -1,0 +1,44 @@
+// Copyright 2026 Reion Wong <reionwong@gmail.com>
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef ONYX_DECORATION_CAPTION_BUTTON_H_
+#define ONYX_DECORATION_CAPTION_BUTTON_H_
+
+#include "base/geometry.h"
+
+namespace onyx::decoration {
+
+enum class CaptionButtonType {
+    Close,
+    Minimize,
+    Maximize,
+};
+
+class CaptionButton
+{
+public:
+    explicit CaptionButton(CaptionButtonType type);
+
+    CaptionButtonType type() const { return m_type; }
+
+    base::Rect geometry() const { return m_geometry; }
+    void setGeometry(const base::Rect& geometry) { m_geometry = geometry; }
+
+    bool isHovered() const { return m_hovered; }
+    // Returns true when the state changed, so the caller can repaint.
+    bool setHovered(bool hovered);
+
+    bool isPressed() const { return m_pressed; }
+    bool setPressed(bool pressed);
+
+private:
+    CaptionButtonType m_type;
+    base::Rect m_geometry;
+    bool m_hovered = false;
+    bool m_pressed = false;
+};
+
+} // namespace onyx::decoration
+
+#endif // ONYX_DECORATION_CAPTION_BUTTON_H_

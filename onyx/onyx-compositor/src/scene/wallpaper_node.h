@@ -1,0 +1,67 @@
+// Copyright 2026 Reion Wong <reionwong@gmail.com>
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef ONYX_SCENE_WALLPAPER_NODE_H_
+#define ONYX_SCENE_WALLPAPER_NODE_H_
+
+#include <memory>
+#include <optional>
+
+#include "scene/node.h"
+#include "ui/bitmap.h"
+
+namespace onyx::scene {
+
+class WallpaperNode final : public Node
+{
+public:
+    WallpaperNode();
+    ~WallpaperNode() override;
+
+    // Premultiplied 0xAARRGGBB covering the node; null shows the colour instead.
+    void setPicture(const ui::Bitmap &picture);
+    const ui::Bitmap &picture() const { return m_picture; }
+    void setColor(const render::Color &color);
+    render::Color color() const { return m_color; }
+
+    // `height` is in logical pixels.
+    struct Gradient {
+        ui::Color color;
+        int height = 0;
+
+        bool operator==(const Gradient &) const = default;
+    };
+    void setGradient(std::optional<Gradient> gradient);
+    const std::optional<Gradient> &gradient() const { return m_gradient; }
+
+    void renderMapped(render::Renderer &renderer, const base::RectF &target) const;
+
+    Content content() const override { return Content::Opaque; }
+    bool acceptsInput(const base::PointF &) const override { return false; }
+    void releaseRenderResources() override;
+
+protected:
+    void paint(render::Renderer &renderer, const base::Rect &absoluteGeometry) const override;
+
+private:
+    render::Texture *pictureTexture(render::Renderer &renderer) const;
+    render::Texture *gradientTexture(render::Renderer &renderer) const;
+    void paintInto(render::Renderer &renderer, const base::RectF &target, bool mapped) const;
+
+    ui::Bitmap m_picture;
+    render::Color m_color {0, 0, 0, 1};
+    std::optional<Gradient> m_gradient;
+
+    mutable std::unique_ptr<render::Texture> m_pictureTexture;
+    mutable const render::Renderer *m_pictureRenderer = nullptr;
+    mutable bool m_pictureStale = true;
+    mutable std::unique_ptr<render::Texture> m_gradientTexture;
+    mutable const render::Renderer *m_gradientRenderer = nullptr;
+    mutable std::optional<Gradient> m_gradientDrawn;
+    mutable int m_gradientRows = 0;
+};
+
+} // namespace onyx::scene
+
+#endif // ONYX_SCENE_WALLPAPER_NODE_H_

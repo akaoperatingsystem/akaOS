@@ -1,0 +1,171 @@
+// Copyright 2026 Reion Wong <reionwong@gmail.com>
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "wm/window_resizer.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "wm/placement.h"
+#include "wm/window.h"
+
+namespace onyx::wm {
+
+namespace {
+
+constexpr int kRestoreDragThreshold = 5;
+
+} // namespace
+
+WindowResizer::WindowResizer(Window *window, const base::PointF &startLocation, ResizeEdge edge,
+                             const base::Rect &workArea, const base::Rect &restoreBounds,
+                             const base::Rect &visibleArea)
+    : m_window(window)
+    , m_edge(window && window->isResizable() ? edge : ResizeEdge::None)
+    , m_initialLocation(startLocation)
+    , m_initialBounds(window ? window->bounds() : base::Rect())
+    , m_restoreBounds(edge == ResizeEdge::None ? restoreBounds : base::Rect())
+    , m_workArea(workArea)
+    , m_visibleArea(visibleArea.isEmpty() ? workArea : visibleArea)
+{
+}
+
+void WindowResizer::setAreas(const base::Rect &workArea, const base::Rect &visibleArea)
+{
+    m_workArea = workArea;
+    m_visibleArea = visibleArea.isEmpty() ? workArea : visibleArea;
+}
+
+int WindowResizer::widthForDrag(int *deltaX) const
+{
+    int width = m_initialBounds.width();
+    if (!changesWidth(m_edge))
+        return width;
+
+    const int multiplier = isRightEdge(m_edge) ? 1 : -1;
+    width += multiplier * (*deltaX);
+
+    const int minWidth = std::max(1, m_window->minimumOuterSize().width());
+    if (width < minWidth) {
+        width = minWidth;
+        // Clamping the delta too keeps the opposite edge fixed once the limit is hit.
+        *deltaX = -multiplier * (m_initialBounds.width() - minWidth);
+    }
+
+    int maxWidth = m_workArea.isEmpty() ? width : m_workArea.width();
+    if (!m_workArea.isEmpty()) {
+        const int left = m_initialBounds.x();
+        const int right = left + m_initialBounds.width();
+        const int areaLeft = m_workArea.x();
+        const int areaRight = areaLeft + m_workArea.width();
+        if (isRightEdge(m_edge) && right <= areaRight)
+            maxWidth = std::min(maxWidth, areaRight - left);
+        else if (!isRightEdge(m_edge) && left >= areaLeft)
+            maxWidth = std::min(maxWidth, right - areaLeft);
+    }
+    if (m_window->maximumOuterSize().width() > 0)
+        maxWidth = std::min(maxWidth, m_window->maximumOuterSize().width());
+    maxWidth = std::max(maxWidth, minWidth);
+    if (width > maxWidth) {
+        width = maxWidth;
+        *deltaX = -multiplier * (m_initialBounds.width() - maxWidth);
+    }
+    return width;
+}
+
+int WindowResizer::heightForDrag(int *deltaY) const
+{
+    int height = m_initialBounds.height();
+    if (!changesHeight(m_edge))
+        return height;
+
+    const int multiplier = isBottomEdge(m_edge) ? 1 : -1;
+    height += multiplier * (*deltaY);
+
+    const int minHeight = std::max(1, m_window->minimumOuterSize().height());
+    if (height < minHeight) {
+        height = minHeight;
+        *deltaY = -multiplier * (m_initialBounds.height() - minHeight);
+    }
+
+    int maxHeight = m_workArea.isEmpty() ? height : m_workArea.height();
+    if (!m_workArea.isEmpty()) {
+        const int top = m_initialBounds.y();
+        const int bottom = top + m_initialBounds.height();
+        const int areaTop = m_workArea.y();
+        const int areaBottom = areaTop + m_workArea.height();
+        if (isBottomEdge(m_edge) && bottom <= areaBottom)
+            maxHeight = std::min(maxHeight, areaBottom - top);
+        else if (!isBottomEdge(m_edge) && top >= areaTop)
+            maxHeight = std::min(maxHeight, bottom - areaTop);
+    }
+    if (m_window->maximumOuterSize().height() > 0)
+        maxHeight = std::min(maxHeight, m_window->maximumOuterSize().height());
+    maxHeight = std::max(maxHeight, minHeight);
+    if (height > maxHeight) {
+        height = maxHeight;
+        *deltaY = -multiplier * (m_initialBounds.height() - maxHeight);
+    }
+    return height;
+}
+
+base::Rect WindowResizer::calculateBoundsForDrag(const base::PointF &location) const
+{
+    if (!m_window)
+        return m_initialBounds;
+
+    int deltaX = static_cast<int>(std::lround(location.x() - m_initialLocation.x()));
+    int deltaY = static_cast<int>(std::lround(location.y() - m_initialLocation.y()));
+
+    base::Size size(widthForDrag(&deltaX), heightForDrag(&deltaY));
+
+    base::Point origin = m_initialBounds.topLeft();
+    if (!isResize()) {
+        // A move leaves the size alone: a client may resize while it is dragged.
+        size = m_window->bounds().size();
+        origin += base::Point(deltaX, deltaY);
+        if (!m_restoreBounds.isEmpty() && !m_initialBounds.isEmpty()) {
+            size = m_restoreBounds.size();
+            const double ratio = (m_initialLocation.x() - m_initialBounds.x())
+                    / static_cast<double>(m_initialBounds.width());
+            origin.setX(static_cast<int>(std::lround(location.x() - ratio * size.width())));
+        }
+    } else {
+        if (isLeftEdge(m_edge))
+            origin.setX(origin.x() + deltaX);
+        if (isTopEdge(m_edge))
+            origin.setY(origin.y() + deltaY);
+    }
+
+    base::Rect bounds(origin, size);
+    adjustBoundsToEnsureMinimumVisibility(m_visibleArea, &bounds, m_workArea);
+    return bounds;
+}
+
+void WindowResizer::drag(const base::PointF &location)
+{
+    if (!m_window)
+        return;
+    if (!m_movedOrResized && !m_restoreBounds.isEmpty()
+        && (location - m_initialLocation).length() < kRestoreDragThreshold) {
+        return;
+    }
+    const base::Rect bounds = calculateBoundsForDrag(location);
+    if (bounds == m_window->bounds())
+        return;
+    m_movedOrResized = true;
+    m_window->setBounds(bounds);
+}
+
+void WindowResizer::completeDrag()
+{
+}
+
+void WindowResizer::revertDrag()
+{
+    if (m_window && m_movedOrResized)
+        m_window->setBounds(m_initialBounds);
+}
+
+} // namespace onyx::wm
