@@ -79,10 +79,8 @@ static int text_contains(const uint8_t *text, uint32_t length, const char *needl
     return 0;
 }
 
-static void consume_cmdline(const struct multiboot_tag *tag) {
-    if (tag->size <= 8) return;
-    const uint8_t *text = (const uint8_t *)tag + 8;
-    uint32_t length = tag->size - 8;
+static void apply_cmdline_flags(const uint8_t *text, uint32_t length) {
+    if (!text || !length) return;
     if (text_contains(text, length, "AKAOS.TEST") ||
         text_contains(text, length, "akaos.test")) {
         bios_boot_info.flags |= AKAOS_BOOT_FLAG_TEST_MODE;
@@ -106,6 +104,11 @@ static void consume_cmdline(const struct multiboot_tag *tag) {
     if (text_contains(text, length, "AKAOS.UEFI")) {
         multiboot_uefi_handoff = 1;
     }
+}
+
+static void consume_cmdline(const struct multiboot_tag *tag) {
+    if (tag->size <= 8) return;
+    apply_cmdline_flags((const uint8_t *)tag + 8, tag->size - 8);
 }
 
 static void consume_framebuffer(const struct multiboot_tag *tag) {
@@ -213,14 +216,7 @@ static int build_multiboot1_boot_info(uint32_t mb_info_addr) {
         if (cmdline) {
             uint32_t len = 0;
             while (cmdline[len]) len++;
-            if (text_contains((const uint8_t *)cmdline, len, "AKAOS.TEST") ||
-                text_contains((const uint8_t *)cmdline, len, "akaos.test")) {
-                bios_boot_info.flags |= AKAOS_BOOT_FLAG_TEST_MODE;
-            }
-            if (text_contains((const uint8_t *)cmdline, len, "VERBOSE") ||
-                text_contains((const uint8_t *)cmdline, len, "verbose")) {
-                bios_boot_info.flags |= AKAOS_BOOT_FLAG_VERBOSE;
-            }
+            apply_cmdline_flags((const uint8_t *)cmdline, len);
         }
     }
 

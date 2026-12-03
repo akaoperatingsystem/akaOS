@@ -34,17 +34,20 @@ The UEFI loader gathers graphics metadata but does not render a graphical boot
 screen or introduce an artificial delay. Serial diagnostics remain active for
 the entire boot.
 
-Stage 1 is the early kernel console. Quiet mode is the default, so this stage
-keeps the framebuffer black and writes diagnostics only to serial. If the boot
-volume contains `VERBOSE` or `AKAOS.VERBOSE`, XSCore renders the real `[ OK ]`,
-`[ .. ]`, hardware, and memory messages through its early framebuffer console.
+Stage 1 is the early kernel console. Splash mode (`splash`) is the default: the UEFI
+loader and early kernel keep the framebuffer pure `#000000` with zero bootloader or
+diagnostic text, writing logs only to serial. If `VERBOSE`, `TEXT`, or `CONSOLE`
+(or GRUB `verbose`) is selected, XSCore renders the real `[ OK ]`, `[ .. ]`,
+hardware, and memory messages through its text-only framebuffer console with no
+graphical splash. Passing `BOOTBOTH` (or `--boot-mode both`) presents a selectable
+Splash vs. Text Console chooser at boot.
 
-Stage 2 begins only after paging and the kernel heap are verified.
-`splash_init()` clears the complete framebuffer to `0x000000` before setting the
-splash-active state. It then renders only a centered group containing the akaOS
-wordmark, `Starting XSCore` subtitle, and 8-dot progress indicator. Logging
-functions never render or animate the splash; later subsystem code advances the
-spinner through explicit splash-progress calls while logs continue on serial.
+Stage 2 in splash mode begins only after paging and the kernel heap are verified.
+`splash_init()` clears the framebuffer to `#000000` before setting the
+splash-active state, then renders only the centered `akaOS` wordmark and a
+smooth 12-dot anti-aliased loading indicator. Logging functions never draw over
+splash; later subsystem initialization steps advance the indicator while logs
+continue on serial.
 
 Text uses an anti-aliased DejaVu Sans atlas generated at build time by
 `tools/generate_font.py`. `tools/capture.sh` waits for the real kernel-completion

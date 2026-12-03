@@ -18,7 +18,7 @@ Target Architecture & Firmware:
                                  arm32   : 32-bit ARM (ARMv7-A QEMU virt)
                                  riscv64 : 64-bit RISC-V (RV64GC QEMU virt)
                                  riscv32 : 32-bit RISC-V (RV32GC QEMU virt)
-  --firmware NAME              Boot firmware: uefi or bios (default depends on arch)
+  --firmware NAME              Boot firmware: uefi, bios, or both (default depends on arch)
   --disk-type, --file-type NAME Boot media format: fat32 or iso (x86 media support UEFI/BIOS)
 
 Desktop & Session Options:
@@ -45,7 +45,7 @@ Software Package Bundle:
   --packages LIST              Comma-separated list of individual packages to bundle (manual mode)
 
 Display & Interface Options:
-  --boot-mode NAME             Boot display mode: splash or text (default: splash)
+  --boot-mode NAME             Boot display mode: splash, text, or both (default: splash)
   --splash                     Engage graphical splash screen boot mode
   --verbose-boot, --text       Engage text-only verbose console boot mode
   --display-mode NAME          auto, gui, or headless
@@ -132,7 +132,8 @@ configure_run_interactively() {
                     "Boot Display & Diagnostic Mode" \
                     "Select the default boot display mode:" "$menu_boot_mode" \
                     "splash" "Graphical Splash Screen (Clean logo & progress indicator)" \
-                    "text" "Text-Only Verbose Console (Line-by-line scrolling kernel diagnostics)")"; then
+                    "text" "Text-Only Verbose Console (Line-by-line scrolling kernel diagnostics)" \
+                    "both" "Selectable Menu (Choose Graphical Splash or Text Console at boot)")"; then
                     menu_boot_mode="$selection"
                 fi
                 ;;
@@ -303,7 +304,8 @@ configure_run_interactively() {
                 if selection="$(akaos_ui_menu \
                     "Firmware" "Select the target firmware:" "$menu_firmware" \
                     "uefi" "UEFI firmware (GOP Framebuffer)" \
-                    "bios" "Legacy BIOS firmware (Multiboot2)")"; then
+                    "bios" "Legacy BIOS firmware (Multiboot2)" \
+                    "both" "Hybrid Dual Firmware (UEFI + Legacy BIOS ISO)")"; then
                     menu_firmware="$selection"
                 fi
                 ;;
@@ -458,7 +460,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         --firmware)
             if [[ $# -lt 2 ]]; then
-                echo "--firmware requires uefi or bios" >&2
+                echo "--firmware requires uefi, bios, or both" >&2
                 exit 2
             fi
             firmware="$2"
@@ -527,10 +529,18 @@ while [[ $# -gt 0 ]]; do
             ;;
         --boot-mode)
             if [[ $# -lt 2 ]]; then
-                echo "--boot-mode requires splash or text" >&2
+                echo "--boot-mode requires splash, text, or both" >&2
                 exit 2
             fi
-            boot_mode="$2"
+            case "$2" in
+                splash|quiet) boot_mode=splash ;;
+                text|verbose) boot_mode=text ;;
+                both) boot_mode=both ;;
+                *)
+                    echo "Unsupported boot mode '$2' (expected splash, text, or both)" >&2
+                    exit 2
+                    ;;
+            esac
             shift 2
             ;;
         --splash)
@@ -620,9 +630,9 @@ if [[ "$menu_desktop" != "none" && "$arch" != "x86_64" ]]; then
 fi
 
 case "$firmware" in
-    uefi|bios) ;;
+    uefi|bios|both) ;;
     *)
-        echo "Unsupported firmware '$firmware' (expected uefi or bios)" >&2
+        echo "Unsupported firmware '$firmware' (expected uefi, bios, or both)" >&2
         exit 2
         ;;
 esac
@@ -689,13 +699,22 @@ if [[ "$arch" == "x86_32" ]]; then
 
     # UEFI can boot the native FAT32 ESP. Legacy BIOS uses the hybrid ISO,
     # because BIOS firmware cannot execute an EFI system partition directly.
+    boot_firmware="$firmware"
+    if [[ "$boot_firmware" == "both" ]]; then
+        if find_ovmf_code >/dev/null 2>&1 && find_ovmf_vars >/dev/null 2>&1; then
+            boot_firmware=uefi
+        else
+            echo "[INFO] OVMF UEFI firmware unavailable on host; adapting x86_32 --firmware both to Legacy BIOS." >&2
+            boot_firmware=bios
+        fi
+    fi
     boot_disk_type="$disk_type"
     if [[ "$disk_type" == "auto" ]]; then
         boot_disk_type=iso
     fi
-    if [[ "$firmware" == "uefi" && "$boot_disk_type" == "fat32" ]]; then
+    if [[ "$boot_firmware" == "uefi" && "$boot_disk_type" == "fat32" ]]; then
         if [[ ! -f "$ROOT_DIR/build/akaos32.img" ]]; then
-            build_args=(--arch x86_32 --firmware uefi --disk-type fat32 --software "$menu_software" --boot-mode "$boot_mode")
+            build_args=(--arch x86_32 --firmware "$firmware" --disk-type fat32 --software "$menu_software" --boot-mode "$boot_mode")
             if [[ "${AKAOS_DEBUG:-0}" == "1" ]]; then build_args+=(--debug); fi
     if [[ "$menu_desktop" != "none" ]]; then
                 build_args+=(--desktop "$menu_desktop" --session-mode "$menu_session")
@@ -718,7 +737,7 @@ if [[ "$arch" == "x86_32" ]]; then
     # used by every other architecture. UEFI uses transitional VirtIO; the
     # legacy BIOS guest uses the primary IDE controller for reliable PIO I/O.
     prepare_storage_image
-    if [[ "$firmware" == "uefi" ]]; then
+    if [[ "$boot_firmware" == "uefi" ]]; then
         X86_32_ARGS+=(
             -drive "if=none,format=raw,file=$storage_image,id=akaos-storage"
             -device virtio-blk-pci,drive=akaos-storage
@@ -732,7 +751,7 @@ if [[ "$arch" == "x86_32" ]]; then
         -netdev user,id=net0,hostfwd=tcp::8080-:80,hostfwd=tcp::2323-:23,hostfwd=udp::6969-:69
         -device virtio-net-pci,netdev=net0,disable-legacy=off
     )
-    if [[ "$firmware" == "uefi" ]]; then
+    if [[ "$boot_firmware" == "uefi" ]]; then
         OVMF_CODE="$(find_ovmf_code)"
         OVMF_VARS_SOURCE="$(find_ovmf_vars)"
         OVMF_VARS="$ROOT_DIR/build/OVMF32_VARS.fd"
@@ -823,7 +842,7 @@ if [[ "$arch" == "riscv32" ]]; then
 fi
 
 if [[ "$disk_type" == "auto" ]]; then
-    if [[ "$firmware" == "bios" ]]; then
+    if [[ "$firmware" == "bios" || "$firmware" == "both" ]]; then
         disk_type=iso
     else
         disk_type=fat32
@@ -831,8 +850,16 @@ if [[ "$disk_type" == "auto" ]]; then
 fi
 
 boot_firmware="$firmware"
+if [[ "$boot_firmware" == "both" ]]; then
+    if find_ovmf_code >/dev/null 2>&1 && find_ovmf_vars >/dev/null 2>&1; then
+        boot_firmware=uefi
+    else
+        echo "[INFO] OVMF UEFI firmware unavailable on host; adapting --firmware both to Legacy BIOS." >&2
+        boot_firmware=bios
+    fi
+fi
 boot_disk_type="$disk_type"
-if [[ "$firmware" == "bios" && "$disk_type" == "fat32" ]]; then
+if [[ "$boot_firmware" == "bios" && "$boot_disk_type" == "fat32" ]]; then
     # BIOS cannot execute an EFI FAT32 partition; keep the requested selector
     # but choose the ISO fallback as the actual boot medium.
     boot_disk_type=iso
@@ -855,14 +882,20 @@ image_profile_matches() {
 }
 apply_boot_mode_marker() {
     if [[ "$boot_firmware" == "uefi" && "$boot_disk_type" != "iso" && -f "$ROOT_DIR/build/akaos.img" ]]; then
+        mdel -i "$ROOT_DIR/build/akaos.img@@1M" ::/SPLASH ::/VERBOSE ::/BOOTBOTH 2>/dev/null || \
+            mdel -i "$ROOT_DIR/build/akaos.img" ::/SPLASH ::/VERBOSE ::/BOOTBOTH 2>/dev/null || true
         if [[ "$boot_mode" == "text" || "$boot_mode" == "verbose" ]]; then
             : > "$ROOT_DIR/build/VERBOSE"
-            mdel -i "$ROOT_DIR/build/akaos.img@@1M" ::/SPLASH 2>/dev/null || mdel -i "$ROOT_DIR/build/akaos.img" ::/SPLASH 2>/dev/null || true
-            mcopy -o -i "$ROOT_DIR/build/akaos.img@@1M" "$ROOT_DIR/build/VERBOSE" ::/VERBOSE 2>/dev/null || mcopy -o -i "$ROOT_DIR/build/akaos.img" "$ROOT_DIR/build/VERBOSE" ::/VERBOSE 2>/dev/null || true
+            mcopy -o -i "$ROOT_DIR/build/akaos.img@@1M" "$ROOT_DIR/build/VERBOSE" ::/VERBOSE 2>/dev/null || \
+                mcopy -o -i "$ROOT_DIR/build/akaos.img" "$ROOT_DIR/build/VERBOSE" ::/VERBOSE 2>/dev/null || true
+        elif [[ "$boot_mode" == "both" ]]; then
+            : > "$ROOT_DIR/build/BOOTBOTH"
+            mcopy -o -i "$ROOT_DIR/build/akaos.img@@1M" "$ROOT_DIR/build/BOOTBOTH" ::/BOOTBOTH 2>/dev/null || \
+                mcopy -o -i "$ROOT_DIR/build/akaos.img" "$ROOT_DIR/build/BOOTBOTH" ::/BOOTBOTH 2>/dev/null || true
         elif [[ "$boot_mode" == "splash" ]]; then
-            mdel -i "$ROOT_DIR/build/akaos.img@@1M" ::/VERBOSE 2>/dev/null || mdel -i "$ROOT_DIR/build/akaos.img" ::/VERBOSE 2>/dev/null || true
             : > "$ROOT_DIR/build/SPLASH"
-            mcopy -o -i "$ROOT_DIR/build/akaos.img@@1M" "$ROOT_DIR/build/SPLASH" ::/SPLASH 2>/dev/null || mcopy -o -i "$ROOT_DIR/build/akaos.img" "$ROOT_DIR/build/SPLASH" ::/SPLASH 2>/dev/null || true
+            mcopy -o -i "$ROOT_DIR/build/akaos.img@@1M" "$ROOT_DIR/build/SPLASH" ::/SPLASH 2>/dev/null || \
+                mcopy -o -i "$ROOT_DIR/build/akaos.img" "$ROOT_DIR/build/SPLASH" ::/SPLASH 2>/dev/null || true
         fi
     fi
 }
@@ -899,7 +932,7 @@ if [[ "$boot_disk_type" == "iso" ]]; then
         echo "[INFO] Building ISO for selected desktop=$menu_desktop, software=$menu_software"
         build_selected_image iso
     fi
-elif [[ "$firmware" == "uefi" ]]; then
+elif [[ "$firmware" == "uefi" || "$firmware" == "both" ]]; then
     if ! image_profile_matches "$ROOT_DIR/build/akaos.img"; then
         echo "[INFO] Building disk image for selected desktop=$menu_desktop, software=$menu_software"
         build_selected_image fat32

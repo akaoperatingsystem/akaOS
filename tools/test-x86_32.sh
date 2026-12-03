@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ "${AKAOS_TEST_SKIP_BUILD:-0}" != 1 ]]; then
-    "$ROOT_DIR/tools/build-x86_32.sh"
+    "$ROOT_DIR/tools/build-x86_32.sh" --test
 fi
 
 TEST_LOG="$ROOT_DIR/build/test-x86_32.log"
@@ -21,12 +21,23 @@ log_path.unlink(missing_ok=True)
 
 qemu = subprocess.Popen([
     'qemu-system-i386', '-kernel', f'{root_dir}/build/XSCORE32.ELF',
+    '-append', 'AKAOS.TEST',
     '-serial', f'file:{log_path}',
     '-monitor', 'stdio', '-display', 'none', '-m', '128M', '-no-reboot'
 ], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
 
+last_content = ''
+
 def content():
-    return log_path.read_text(errors='ignore') if log_path.exists() else ''
+    global last_content
+    if not log_path.exists():
+        return last_content
+    try:
+        with log_path.open('rb') as f:
+            last_content = f.read().decode('utf-8', errors='ignore').replace('\r\n', '\n')
+    except OSError:
+        pass
+    return last_content
 
 cur_offset = 0
 
@@ -101,6 +112,10 @@ try:
     wait_for('root@akaOS:/root#')
     send_line('hello --usercopy-test')
     wait_for('safe user copy-in/copy-out verified')
+    wait_for('root@akaOS:/root#')
+    send_line('hello --exec-test')
+    wait_for('POSIX execve userspace verified')
+    wait_for('POSIX fork-exec-wait lifecycle verified')
     wait_for('root@akaOS:/root#')
     send_line('hello --mmap-test')
     wait_for('POSIX mmap private and immutable shared-file mappings verified')

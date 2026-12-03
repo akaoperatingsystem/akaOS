@@ -80,6 +80,17 @@ int xscore_vmm_activate(uint64_t root_address) {
     return 1;
 }
 
+static void copy_kernel_pdes(uint32_t *pd) {
+    /* Share every non-user kernel PDE (low-memory identity map, runtime
+     * stacks at 0x30000000+, and MMIO >= 0xC0000000) across user CR3s. */
+    for (uint32_t t = 0; t < 1024; ++t) {
+        if ((initial_page_directory[t] & PAGE_PRESENT) &&
+            !(initial_page_directory[t] & PAGE_USER)) {
+            pd[t] = initial_page_directory[t];
+        }
+    }
+}
+
 uint64_t xscore_vmm_address_space_create(void) {
     uint64_t pd_phys = xscore_pmm_allocate_page();
     if (!pd_phys) return 0;
@@ -89,35 +100,14 @@ uint64_t xscore_vmm_address_space_create(void) {
         pd[i] = 0;
     }
 
-    /* Share all kernel space and MMIO mappings across every process:
-     * 1. All present low-memory kernel tables (identity map & thread stacks)
-     * 2. All MMIO tables >= 0xC0000000 (including framebuffer at 0xE0000000, APIC, PCI MMIO)
-     */
-    for (uint32_t t = 0; t < 1024; ++t) {
-        if (initial_page_directory[t] != 0) {
-            if (t < KERNEL_SHARED_TABLES || t >= 768) {
-                pd[t] = initial_page_directory[t];
-            }
-        }
-    }
+    copy_kernel_pdes(pd);
 
     return pd_phys;
 }
 
 void xscore_vmm_address_space_sync_kernel(uint64_t root_address) {
     if (!root_address) return;
-    uint32_t *pd = (uint32_t*)(uintptr_t)root_address;
-    /* Share all kernel space and MMIO mappings across every process:
-     * 1. All kernel tables < KERNEL_SHARED_TABLES (0x00000000 - 0x3FFFFFFF, including identity map & thread stacks)
-     * 2. All MMIO tables >= 0xC0000000 (including framebuffer at 0xE0000000, APIC, PCI MMIO)
-     */
-    for (uint32_t t = 0; t < 1024; ++t) {
-        if (initial_page_directory[t] != 0) {
-            if (t < KERNEL_SHARED_TABLES || t >= 768) {
-                pd[t] = initial_page_directory[t];
-            }
-        }
-    }
+    copy_kernel_pdes((uint32_t*)(uintptr_t)root_address);
 }
 
 void xscore_vmm_address_space_destroy(uint64_t root_address) {

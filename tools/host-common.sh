@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Cross-distribution host resource discovery. This file is sourced.
 
+# Prevent host SDK environment variables (e.g., CPATH/C_INCLUDE_PATH) from
+# leaking foreign libc headers ahead of freestanding toolchain includes.
+unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH
+
 akaos_find_dejavu_font() {
     local candidate
     if [[ -n "${AKAOS_FONT_FILE:-}" ]]; then

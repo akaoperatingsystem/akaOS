@@ -9,7 +9,8 @@ BUILD_DIR="$ROOT_DIR/build"
 SCREEN_PPM="$BUILD_DIR/boot-screen.ppm"
 SCREEN_PNG="$BUILD_DIR/boot-screen.png"
 CAPTURE_LOG="$BUILD_DIR/capture.log"
-RUN_LOG="$BUILD_DIR/capture.$$.log"
+RUN_LOG="$(make_qemu_serial_log)"
+trap 'rm -f "$RUN_LOG"' EXIT
 
 "$ROOT_DIR/build.sh" >/dev/null
 
@@ -21,15 +22,19 @@ prepare_ovmf_vars "$OVMF_VARS_SOURCE" "$OVMF_VARS"
 rm -f "$SCREEN_PPM" "$SCREEN_PNG"
 : > "$RUN_LOG"
 (
-    # Wait on a real serial milestone rather than host timing: WSL and QEMU
-    # startup latency varies substantially between machines.
-    for _ in $(seq 1 600); do
-        grep -Fq "[INFO] Kernel boot screen rendered" "$RUN_LOG" && break
-        sleep 0.1
+    # Capture right during the active Phase 3 splash window (before
+    # xscore_shell_run clears the framebuffer to launch /bin/init), then resume
+    # until boot screen milestone is logged.
+    for _ in $(seq 1 3000); do
+        grep -Fq "[INFO] Splash drawn" "$RUN_LOG" && break
+        sleep 0.02
     done
-    sleep 0.2
-    printf 'screendump %s\n' "$SCREEN_PPM"
-    sleep 1
+    sleep 0.1
+    printf 'stop\nscreendump %s\ncont\n' "$SCREEN_PPM"
+    for _ in $(seq 1 300); do
+        grep -Fq "[INFO] Kernel boot screen rendered" "$RUN_LOG" && break
+        sleep 0.05
+    done
     printf 'quit\n'
 ) | qemu-system-x86_64 \
     -machine q35 \

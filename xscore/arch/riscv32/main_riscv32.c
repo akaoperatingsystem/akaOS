@@ -114,7 +114,7 @@ uint32_t xscore_syscall_dispatch_riscv32(uint32_t number, uint32_t argument0,
 }
 
 static void bootsplash_animation(void) {
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 12; ++i) {
         xscore_splash_step();
         for (volatile uint32_t d = 0; d < 2000000; ++d) {
             __asm__ volatile("" ::: "memory");

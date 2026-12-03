@@ -38,13 +38,28 @@ while [[ $# -gt 0 ]]; do
             ;;
         --verbose)
             verbose_mode=1
+            boot_mode=text
             shift
             ;;
         --boot-mode|--boot-display)
             boot_mode="${2:-splash}"
-            if [[ "$boot_mode" == "text" || "$boot_mode" == "verbose" ]]; then
-                verbose_mode=1
-            fi
+            case "$boot_mode" in
+                text|verbose)
+                    boot_mode=text
+                    verbose_mode=1
+                    ;;
+                splash|quiet)
+                    boot_mode=splash
+                    verbose_mode=0
+                    ;;
+                both)
+                    boot_mode=both
+                    ;;
+                *)
+                    echo "Unsupported boot mode '$boot_mode' (expected splash, text, or both)" >&2
+                    exit 2
+                    ;;
+            esac
             shift 2
             ;;
         --software|--software-bundle)
@@ -132,6 +147,15 @@ XSCORE_C_SOURCES=(
     "$ROOT_DIR/xscore/kernel/pci.c"
     "$ROOT_DIR/xscore/kernel/cpu.c"
     "$ROOT_DIR/xscore/kernel/gpu.c"
+    "$ROOT_DIR/xscore/kernel/gpu/drm.c"
+    "$ROOT_DIR/xscore/kernel/gpu/drm_pci.c"
+    "$ROOT_DIR/xscore/kernel/firmware/runtime.c"
+    "$ROOT_DIR/xscore/kernel/firmware/bios.c"
+    "$ROOT_DIR/xscore/kernel/firmware/efivar.c"
+    "$ROOT_DIR/xscore/kernel/power.c"
+    "$ROOT_DIR/xscore/kernel/klog.c"
+    "$ROOT_DIR/xscore/kernel/seccomp.c"
+    "$ROOT_DIR/xscore/kernel/kaslr.c"
     "$ROOT_DIR/xscore/kernel/nvme.c"
     "$ROOT_DIR/xscore/kernel/audio_drivers.c"
     "$ROOT_DIR/xscore/kernel/acpi.c"
@@ -176,8 +200,9 @@ XSCORE_C_SOURCES=(
 
 KERNEL_OBJECTS=()
 for src in "${XSCORE_C_SOURCES[@]}"; do
-    base="$(basename "$src" .c)"
-    obj="$BUILD_DIR/xscore32_$base.o"
+    rel="${src#"$ROOT_DIR/xscore/"}"
+    rel="${rel%.c}"
+    obj="$BUILD_DIR/xscore32_${rel//\//_}.o"
     clang "${CFLAGS[@]}" -c "$src" -o "$obj"
     KERNEL_OBJECTS+=("$obj")
 done
@@ -229,8 +254,37 @@ if [[ "$build_uefi" -eq 1 ]]; then
         exit 1
     fi
     EFI_MODULES="normal configfile search search_label search_fs_file fat iso9660 part_gpt part_msdos multiboot multiboot2 all_video gfxterm font"
-    sed "s/@AKAOS_KERNEL_ARGS@/$kernel_args/" \
-        "$ROOT_DIR/boot/grub/efi-bootstrap.cfg" > "$BUILD_DIR/grub32-uefi.cfg"
+    test_arg=""
+    if [[ "$test_mode" -eq 1 ]]; then test_arg=" AKAOS.TEST"; fi
+    {
+        printf 'insmod fat\n'
+        printf 'insmod search\n'
+        printf 'insmod search_fs_file\n'
+        printf 'search --no-floppy --file --set=root /boot/XSCORE32.ELF\n'
+        printf 'set prefix=($root)/boot/grub\n'
+        printf 'set gfxmode=1024x768x32\n'
+        printf 'set gfxpayload=keep\n'
+        if [[ "${boot_mode:-splash}" == "both" ]]; then
+            local_default_efi=0
+            if [[ "$verbose_mode" -eq 1 ]]; then local_default_efi=1; fi
+            printf 'set timeout=3\n'
+            printf 'set default=%s\n' "$local_default_efi"
+            printf 'menuentry "akaOS x86_32 (Graphical Splash)" {\n'
+            printf '    multiboot2 ($root)/boot/XSCORE32.ELF splash%s AKAOS.UEFI\n' "$test_arg"
+            printf '    boot\n'
+            printf '}\n'
+            printf 'menuentry "akaOS x86_32 (Text Console)" {\n'
+            printf '    multiboot2 ($root)/boot/XSCORE32.ELF verbose%s AKAOS.UEFI\n' "$test_arg"
+            printf '    boot\n'
+            printf '}\n'
+        elif [[ "${boot_mode:-splash}" == "text" ]]; then
+            printf 'multiboot2 ($root)/boot/XSCORE32.ELF verbose%s AKAOS.UEFI\n' "$test_arg"
+            printf 'boot\n'
+        else
+            printf 'multiboot2 ($root)/boot/XSCORE32.ELF splash%s AKAOS.UEFI\n' "$test_arg"
+            printf 'boot\n'
+        fi
+    } > "$BUILD_DIR/grub32-uefi.cfg"
     grub-mkstandalone -d "$GRUB_EFI64_DIR" -O x86_64-efi --modules="biosdisk iso9660 normal multiboot2 all_video" \
         --install-modules="$EFI_MODULES" --modules="$EFI_MODULES" \
         -o "$BUILD_DIR/BOOTX64.EFI" \
@@ -244,7 +298,7 @@ fi
 if [[ "$build_fat32" -eq 1 ]]; then
     echo "[BUILD] akaOS x86_32 FAT32 image"
     FAT_IMAGE="$BUILD_DIR/akaos32.img"
-    truncate -s 32M "$FAT_IMAGE"
+    truncate -s 48M "$FAT_IMAGE"
     mkfs.fat -F 32 -n AKAOS32 "$FAT_IMAGE" >/dev/null
     mmd -i "$FAT_IMAGE" ::/EFI ::/EFI/BOOT ::/boot ::/boot/grub
     if [[ "$build_uefi" -eq 1 ]]; then
@@ -256,9 +310,15 @@ if [[ "$build_fat32" -eq 1 ]]; then
         : > "$BUILD_DIR/AKAOS.TEST"
         mcopy -o -i "$FAT_IMAGE" "$BUILD_DIR/AKAOS.TEST" ::/AKAOS.TEST
     fi
-    if [[ "$verbose_mode" -eq 1 ]]; then
+    if [[ "${boot_mode:-splash}" == "text" || ( "${boot_mode:-splash}" != "both" && "$verbose_mode" -eq 1 ) ]]; then
         : > "$BUILD_DIR/VERBOSE"
         mcopy -o -i "$FAT_IMAGE" "$BUILD_DIR/VERBOSE" ::/VERBOSE
+    elif [[ "${boot_mode:-splash}" == "both" ]]; then
+        : > "$BUILD_DIR/BOOTBOTH"
+        mcopy -o -i "$FAT_IMAGE" "$BUILD_DIR/BOOTBOTH" ::/BOOTBOTH
+    else
+        : > "$BUILD_DIR/SPLASH"
+        mcopy -o -i "$FAT_IMAGE" "$BUILD_DIR/SPLASH" ::/SPLASH
     fi
     echo "[DONE] Built $FAT_IMAGE"
 fi
@@ -266,36 +326,49 @@ fi
 if [[ "$build_iso" -eq 1 ]]; then
     echo "[BUILD] akaOS x86_32 $firmware ISO image"
     ISO_ROOT="$BUILD_DIR/iso32-root"
-    mkdir -p "$ISO_ROOT/boot/grub"
-    cp "$BUILD_DIR/XSCORE32.ELF" "$ISO_ROOT/boot/XSCORE32.ELF"
-
-    local_default_32=0
-    if [[ "$verbose_mode" -eq 1 ]]; then
-        local_default_32=1
-    fi
-
-    cat <<EOF > "$ISO_ROOT/boot/grub/grub.cfg"
-set timeout=3
-set default=$local_default_32
-set gfxmode=1024x768x32
-set gfxpayload=keep
-menuentry "akaOS x86_32 (Graphical Splash)" {
-    multiboot2 /boot/XSCORE32.ELF splash$kernel_args AKAOS.BIOS
-    boot
-}
-menuentry "akaOS x86_32 (Verbose Console / Text-Only)" {
-    multiboot2 /boot/XSCORE32.ELF verbose$kernel_args AKAOS.BIOS
-    boot
-}
-menuentry "akaOS x86_32 (Multiboot 1 Legacy)" {
-    multiboot /boot/XSCORE32.ELF$kernel_args AKAOS.BIOS
-    boot
-}
-EOF
-
+    rm -rf "$ISO_ROOT"
     ISO_ARGS=(-as mkisofs -R -J -V akaOS32 -o "$BUILD_DIR/akaos32.iso")
 
     if [[ "$firmware" == "bios" || "$firmware" == "both" ]]; then
+        mkdir -p "$ISO_ROOT/boot/grub"
+        cp "$BUILD_DIR/XSCORE32.ELF" "$ISO_ROOT/boot/XSCORE32.ELF"
+
+        test_arg=""
+        if [[ "$test_mode" -eq 1 ]]; then test_arg=" AKAOS.TEST"; fi
+
+        {
+            if [[ "${boot_mode:-splash}" == "both" ]]; then
+                local_default_32=0
+                if [[ "$verbose_mode" -eq 1 ]]; then local_default_32=1; fi
+                printf 'set timeout=3\n'
+                printf 'set default=%s\n' "$local_default_32"
+            else
+                printf 'set timeout=0\n'
+                printf 'set default=0\n'
+            fi
+            printf 'set gfxmode=1024x768x32\n'
+            printf 'set gfxpayload=keep\n'
+            if [[ "${boot_mode:-splash}" == "splash" ]]; then
+                printf 'menuentry "akaOS x86_32" {\n'
+                printf '    multiboot2 /boot/XSCORE32.ELF splash%s AKAOS.BIOS\n' "$test_arg"
+                printf '    boot\n'
+                printf '}\n'
+            elif [[ "${boot_mode:-splash}" == "text" ]]; then
+                printf 'menuentry "akaOS x86_32 (Text Console)" {\n'
+                printf '    multiboot2 /boot/XSCORE32.ELF verbose%s AKAOS.BIOS\n' "$test_arg"
+                printf '    boot\n'
+                printf '}\n'
+            else
+                printf 'menuentry "akaOS x86_32 (Graphical Splash)" {\n'
+                printf '    multiboot2 /boot/XSCORE32.ELF splash%s AKAOS.BIOS\n' "$test_arg"
+                printf '    boot\n'
+                printf '}\n'
+                printf 'menuentry "akaOS x86_32 (Text Console)" {\n'
+                printf '    multiboot2 /boot/XSCORE32.ELF verbose%s AKAOS.BIOS\n' "$test_arg"
+                printf '    boot\n'
+                printf '}\n'
+            fi
+        } > "$ISO_ROOT/boot/grub/grub.cfg"
         for tool in grub-mkimage xorriso; do
             if ! command -v "$tool" >/dev/null 2>&1; then
                 echo "Missing BIOS ISO dependency: $tool" >&2
@@ -334,13 +407,12 @@ EOF
                 exit 1
             fi
         done
-        mkdir -p "$ISO_ROOT/EFI/BOOT"
+        mkdir -p "$ISO_ROOT/EFI/BOOT" "$ISO_ROOT/boot/grub"
+        cp "$BUILD_DIR/XSCORE32.ELF" "$ISO_ROOT/boot/XSCORE32.ELF"
         EFI_IMAGE="$ISO_ROOT/EFI/BOOT/efiboot.img"
-        # The dual-firmware image carries both the x86_64 and IA32 loaders.
-        # They are intentionally self-contained and can each be >10 MiB, so
-        # a 16 MiB FAT image can overflow when both files are copied.  Keep
-        # enough headroom for either loader plus FAT metadata.
-        truncate -s 4M "$EFI_IMAGE"
+        # Carries both the x86_64 and IA32 EFI loaders (~7-8 MiB total); size
+        # with headroom as FAT16 (>= 16 MiB, < 33 MiB) so mkfs.fat succeeds.
+        truncate -s 24M "$EFI_IMAGE"
         mkfs.fat -F 16 -n AKAOS32EFI "$EFI_IMAGE" >/dev/null
         mmd -i "$EFI_IMAGE" ::/EFI ::/EFI/BOOT
         mcopy -o -i "$EFI_IMAGE" "$BUILD_DIR/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI

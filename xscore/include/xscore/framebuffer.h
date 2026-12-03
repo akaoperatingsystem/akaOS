@@ -21,8 +21,13 @@ void xscore_canvas_fill_rect(struct canvas *canvas, uint32_t x, uint32_t y,
                              uint32_t width, uint32_t height, uint32_t color);
 void xscore_canvas_blend_pixel(struct canvas *canvas, uint32_t x, uint32_t y,
                                uint32_t color, uint8_t alpha);
+#define XSCORE_SPINNER_STEPS 12U
+#define XSCORE_SPINNER_BOUND 24U
+
 void xscore_canvas_draw_wordmark(struct canvas *canvas, uint32_t x, uint32_t y,
                                  uint32_t color);
+void xscore_canvas_draw_spinner(struct canvas *canvas, uint32_t center_x,
+                                uint32_t center_y, uint32_t phase);
 
 /* Graphical Bootsplash & Console */
 void xscore_splash_init(const struct akaos_boot_info *boot_info);

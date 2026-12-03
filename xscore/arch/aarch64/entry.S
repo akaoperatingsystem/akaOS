@@ -228,12 +228,9 @@ secondary_stacks:
 
 .text
 el0_sync_handler:
-    /* Save ELR_EL1 and SPSR_EL1 first so context switches and deferred
-     * preemption during blocking syscalls cannot clobber user return state. */
+    /* Reserve the (ELR_EL1, SPSR_EL1) slot, save all user GPRs untouched, and
+     * only then clobber x9/x10 to snapshot ELR_EL1 and SPSR_EL1 into it. */
     sub sp, sp, #16
-    mrs x9, elr_el1
-    mrs x10, spsr_el1
-    stp x9, x10, [sp, #0]
 
     /* Save full user register frame (256 bytes) */
     stp x29, x30, [sp, #-16]!
@@ -252,6 +249,10 @@ el0_sync_handler:
     stp x3, x4, [sp, #-16]!
     stp x1, x2, [sp, #-16]!
     str x0, [sp, #-16]!
+
+    mrs x9, elr_el1
+    mrs x10, spsr_el1
+    stp x9, x10, [sp, #256]
 
     mrs x9, esr_el1
     lsr x9, x9, #26 /* EC field */
@@ -332,6 +333,10 @@ el0_sync_handler:
     ldr x1, [x0, #48]
     msr tpidr_el0, x1
 .Laarch64_el0_tp_ready:
+    /* Restore ELR_EL1 and SPSR_EL1 before restoring user x9/x10. */
+    ldp x9, x10, [sp, #256]
+    msr elr_el1, x9
+    msr spsr_el1, x10
     /* Restore all user registers */
     ldr x0, [sp], #16
     ldp x1, x2, [sp], #16
@@ -349,10 +354,8 @@ el0_sync_handler:
     ldp x25, x26, [sp], #16
     ldp x27, x28, [sp], #16
     ldp x29, x30, [sp], #16
-    /* Restore ELR_EL1 and SPSR_EL1 saved on entry */
-    ldp x9, x10, [sp], #16
-    msr elr_el1, x9
-    msr spsr_el1, x10
+    /* Discard the saved (ELR_EL1, SPSR_EL1) slot without clobbering any GPR */
+    add sp, sp, #16
     eret
 
 2:  /* Exit to kernel continuation */

@@ -45,3 +45,22 @@ prepare_ovmf_vars() {
         cp "$source_file" "$destination_file"
     fi
 }
+
+make_qemu_serial_log() {
+    mktemp "${TMPDIR:-/tmp}/akaos-qemu-serial.XXXXXX.log"
+}
+
+init_virtio_test_disk() {
+    local image_path="$1"
+    local magic="${2:-AKAOS-VIRTIO-BLK-TEST}"
+    python3 - "$image_path" "$magic" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+magic = sys.argv[2].encode("ascii") + b"\n"
+with path.open("wb") as handle:
+    handle.truncate(4 * 1024 * 1024)
+    handle.write(magic)
+PY
+}

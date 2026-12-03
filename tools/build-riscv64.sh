@@ -19,7 +19,9 @@ export BUILD_TIMESTAMP
 
 # Build the real RISC-V 64 userspace and embed its initramfs before linking the
 # kernel. This target is a direct QEMU virt image.
-bash "$ROOT_DIR/tools/build-user-riscv64.sh"
+if [[ "${AKAOS_TEST_SKIP_USERSPACE:-0}" != 1 ]]; then
+    bash "$ROOT_DIR/tools/build-user-riscv64.sh"
+fi
 
 echo "[BUILD] akaOS RISC-V 64 XSCore kernel"
 
@@ -48,6 +50,16 @@ XSCORE_C_SOURCES=(
     "$ROOT_DIR/xscore/kernel/pci.c"
     "$ROOT_DIR/xscore/kernel/cpu.c"
     "$ROOT_DIR/xscore/kernel/gpu.c"
+    "$ROOT_DIR/xscore/kernel/gpu/drm.c"
+    "$ROOT_DIR/xscore/kernel/gpu/drm_pci.c"
+    "$ROOT_DIR/xscore/kernel/firmware/runtime.c"
+    "$ROOT_DIR/xscore/kernel/firmware/bios.c"
+    "$ROOT_DIR/xscore/kernel/firmware/efivar.c"
+    "$ROOT_DIR/xscore/kernel/power.c"
+    "$ROOT_DIR/xscore/kernel/klog.c"
+    "$ROOT_DIR/xscore/kernel/seccomp.c"
+    "$ROOT_DIR/xscore/kernel/kaslr.c"
+    "$ROOT_DIR/xscore/kernel/nvme.c"
     "$ROOT_DIR/xscore/kernel/audio_drivers.c"
     "$ROOT_DIR/xscore/kernel/acpi.c"
     "$ROOT_DIR/xscore/kernel/usb.c"
@@ -59,7 +71,12 @@ XSCORE_C_SOURCES=(
     "$ROOT_DIR/xscore/kernel/serial_mouse.c"
     "$ROOT_DIR/xscore/kernel/usb_mouse.c"
     "$ROOT_DIR/xscore/kernel/audio.c"
+    "$ROOT_DIR/xscore/kernel/audio_linux.c"
     "$ROOT_DIR/xscore/kernel/net.c"
+    "$ROOT_DIR/xscore/kernel/net_core.c"
+    "$ROOT_DIR/xscore/kernel/net_virtio_bridge.c"
+    "$ROOT_DIR/xscore/kernel/ext2_bridge.c"
+    "$ROOT_DIR/xscore/kernel/sched_linux.c"
     "$ROOT_DIR/xscore/kernel/socket.c"
     "$ROOT_DIR/xscore/kernel/virtio_net.c"
     "$ROOT_DIR/xscore/kernel/file.c"
@@ -85,8 +102,9 @@ XSCORE_C_SOURCES=(
 
 KERNEL_OBJECTS=()
 for source in "${XSCORE_C_SOURCES[@]}"; do
-    base="$(basename "$source" .c)"
-    object="$BUILD_DIR/xscore_riscv64_$base.o"
+    rel="${source#"$ROOT_DIR/xscore/"}"
+    rel="${rel%.c}"
+    object="$BUILD_DIR/xscore_riscv64_${rel//\//_}.o"
     clang "${CFLAGS[@]}" -c "$source" -o "$object"
     KERNEL_OBJECTS+=("$object")
 done

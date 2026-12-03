@@ -344,19 +344,93 @@ static int wcs_contains_ascii_ci(const CHAR16 *wstr, UINTN length, const char *s
     return 0;
 }
 
+static void clear_framebuffer_black(void) {
+    if (!g_boot_info.framebuffer.address || !g_boot_info.framebuffer.height ||
+        !g_boot_info.framebuffer.pixels_per_scanline) {
+        return;
+    }
+    if (g_boot_info.framebuffer.pixel_format > AKAOS_PIXEL_BGRX8888) return;
+    volatile uint32_t *fb = (volatile uint32_t *)(uintptr_t)g_boot_info.framebuffer.address;
+    uint64_t total_pixels = (uint64_t)g_boot_info.framebuffer.pixels_per_scanline *
+                            (uint64_t)g_boot_info.framebuffer.height;
+    uint64_t max_pixels = g_boot_info.framebuffer.size / sizeof(uint32_t);
+    if (max_pixels && total_pixels > max_pixels) total_pixels = max_pixels;
+    for (uint64_t i = 0; i < total_pixels; ++i) {
+        fb[i] = 0;
+    }
+}
+
+static void run_dual_boot_menu(void) {
+    if (g_system_table->con_out && g_system_table->con_out->clear_screen) {
+        g_system_table->con_out->clear_screen(g_system_table->con_out);
+    }
+    console_write(L"akaOS Boot Menu (UEFI)\r\n\r\n");
+    console_write(L"  [1] akaOS (Graphical Splash)  [default]\r\n");
+    console_write(L"  [2] akaOS (Text Console)\r\n\r\n");
+    console_write(L"Select 1 or 2 (auto-booting Graphical Splash in 3s)...\r\n");
+
+    int chosen_text = 0;
+    if (g_system_table->con_in && g_system_table->con_in->reset) {
+        g_system_table->con_in->reset(g_system_table->con_in, 0);
+    }
+    for (unsigned tick = 0; tick < 30; ++tick) {
+        if (g_system_table->con_in && g_system_table->con_in->read_key_stroke) {
+            EFI_INPUT_KEY key = {0, 0};
+            if (!EFI_ERROR(g_system_table->con_in->read_key_stroke(g_system_table->con_in, &key))) {
+                if (key.unicode_char == L'2' || key.unicode_char == L't' || key.unicode_char == L'T') {
+                    chosen_text = 1;
+                    break;
+                }
+                if (key.unicode_char == L'1' || key.unicode_char == L'\r' || key.unicode_char == L'\n' ||
+                    key.unicode_char == L's' || key.unicode_char == L'S') {
+                    chosen_text = 0;
+                    break;
+                }
+            }
+        }
+        if (g_system_table->boot_services && g_system_table->boot_services->stall) {
+            g_system_table->boot_services->stall(100000);
+        }
+    }
+    if (chosen_text) {
+        g_boot_info.flags |= AKAOS_BOOT_FLAG_VERBOSE;
+        g_boot_info.flags &= ~AKAOS_BOOT_FLAG_SPLASH;
+        serial_write("[INFO] Dual boot menu selected: Text Console\n");
+        if (g_system_table->con_out && g_system_table->con_out->clear_screen) {
+            g_system_table->con_out->clear_screen(g_system_table->con_out);
+        }
+        console_write(L"akaOS UEFI loader (text console)\r\n");
+    } else {
+        g_boot_info.flags &= ~AKAOS_BOOT_FLAG_VERBOSE;
+        g_boot_info.flags |= AKAOS_BOOT_FLAG_SPLASH;
+        serial_write("[INFO] Dual boot menu selected: Graphical Splash\n");
+        if (g_system_table->con_out && g_system_table->con_out->clear_screen) {
+            g_system_table->con_out->clear_screen(g_system_table->con_out);
+        }
+    }
+}
+
 static void detect_boot_mode(EFI_FILE_PROTOCOL *root, EFI_HANDLE image_handle) {
     EFI_FILE_PROTOCOL *marker = 0;
+    int prompt_both = 0;
+    g_boot_info.flags &= ~AKAOS_BOOT_FLAG_VERBOSE;
+    g_boot_info.flags |= AKAOS_BOOT_FLAG_SPLASH;
+
     // 1. Check filesystem markers on the EFI partition
     if (!EFI_ERROR(root->open(root, &marker, L"\\VERBOSE", EFI_FILE_MODE_READ, 0)) ||
         !EFI_ERROR(root->open(root, &marker, L"\\AKAOS.VERBOSE", EFI_FILE_MODE_READ, 0)) ||
         !EFI_ERROR(root->open(root, &marker, L"\\TEXT", EFI_FILE_MODE_READ, 0)) ||
         !EFI_ERROR(root->open(root, &marker, L"\\CONSOLE", EFI_FILE_MODE_READ, 0))) {
         g_boot_info.flags |= AKAOS_BOOT_FLAG_VERBOSE;
+        g_boot_info.flags &= ~AKAOS_BOOT_FLAG_SPLASH;
         marker->close(marker);
         serial_write("[INFO] Verbose text console boot flag detected via marker\n");
-    }
-    if (!EFI_ERROR(root->open(root, &marker, L"\\SPLASH", EFI_FILE_MODE_READ, 0)) ||
-        !EFI_ERROR(root->open(root, &marker, L"\\QUIET", EFI_FILE_MODE_READ, 0))) {
+    } else if (!EFI_ERROR(root->open(root, &marker, L"\\BOOTBOTH", EFI_FILE_MODE_READ, 0))) {
+        prompt_both = 1;
+        marker->close(marker);
+        serial_write("[INFO] Dual boot selection menu requested via marker\n");
+    } else if (!EFI_ERROR(root->open(root, &marker, L"\\SPLASH", EFI_FILE_MODE_READ, 0)) ||
+               !EFI_ERROR(root->open(root, &marker, L"\\QUIET", EFI_FILE_MODE_READ, 0))) {
         g_boot_info.flags &= ~AKAOS_BOOT_FLAG_VERBOSE;
         g_boot_info.flags |= AKAOS_BOOT_FLAG_SPLASH;
         marker->close(marker);
@@ -370,18 +444,28 @@ static void detect_boot_mode(EFI_FILE_PROTOCOL *root, EFI_HANDLE image_handle) {
     if (!EFI_ERROR(status) && loaded_image && loaded_image->load_options && loaded_image->load_options_size > 0) {
         const CHAR16 *opts = (const CHAR16 *)loaded_image->load_options;
         UINTN opt_chars = loaded_image->load_options_size / sizeof(CHAR16);
-        if (wcs_contains_ascii_ci(opts, opt_chars, "verbose") ||
-            wcs_contains_ascii_ci(opts, opt_chars, "text") ||
-            wcs_contains_ascii_ci(opts, opt_chars, "console")) {
+        if (wcs_contains_ascii_ci(opts, opt_chars, "both")) {
+            prompt_both = 1;
+        } else if (wcs_contains_ascii_ci(opts, opt_chars, "verbose") ||
+                   wcs_contains_ascii_ci(opts, opt_chars, "text") ||
+                   wcs_contains_ascii_ci(opts, opt_chars, "console")) {
+            prompt_both = 0;
             g_boot_info.flags |= AKAOS_BOOT_FLAG_VERBOSE;
             g_boot_info.flags &= ~AKAOS_BOOT_FLAG_SPLASH;
             serial_write("[INFO] Verbose text console boot requested via LoadOptions\n");
         } else if (wcs_contains_ascii_ci(opts, opt_chars, "splash") ||
                    wcs_contains_ascii_ci(opts, opt_chars, "quiet")) {
+            prompt_both = 0;
             g_boot_info.flags &= ~AKAOS_BOOT_FLAG_VERBOSE;
             g_boot_info.flags |= AKAOS_BOOT_FLAG_SPLASH;
             serial_write("[INFO] Graphical splash boot requested via LoadOptions\n");
         }
+    }
+
+    if (prompt_both) {
+        run_dual_boot_menu();
+    } else if (g_boot_info.flags & AKAOS_BOOT_FLAG_VERBOSE) {
+        console_write(L"akaOS UEFI loader\r\n");
     }
 }
 
@@ -413,7 +497,6 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *system_tab
     g_boot_info.uefi_runtime_services = (uint64_t)(uintptr_t)system_table->runtime_services;
     serial_init();
     serial_write("[INFO] akaOS UEFI loader starting\n");
-    console_write(L"akaOS UEFI loader\r\n");
 
     EFI_FILE_PROTOCOL *root = 0;
     EFI_STATUS status = open_root(image_handle, &root);
@@ -425,12 +508,14 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *system_tab
     detect_boot_mode(root, image_handle);
     detect_acpi_table();
 
-    /* Capture graphics metadata only. The loader never renders the splash;
-     * Stage 1 belongs to the early console and Stage 2 belongs to XSCore. */
+    /* Capture graphics metadata only. Zero firmware banner/text when splash is active. */
     status = capture_framebuffer();
     if (EFI_ERROR(status)) {
         serial_write("[FATAL] UEFI framebuffer unavailable\n");
         return status;
+    }
+    if ((g_boot_info.flags & AKAOS_BOOT_FLAG_VERBOSE) == 0) {
+        clear_framebuffer_black();
     }
     serial_write("[INFO] UEFI framebuffer initialized\n");
 

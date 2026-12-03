@@ -112,14 +112,18 @@ case "$arch" in
             extendsfdf2.c
             fixdfdi.c
             fixdfsi.c
+            fixsfdi.c
             fixunsdfdi.c
             fixunsdfsi.c
             fixsfsi.c
+            fixunssfdi.c
             fixunssfsi.c
             floatdidf.c
+            floatdisf.c
             floatsidf.c
             floatsisf.c
             floatundidf.c
+            floatundisf.c
             floatunsidf.c
             floatunsisf.c
             moddi3.c
@@ -144,8 +148,9 @@ case "$arch" in
             __aeabi_d2ulz __aeabi_dmul __aeabi_dsub __aeabi_f2d
             __aeabi_fadd __aeabi_fdiv __aeabi_fmul __aeabi_fsub
             __aeabi_fcmpeq __aeabi_fcmplt __aeabi_fcmple __aeabi_fcmpge
-            __aeabi_fcmpgt __aeabi_f2iz __aeabi_f2uiz __aeabi_i2d
-            __aeabi_i2f __aeabi_ldivmod __aeabi_ui2d __aeabi_ui2f
+            __aeabi_fcmpgt __aeabi_f2iz __aeabi_f2lz __aeabi_f2uiz
+            __aeabi_f2ulz __aeabi_i2d __aeabi_i2f __aeabi_l2f
+            __aeabi_ldivmod __aeabi_ui2d __aeabi_ui2f __aeabi_ul2f
             __aeabi_uldivmod __aeabi_ul2d
             __aeabi_l2d __fixunsdfdi __floatdidf __floatundidf __subdf3
         )
@@ -208,19 +213,23 @@ case "$arch" in
             extendsfdf2.c
             fixdfdi.c
             fixdfsi.c
+            fixsfdi.c
             fixunsdfdi.c
             fixunsdfsi.c
             fixsfsi.c
+            fixunssfdi.c
             fixunssfsi.c
             fixtfdi.c
             fixunstfdi.c
             floatdidf.c
+            floatdisf.c
             floatsidf.c
             floatsisf.c
             floatditf.c
             floatsitf.c
             floatunsitf.c
             floatundidf.c
+            floatundisf.c
             floatunditf.c
             floatunsidf.c
             floatunsisf.c
@@ -284,20 +293,24 @@ case "$arch" in
             extendsfdf2.c
             fixdfdi.c
             fixdfsi.c
+            fixsfdi.c
             fixunsdfdi.c
             fixunsdfsi.c
             fixsfsi.c
+            fixunssfdi.c
             fixunssfsi.c
             fixtfdi.c
             fixtfsi.c
             fixunstfdi.c
             floatdidf.c
+            floatdisf.c
             floatsidf.c
             floatsisf.c
             floatditf.c
             floatsitf.c
             floatunsitf.c
             floatundidf.c
+            floatundisf.c
             floatunditf.c
             floatunsidf.c
             floatunsisf.c

@@ -109,11 +109,7 @@ static uint64_t compute_initial_heap_pages(void) {
     if (total != 0 && total <= 4096U) return 8U;      /* <= 16 MB RAM: 8 pages (32 KB initial) */
     if (total != 0 && total <= 8192U) return 16U;     /* <= 32 MB RAM: 16 pages (64 KB initial) */
     if (total != 0 && total <= 16384U) return 32U;    /* <= 64 MB RAM: 32 pages (128 KB initial) */
-#if defined(__x86_64__)
     return 128U;                                      /* > 64 MB RAM: 128 pages (512 KB initial) */
-#else
-    return HEAP_GROWTH_PAGES;
-#endif
 }
 
 int xscore_heap_initialize(void) {

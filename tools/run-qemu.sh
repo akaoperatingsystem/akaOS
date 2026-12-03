@@ -8,6 +8,8 @@ TEST_IMAGE="$ROOT_DIR/build/akaos-test.img"
 STORAGE_IMAGE="$ROOT_DIR/build/akaos-virtio-test.img"
 TEST_MARKER="$ROOT_DIR/build/AKAOS.TEST"
 TEST_LOG="$ROOT_DIR/build/boot-test.log"
+SERIAL_LOG="$(make_qemu_serial_log)"
+trap 'rm -f "$SERIAL_LOG"' EXIT
 cp "$ROOT_DIR/build/akaos.img" "$TEST_IMAGE"
 : > "$TEST_MARKER"
 mcopy -o -i "$TEST_IMAGE@@1M" "$TEST_MARKER" ::/AKAOS.TEST
@@ -31,11 +33,12 @@ timeout 240s qemu-system-x86_64 \
     -device virtio-blk-pci,drive=akaos-storage \
     -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
     -display none \
-    -serial file:"$TEST_LOG" \
+    -serial file:"$SERIAL_LOG" \
     -monitor none \
     -no-reboot
 QEMU_STATUS=$?
 set -e
+cp -f "$SERIAL_LOG" "$TEST_LOG"
 
 echo "QEMU status: $QEMU_STATUS"
 tail -n 40 "$TEST_LOG"

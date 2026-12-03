@@ -36,12 +36,15 @@ collected = []
 
 def content():
     try:
-        data = qemu.stdout.read()
-        if data:
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            data = chunk.decode('utf-8', errors='replace')
             collected.append(data)
             with log_path.open('a') as f:
                 f.write(data)
-    except Exception:
+    except (BlockingIOError, OSError):
         pass
     return ''.join(collected)
 
@@ -76,8 +79,13 @@ try:
     wait_for('posix_memalign alignment and error contract verified', 30)
     wait_for('heap allocator self-test passed')
     wait_for('root@akaOS:/root#')
+    xscore_ver = [
+        line.split('"')[1]
+        for line in Path(root_dir, 'sdk/include/akaos/version.h').read_text().splitlines()
+        if line.startswith('#define XSCORE_VERSION ')
+    ][0]
     send_line('uname -a')
-    wait_for('#1 0.0.1 riscv32 akaOS')
+    wait_for(f'#1 {xscore_ver} riscv32 akaOS')
     wait_for('root@akaOS:/root#')
     send_line('uname a')
     wait_for("uname: extra operand 'a'")
@@ -205,7 +213,8 @@ echo "[OUTPUT] RISC-V 32 Serial Log:"
 cat "$TEST_LOG"
 
 grep -Fq "[PASS] akaOS RISC-V 32 native port full parity complete" "$TEST_LOG"
-grep -Fq "#1 0.0.1 riscv32 akaOS" "$TEST_LOG"
+XSCORE_VERSION="$(sed -n 's/^#define XSCORE_VERSION "\([^"]*\)"$/\1/p' "$ROOT_DIR/sdk/include/akaos/version.h" | head -n 1)"
+grep -Fq "#1 ${XSCORE_VERSION} riscv32 akaOS" "$TEST_LOG"
 grep -Fq "uname: extra operand 'a'" "$TEST_LOG"
 grep -Fq "uname: extra operand '-'" "$TEST_LOG"
 grep -Fq "root@akaOS:/root#" "$TEST_LOG"

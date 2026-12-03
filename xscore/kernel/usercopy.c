@@ -219,3 +219,64 @@ char *strncpy(char *dst, const char *src, size_t n) {
     }
     return ret;
 }
+
+#if defined(__arm__)
+void __aeabi_memcpy(void *destination, const void *source, size_t count) {
+    (void)xscore_memcpy(destination, source, count);
+}
+
+void __aeabi_memcpy4(void *destination, const void *source, size_t count) {
+    (void)xscore_memcpy(destination, source, count);
+}
+
+void __aeabi_memcpy8(void *destination, const void *source, size_t count) {
+    (void)xscore_memcpy(destination, source, count);
+}
+
+void __aeabi_memmove(void *destination, const void *source, size_t count) {
+    uint8_t *dst = (uint8_t *)destination;
+    const uint8_t *src = (const uint8_t *)source;
+    if (dst == src || count == 0) return;
+    if (dst < src) {
+        (void)xscore_memcpy(destination, source, count);
+        return;
+    }
+    while (count > 0) {
+        --count;
+        dst[count] = src[count];
+    }
+}
+
+void __aeabi_memmove4(void *destination, const void *source, size_t count) {
+    __aeabi_memmove(destination, source, count);
+}
+
+void __aeabi_memmove8(void *destination, const void *source, size_t count) {
+    __aeabi_memmove(destination, source, count);
+}
+
+void __aeabi_memset(void *destination, size_t count, int value) {
+    /* AAPCS32: __aeabi_memset takes (dest, n, c), reversing ANSI memset args. */
+    (void)memset(destination, value, count);
+}
+
+void __aeabi_memset4(void *destination, size_t count, int value) {
+    (void)memset(destination, value, count);
+}
+
+void __aeabi_memset8(void *destination, size_t count, int value) {
+    (void)memset(destination, value, count);
+}
+
+void __aeabi_memclr(void *destination, size_t count) {
+    (void)memset(destination, 0, count);
+}
+
+void __aeabi_memclr4(void *destination, size_t count) {
+    (void)memset(destination, 0, count);
+}
+
+void __aeabi_memclr8(void *destination, size_t count) {
+    (void)memset(destination, 0, count);
+}
+#endif

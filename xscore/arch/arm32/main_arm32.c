@@ -119,7 +119,7 @@ int xscore_arm32_handle_prefetch_abort(uint32_t ifsr, uint32_t ifar) {
 }
 
 static void bootsplash_animation(void) {
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 12; ++i) {
         xscore_splash_step();
         for (volatile uint32_t d = 0; d < 2000000; ++d) {
             __asm__ volatile("" ::: "memory");

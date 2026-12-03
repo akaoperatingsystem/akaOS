@@ -8,7 +8,9 @@ source "$ROOT_DIR/tools/qemu-common.sh"
 BUILD_DIR="$ROOT_DIR/build"
 SCREEN_PPM="$BUILD_DIR/tty-screen.ppm"
 SCREEN_PNG="$BUILD_DIR/tty-screen.png"
-RUN_LOG="$BUILD_DIR/tty-capture.log"
+CAPTURE_LOG="$BUILD_DIR/tty-capture.log"
+RUN_LOG="$(make_qemu_serial_log)"
+trap 'rm -f "$RUN_LOG"' EXIT
 
 "$ROOT_DIR/build.sh" >/dev/null
 
@@ -17,7 +19,7 @@ OVMF_VARS_SOURCE="$(find_ovmf_vars)"
 OVMF_VARS="$BUILD_DIR/OVMF_VARS.tty.fd"
 prepare_ovmf_vars "$OVMF_VARS_SOURCE" "$OVMF_VARS"
 
-rm -f "$SCREEN_PPM" "$SCREEN_PNG" "$RUN_LOG"
+rm -f "$SCREEN_PPM" "$SCREEN_PNG" "$CAPTURE_LOG"
 : > "$RUN_LOG"
 (
     # Wait for the shell to be active (printed after the splash + user-mode milestone),
@@ -41,7 +43,8 @@ rm -f "$SCREEN_PPM" "$SCREEN_PNG" "$RUN_LOG"
     -display none \
     -no-reboot >"$BUILD_DIR/tty-monitor.log" 2>&1 || true
 
-grep -Fq "[INFO] akaOS shell active" "$RUN_LOG"
+cp -f "$RUN_LOG" "$CAPTURE_LOG"
+grep -Fq "[INFO] akaOS shell active" "$CAPTURE_LOG"
 test -s "$SCREEN_PPM"
 
 python3 - "$SCREEN_PPM" "$SCREEN_PNG" <<'EOF'

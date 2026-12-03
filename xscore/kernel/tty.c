@@ -105,6 +105,19 @@ void xscore_ps2_flush_output(void) {
         (void)port_in8(0x60);
 }
 
+#else
+
+int xscore_ps2_wait_input_clear(void) {
+    return 0;
+}
+
+int xscore_ps2_wait_output(uint8_t *value) {
+    (void)value;
+    return 0;
+}
+
+void xscore_ps2_flush_output(void) {}
+
 #endif
 
 void xscore_tty_initialize(void) {

@@ -41,10 +41,3 @@ void xscore_tss_set_rsp0(uint64_t stack_top) {
 uint64_t xscore_tss_rsp0(void) {
     return 0;
 }
-
-/* Clang's ARM freestanding lowering uses this EABI helper for aggregate
- * zeroing. Keep it local so the native kernel does not depend on libgcc. */
-void __aeabi_memclr8(void *destination, size_t length) {
-    uint8_t *bytes = destination;
-    while (length--) *bytes++ = 0;
-}

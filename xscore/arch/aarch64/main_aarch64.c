@@ -116,7 +116,7 @@ int xscore_aarch64_handle_user_exception(uint64_t esr, uint64_t far) {
 }
 
 static void bootsplash_animation(void) {
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 12; ++i) {
         xscore_splash_step();
         for (volatile uint32_t d = 0; d < 2000000; ++d) {
             __asm__ volatile("" ::: "memory");

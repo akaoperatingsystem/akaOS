@@ -2,7 +2,7 @@ ENTRY(_start)
 
 SECTIONS
 {
-    . = 0x0000002000000000;
+    . = 0;
     .text : ALIGN(0x1000) { *(.text.start .text .text.*) }
     .rodata : ALIGN(0x1000) { *(.rodata .rodata.*) }
     .eh_frame_hdr : ALIGN(4) {

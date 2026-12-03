@@ -88,19 +88,6 @@ uint64_t xscore_time_epoch_seconds(void) {
     return (uint64_t)*rtc;
 }
 #elif defined(__riscv)
-static uint64_t divide_u64_u32(uint64_t dividend, uint32_t divisor) {
-    uint64_t quotient = 0;
-    uint64_t remainder = 0;
-    for (int bit = 63; bit >= 0; --bit) {
-        remainder = (remainder << 1) | ((dividend >> bit) & UINT64_C(1));
-        if (remainder >= divisor) {
-            remainder -= divisor;
-            quotient |= UINT64_C(1) << bit;
-        }
-    }
-    return quotient;
-}
-
 uint64_t xscore_time_epoch_seconds(void) {
     /* RISC-V virt exposes QEMU's Goldfish RTC. TIME_LOW/HIGH form a
      * nanosecond UTC counter; read the high half consistently. */
@@ -115,7 +102,7 @@ uint64_t xscore_time_epoch_seconds(void) {
         high_after = rtc[1];
     } while (high_before != high_after);
     uint64_t nanoseconds = ((uint64_t)high_after << 32) | low;
-    return divide_u64_u32(nanoseconds, UINT32_C(1000000000));
+    return xscore_divide_u64_u32(nanoseconds, UINT32_C(1000000000), 0);
 }
 #else
 uint64_t xscore_time_epoch_seconds(void) { return 0; }

@@ -70,29 +70,42 @@ int getentropy(void *buffer, size_t length) {
 
 /* POSIX random() keeps its own state so that seeding it never disturbs the
  * rand() sequence and vice versa.  The generator is a 64-bit xorshift
- * shifted into the 31-bit range POSIX requires. */
+ * shifted into the 31-bit range POSIX requires, serialized via a 32-bit
+ * atomic lock so targets without 64-bit hardware atomics (such as RV32) stay
+ * lock-free in the lock word itself. */
+static volatile uint32_t akaos_random_lock = 0U;
 static volatile uint64_t akaos_random_state = UINT64_C(0x2545F4914F6CDD1D);
 
+static inline void akaos_random_acquire(void) {
+    uint32_t expected = 0U;
+    while (!__atomic_compare_exchange_n(&akaos_random_lock, &expected, 1U, 1,
+                                        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+        expected = 0U;
+    }
+}
+
+static inline void akaos_random_release(void) {
+    __atomic_store_n(&akaos_random_lock, 0U, __ATOMIC_RELEASE);
+}
+
 long random(void) {
-    uint64_t current = __atomic_load_n(&akaos_random_state, __ATOMIC_ACQUIRE);
-    uint64_t next;
-    do {
-        uint64_t mixed = current;
-        mixed ^= mixed >> 12;
-        mixed ^= mixed << 25;
-        mixed ^= mixed >> 27;
-        next = mixed * UINT64_C(2685821657736338717);
-        current = mixed;
-    } while (!__atomic_compare_exchange_n(&akaos_random_state, &current, next,
-                                          1, __ATOMIC_ACQ_REL,
-                                          __ATOMIC_ACQUIRE));
+    akaos_random_acquire();
+    uint64_t mixed = akaos_random_state;
+    mixed ^= mixed >> 12;
+    mixed ^= mixed << 25;
+    mixed ^= mixed >> 27;
+    uint64_t next = mixed * UINT64_C(2685821657736338717);
+    akaos_random_state = next;
+    akaos_random_release();
     return (long)((next >> 32U) & 0x7FFFFFFFU);
 }
 
 void srandom(unsigned int seed) {
     uint64_t state = ((uint64_t)seed << 32U) ^ UINT64_C(0x9E3779B97F4A7C15);
     if (state == 0U) state = UINT64_C(0x2545F4914F6CDD1D);
-    __atomic_store_n(&akaos_random_state, state, __ATOMIC_RELEASE);
+    akaos_random_acquire();
+    akaos_random_state = state;
+    akaos_random_release();
 }
 
 int mkostemp(char *template_path, int flags) {

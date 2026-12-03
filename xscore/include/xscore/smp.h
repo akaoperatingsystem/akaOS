@@ -18,15 +18,21 @@ static inline void xscore_spinlock_init(xscore_spinlock_t *lock) {
     lock->locked = 0;
 }
 
+static inline void xscore_cpu_relax(void) {
+#if defined(__x86_64__) || defined(__i386__)
+    __asm__ volatile("pause" ::: "memory");
+#elif defined(__aarch64__) || defined(__arm__)
+    __asm__ volatile("yield" ::: "memory");
+#elif defined(__riscv)
+    __asm__ volatile("nop" ::: "memory");
+#else
+    __asm__ volatile("" ::: "memory");
+#endif
+}
+
 static inline void xscore_spin_lock(xscore_spinlock_t *lock) {
     while (__atomic_exchange_n(&lock->locked, 1, __ATOMIC_ACQUIRE)) {
-#if defined(__x86_64__) || defined(__i386__)
-        __asm__ volatile("pause");
-#elif defined(__aarch64__) || defined(__arm__)
-        __asm__ volatile("yield");
-#else
-        __asm__ volatile("" ::: "memory");
-#endif
+        xscore_cpu_relax();
     }
 }
 

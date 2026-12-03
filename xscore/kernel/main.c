@@ -11,6 +11,7 @@
 #include <xscore/sched.h>
 #include <xscore/thread.h>
 #include <xscore/serial.h>
+#include <xscore/framebuffer.h>
 #include <xscore/user.h>
 #include <xscore/process.h>
 #include <xscore/usercopy.h>
@@ -103,71 +104,21 @@ static uint32_t shell_cursor_row;
 static uint32_t shell_input_row;
 static uint32_t shell_input_rows;
 static void shell_grid_init(void);
+static xscore_spinlock_t shell_console_lock = XSCORE_SPINLOCK_INIT;
+static void shell_console_sink_locked(char c);
 static void shell_console_sink(char c);
 
 
-#define KERNEL_LOG_RING_SIZE 16384
-static char kernel_log_ring[KERNEL_LOG_RING_SIZE];
-static size_t kernel_log_head = 0;
-static size_t kernel_log_tail = 0;
-static size_t kernel_log_count = 0;
-static xscore_spinlock_t kernel_log_lock = XSCORE_SPINLOCK_INIT;
-
-static void kernel_log_append(const char *text) {
-    if (!text) return;
-    uintptr_t irq_flags = xscore_spin_lock_irqsave(&kernel_log_lock);
-    while (*text) {
-        char c = *text++;
-        kernel_log_ring[kernel_log_head] = c;
-        kernel_log_head = (kernel_log_head + 1) % KERNEL_LOG_RING_SIZE;
-        if (kernel_log_count < KERNEL_LOG_RING_SIZE) {
-            kernel_log_count++;
-        } else {
-            kernel_log_tail = (kernel_log_tail + 1) % KERNEL_LOG_RING_SIZE;
-        }
-    }
-    xscore_spin_unlock_irqrestore(&kernel_log_lock, irq_flags);
-}
-
-size_t xscore_kernel_log_read(char *buffer, size_t max_len, int clear) {
-    if (!buffer || max_len == 0) return 0;
-    uintptr_t irq_flags = xscore_spin_lock_irqsave(&kernel_log_lock);
-    size_t bytes_to_copy = kernel_log_count < max_len ? kernel_log_count : max_len - 1;
-    size_t curr = kernel_log_tail;
-    for (size_t i = 0; i < bytes_to_copy; ++i) {
-        buffer[i] = kernel_log_ring[curr];
-        curr = (curr + 1) % KERNEL_LOG_RING_SIZE;
-    }
-    buffer[bytes_to_copy] = '\0';
-    if (clear) {
-        kernel_log_tail = kernel_log_head;
-        kernel_log_count = 0;
-    }
-    xscore_spin_unlock_irqrestore(&kernel_log_lock, irq_flags);
-    return bytes_to_copy;
-}
-
-int xscore_dmesg_ioctl(uint32_t request, void *argument) {
-    (void)argument;
-    if (request == AKAOS_DMESG_CLEAR) {
-        uintptr_t irq_flags = xscore_spin_lock_irqsave(&kernel_log_lock);
-        kernel_log_tail = kernel_log_head;
-        kernel_log_count = 0;
-        xscore_spin_unlock_irqrestore(&kernel_log_lock, irq_flags);
-        return 0;
-    }
-    // Set level not implemented yet as per requirement, but structure is there
-    return -AKAOS_ENOTTY;
-}
-
 static void serial_write(const char *text) {
-    kernel_log_append(text);
+    xscore_kernel_log_append(text);
     serial_write_unlocked(text);
     if (verbose_mode && early_console_ready && !splash_active && text) {
+        uintptr_t irq_flags = xscore_spin_lock_irqsave(&shell_console_lock);
         const char *p = text;
         while (*p) {
-            shell_console_sink(*p++);
+            shell_console_sink_locked(*p++);
         }
+        xscore_spin_unlock_irqrestore(&shell_console_lock, irq_flags);
     }
 }
 
@@ -415,14 +366,6 @@ void xscore_irq_dispatch(uint64_t vector, uint64_t *frame) {
  * Framebuffer canvas
  * ================================================================ */
 
-struct canvas {
-    uint32_t *pixels;
-    uint32_t width;
-    uint32_t height;
-    uint32_t stride;
-    uint32_t requires_red_blue_swap;
-};
-
 static uint32_t native_color(const struct canvas *canvas, uint32_t rgb) {
     if (!canvas->requires_red_blue_swap) return rgb;
     return (rgb & 0x00ff00U) | ((rgb & 0xff0000U) >> 16) | ((rgb & 0x0000ffU) << 16);
@@ -490,76 +433,20 @@ static int canvas_from_boot_info(const struct akaos_boot_info *boot_info, struct
 static struct canvas boot_canvas;
 static int boot_canvas_valid;
 
-/* Spinner geometry: 8 dots on a ring around the splash center */
-#define SPINNER_DOT_SIZE 3
-#define SPINNER_RADIUS 7
-
-static const int8_t spinner_offsets[8][2] = {
-    {0, -SPINNER_RADIUS}, {5, -5}, {SPINNER_RADIUS, 0}, {5, 5},
-    {0, SPINNER_RADIUS}, {-5, 5}, {-SPINNER_RADIUS, 0}, {-5, -5},
-};
-
+/* Centered anti-aliased loading spinner state */
 static uint32_t spinner_phase;
 static uint32_t spinner_center_x;
 static uint32_t spinner_center_y;
 
-/* ---- Anti-aliased text rendering (DejaVu Sans generated atlas) ---- */
-
-static uint32_t text_width(const char *text) {
-    uint32_t width = 0;
-    for (const char *p = text; *p; ++p) {
-        unsigned char ch = (unsigned char)*p;
-        if (ch < AKAOS_FONT_FIRST || ch > AKAOS_FONT_LAST) ch = '?';
-        width += akaos_font_advances[ch - AKAOS_FONT_FIRST] + 1;
-    }
-    return width;
-}
-
-static void draw_glyph(struct canvas *canvas, uint32_t x, uint32_t y,
-                       uint32_t color, unsigned char ch) {
-    if (ch < AKAOS_FONT_FIRST || ch > AKAOS_FONT_LAST) ch = '?';
-    unsigned glyph = ch - AKAOS_FONT_FIRST;
-    const uint8_t *alpha = akaos_font_alpha + glyph * AKAOS_FONT_CELL_WIDTH * AKAOS_FONT_CELL_HEIGHT;
-    for (unsigned row = 0; row < AKAOS_FONT_CELL_HEIGHT; ++row) {
-        for (unsigned col = 0; col < AKAOS_FONT_CELL_WIDTH; ++col) {
-            uint8_t a = alpha[row * AKAOS_FONT_CELL_WIDTH + col];
-            if (!a) continue;
-            blend_pixel(canvas, x + col, y + row, color, a);
-        }
-    }
-}
-
-static void draw_text(struct canvas *canvas, uint32_t x, uint32_t y, uint32_t color, const char *text) {
-    uint32_t cursor_x = x;
-    for (const char *p = text; *p; ++p) {
-        unsigned char ch = (unsigned char)*p;
-        if (ch < AKAOS_FONT_FIRST || ch > AKAOS_FONT_LAST) ch = '?';
-        unsigned glyph = ch - AKAOS_FONT_FIRST;
-        draw_glyph(canvas, cursor_x, y, color, ch);
-        cursor_x += akaos_font_advances[glyph] + 1;
-    }
-}
-
 /* ---- Two-phase boot: early console (verbose) vs clean splash (quiet) ---- */
 
-#define UI_COLOR_TEXT_PRIMARY 0xe6e6e6
-#define UI_COLOR_TEXT_DIM 0x9a9a9a
-#define UI_COLOR_OK 0x3fb950
-#define UI_COLOR_PENDING 0x8b949e
-#define UI_COLOR_SUBTITLE 0x8a8a8a
-
-static uint32_t early_cursor_x = 0;
-static uint32_t early_cursor_y = 0;
-static uint32_t early_margin = 16;
 static uint32_t logo_x_global = 0;
 static uint32_t logo_y_global = 0;
-static uint32_t subtitle_y_global = 0;
 
 // Forward
 static void framebuffer_clear(void);
 static void splash_init(void);
 static void early_console_init(const struct akaos_boot_info *boot_info);
-static void early_console_scroll_if_needed(void);
 int xscore_process_initialize(void);
 __attribute__((noreturn)) static void xscore_shell_run(void);
 
@@ -581,50 +468,6 @@ static void early_console_init(const struct akaos_boot_info *boot_info) {
     splash_active = 0;
 }
 
-static void early_console_scroll_if_needed(void) {
-    if (!early_console_ready || !boot_canvas_valid) return;
-    uint32_t line_h = AKAOS_FONT_CELL_HEIGHT;
-    if (early_cursor_y + line_h + early_margin > boot_canvas.height) {
-        uint32_t scroll = line_h;
-        // Move framebuffer content up
-        uint32_t rows_to_keep = boot_canvas.height - early_margin - scroll - early_margin;
-        for (uint32_t y = early_margin; y < early_margin + rows_to_keep; ++y) {
-            uint32_t *dst = boot_canvas.pixels + y * boot_canvas.stride;
-            uint32_t *src = boot_canvas.pixels + (y + scroll) * boot_canvas.stride;
-            for (uint32_t x = 0; x < boot_canvas.width; ++x) dst[x] = src[x];
-        }
-        // Clear bottom area
-        fill_rect(&boot_canvas, 0, boot_canvas.height - early_margin - scroll, boot_canvas.width, scroll + early_margin, 0x000000);
-        if (early_cursor_y >= scroll) early_cursor_y -= scroll;
-        else early_cursor_y = early_margin;
-    }
-}
-
-static void early_console_write_at(uint32_t x, uint32_t y, uint32_t color, const char *text) {
-    draw_text(&boot_canvas, x, y, color, text);
-}
-
-static void early_console_write_line(const char *prefix, const char *msg, uint32_t prefix_color, uint32_t msg_color) {
-    if (!early_console_ready || splash_active) return;
-    if (!verbose_mode) return;
-    early_console_scroll_if_needed();
-    uint32_t y = early_cursor_y;
-    uint32_t x = early_cursor_x;
-    uint32_t pref_w = text_width(prefix);
-    early_console_write_at(x, y, prefix_color, prefix);
-    early_console_write_at(x + pref_w + 8, y, msg_color, msg);
-    early_cursor_y += AKAOS_FONT_CELL_HEIGHT;
-    early_cursor_x = early_margin;
-}
-
-static void early_console_write_msg(const char *msg, uint32_t color) {
-    if (!early_console_ready || splash_active) return;
-    if (!verbose_mode) return;
-    early_console_scroll_if_needed();
-    early_console_write_at(early_cursor_x, early_cursor_y, color, msg);
-    early_cursor_y += AKAOS_FONT_CELL_HEIGHT;
-}
-
 static void splash_init(void) {
     if (!boot_canvas_valid) {
         serial_write("[WARN] Splash: no canvas\n");
@@ -632,51 +475,30 @@ static void splash_init(void) {
     }
     serial_write("[INFO] Splash init\n");
     framebuffer_clear();
-    /* Center the entire logo + subtitle + loading indicator group. */
-    const uint32_t subtitle_gap = 8;
-    const uint32_t spinner_gap = 16;
-    const uint32_t spinner_height = (SPINNER_RADIUS + SPINNER_DOT_SIZE + 2) * 2 + 1;
-    const uint32_t group_height = AKAOS_LOGO_HEIGHT + subtitle_gap +
-                                  AKAOS_FONT_CELL_HEIGHT + spinner_gap + spinner_height;
+    const uint32_t spinner_gap = 28U;
+    const uint32_t spinner_height = XSCORE_SPINNER_BOUND * 2U;
+    const uint32_t group_height = AKAOS_LOGO_HEIGHT + spinner_gap + spinner_height;
     logo_y_global = boot_canvas.height > group_height ? (boot_canvas.height - group_height) / 2 : 0;
     logo_x_global = boot_canvas.width > AKAOS_LOGO_WIDTH ? (boot_canvas.width - AKAOS_LOGO_WIDTH) / 2 : 0;
     draw_wordmark(&boot_canvas, logo_x_global, logo_y_global, 0xf0f0f0);
-    subtitle_y_global = logo_y_global + AKAOS_LOGO_HEIGHT + subtitle_gap;
-    const char *subtitle = "Starting XSCore";
-    uint32_t sub_w = text_width(subtitle);
-    uint32_t sub_x = boot_canvas.width > sub_w ? (boot_canvas.width - sub_w) / 2 : 0;
-    if (subtitle_y_global + AKAOS_FONT_CELL_HEIGHT < boot_canvas.height) {
-        draw_text(&boot_canvas, sub_x, subtitle_y_global, UI_COLOR_SUBTITLE, subtitle);
-    }
     spinner_center_x = boot_canvas.width / 2;
-    spinner_center_y = subtitle_y_global + AKAOS_FONT_CELL_HEIGHT + spinner_gap + spinner_height / 2;
+    spinner_center_y = logo_y_global + AKAOS_LOGO_HEIGHT + spinner_gap + spinner_height / 2;
     spinner_phase = 0;
     splash_active = 1;
-    // Draw spinner immediately
-    uint32_t box = SPINNER_RADIUS + SPINNER_DOT_SIZE + 2;
-    fill_rect(&boot_canvas, spinner_center_x - box, spinner_center_y - box, box*2+1, box*2+1, 0x000000);
-    for (unsigned dot = 0; dot < 8; ++dot) {
-        unsigned lit = ((dot - spinner_phase + 8) % 8) < 4;
-        uint32_t color = lit ? 0xe2e2e2 : 0x2e2e2e;
-        fill_rect(&boot_canvas, spinner_center_x + (uint32_t)spinner_offsets[dot][0] - SPINNER_DOT_SIZE/2, spinner_center_y + (uint32_t)spinner_offsets[dot][1] - SPINNER_DOT_SIZE/2, SPINNER_DOT_SIZE, SPINNER_DOT_SIZE, color);
-    }
+    xscore_canvas_draw_spinner(&boot_canvas, spinner_center_x, spinner_center_y,
+                               spinner_phase);
     serial_write("[INFO] Splash drawn\n");
 }
 
 static void spinner_draw(void) {
     if (!boot_canvas_valid || !splash_active) return;
-    uint32_t box = SPINNER_RADIUS + SPINNER_DOT_SIZE + 2;
-    fill_rect(&boot_canvas, spinner_center_x - box, spinner_center_y - box, box*2+1, box*2+1, 0x000000);
-    for (unsigned dot = 0; dot < 8; ++dot) {
-        unsigned lit = ((dot - spinner_phase + 8) % 8) < 4;
-        uint32_t color = lit ? 0xe2e2e2 : 0x2e2e2e;
-        fill_rect(&boot_canvas, spinner_center_x + (uint32_t)spinner_offsets[dot][0] - SPINNER_DOT_SIZE/2, spinner_center_y + (uint32_t)spinner_offsets[dot][1] - SPINNER_DOT_SIZE/2, SPINNER_DOT_SIZE, SPINNER_DOT_SIZE, color);
-    }
+    xscore_canvas_draw_spinner(&boot_canvas, spinner_center_x, spinner_center_y,
+                               spinner_phase);
 }
 
 static void splash_progress_step(void) {
     if (!splash_active) return;
-    spinner_phase = (spinner_phase + 1) % 8;
+    spinner_phase = (spinner_phase + 1U) % XSCORE_SPINNER_STEPS;
     spinner_draw();
 }
 
@@ -853,7 +675,7 @@ static void handle_csi_command(char cmd) {
     }
 }
 
-static void shell_console_sink(char c) {
+static void shell_console_sink_locked(char c) {
     if (!boot_canvas_valid) return;
 
     if (shell_escape_state == 1) {
@@ -919,6 +741,12 @@ static void shell_console_sink(char c) {
     }
 }
 
+static void shell_console_sink(char c) {
+    uintptr_t irq_flags = xscore_spin_lock_irqsave(&shell_console_lock);
+    shell_console_sink_locked(c);
+    xscore_spin_unlock_irqrestore(&shell_console_lock, irq_flags);
+}
+
 __attribute__((noreturn)) static void xscore_shell_run(void) {
     xscore_file_set_console_sink(shell_console_sink);
     if (splash_active) {
@@ -961,52 +789,32 @@ __attribute__((noreturn)) static void xscore_shell_run(void) {
     }
 }
 
-/* ---- Decoupled logging: serial always, framebuffer only when appropriate ---- */
+/* ---- Decoupled logging: serial always, framebuffer only via shell_console_sink in verbose mode ---- */
 
 static void boot_log_ok(const char *message) {
     serial_write("[ OK ] ");
     serial_write(message);
     serial_write("\n");
-    if (!splash_active && verbose_mode && early_console_ready) {
-        early_console_write_line("[ OK ]", message, UI_COLOR_OK, UI_COLOR_TEXT_PRIMARY);
-    }
 }
 
 static void boot_log_pending(const char *message) {
     serial_write("[ .. ] ");
     serial_write(message);
     serial_write("\n");
-    if (!splash_active && verbose_mode && early_console_ready) {
-        early_console_write_line("[ .. ]", message, UI_COLOR_PENDING, UI_COLOR_TEXT_DIM);
-    }
 }
 
 static void boot_overview(const char *label, const char *value) {
-    // Overview is verbose-only and never drawn over splash
     serial_write("[INFO] ");
     serial_write(label);
     serial_write(": ");
     serial_write(value);
     serial_write("\n");
-    if (!splash_active && verbose_mode && early_console_ready) {
-        char combined[96];
-        char *p = combined;
-        const char *a = label; while (*a && p < combined + 70) *p++ = *a++;
-        *p++ = ':'; *p++ = ' '; a = value; while (*a && p < combined + 95) *p++ = *a++;
-        *p = 0;
-        early_console_write_msg(combined, UI_COLOR_TEXT_DIM);
-    }
 }
 
 static void boot_status(const char *message) {
     serial_write("[INFO] ");
     serial_write(message);
     serial_write("\n");
-    // Status never draws over splash in this design — splash stays clean
-    // (spinner shows progress). If verbose, show as early console line.
-    if (!splash_active && verbose_mode && early_console_ready) {
-        early_console_write_msg(message, 0x9e9e9e);
-    }
 }
 
 /* ================================================================

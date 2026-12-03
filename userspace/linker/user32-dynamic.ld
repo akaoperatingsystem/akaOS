@@ -4,7 +4,7 @@ ENTRY(_start)
 
 SECTIONS
 {
-    . = 0x40000000;
+    . = 0;
     .interp : { *(.interp) }
     .text : ALIGN(0x1000) { *(.text.start .text .text.*) }
     .rodata : ALIGN(0x1000) { *(.rodata .rodata.*) }

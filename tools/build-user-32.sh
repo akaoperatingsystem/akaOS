@@ -11,6 +11,27 @@ export BUILD_TIMESTAMP
 mkdir -p "$BUILD_DIR"
 FONT_FILE="$(akaos_find_dejavu_font)"
 
+initramfs_profile_args=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --profile)
+            if [[ "${2:-}" == "minimal" ]]; then
+                initramfs_profile_args+=(--profile minimal)
+            fi
+            shift 2
+            ;;
+        --software)
+            shift 2
+            ;;
+        *)
+            shift
+            ;;
+    esac
+done
+if [[ "${AKAOS_LOW_MEMORY_PROFILE:-0}" == "1" && ${#initramfs_profile_args[@]} -eq 0 ]]; then
+    initramfs_profile_args+=(--profile minimal)
+fi
+
 USER_LIBC_SOURCES=(
     "$ROOT_DIR/userspace/libc/src/string.c"
     "$ROOT_DIR/userspace/libc/src/stdlib.c"
@@ -32,6 +53,8 @@ USER_LIBC_SOURCES=(
     "$ROOT_DIR/userspace/libc/src/epoll.c"
     "$ROOT_DIR/userspace/libc/src/eventfd.c"
     "$ROOT_DIR/userspace/libc/src/timerfd.c"
+    "$ROOT_DIR/userspace/libc/src/inotify.c"
+    "$ROOT_DIR/userspace/libc/src/pidfd.c"
     "$ROOT_DIR/userspace/libc/src/semaphore.c"
     "$ROOT_DIR/userspace/libc/src/cxxabi.c"
     "$ROOT_DIR/userspace/libc/src/crt_init.c"
@@ -55,10 +78,11 @@ for source in "${USER_LIBC_SOURCES[@]}"; do
     clang --target=i686-unknown-none-elf \
         -std=c17 -Os -Wall -Wextra -Werror \
         -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
+        -DAKAOS_LIBC_NO_FORTIFY=1 \
         -ffunction-sections -fdata-sections \
         -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
         -mno-sse -mno-mmx -mno-80387 "${source_extra_flags[@]}" \
-        -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
+        -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$object"
     USER_LIBC_OBJECTS+=("$object")
 done
@@ -95,7 +119,7 @@ build_xserver() {
             -ffunction-sections -fdata-sections \
             -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
             -mno-sse -mno-mmx -mno-80387 \
-            -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/build/generated" -I"$source_dir/include" \
+            -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" -I"$ROOT_DIR/build/generated" -I"$source_dir/include" \
             -c "$source_dir/$unit.c" -o "$object"
         objects+=("$object")
     done
@@ -122,7 +146,7 @@ build_bzip2() {
             -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
             -ffunction-sections -fdata-sections \
             -mno-sse -mno-mmx -mno-80387 "${bzip_extra_flags[@]}" \
-            -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$source_dir" \
+            -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" -I"$source_dir" \
             -D_FILE_OFFSET_BITS=64 \
             -c "$source_dir/$unit.c" -o "$object"
         objects+=("$object")
@@ -151,7 +175,7 @@ build_user_program() {
         -ffunction-sections -fdata-sections \
         -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
         -mno-sse -mno-mmx -mno-80387 "${user_extra_flags[@]}" \
-        -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
+        -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$main_object"
     ld.lld -m elf_i386 -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         -T "$ROOT_DIR/userspace/linker/user32.ld" \
@@ -174,7 +198,7 @@ build_user_cpp_program() {
         -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -fexceptions -frtti -D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE \
         -mno-sse -mno-mmx -m80387 \
-        -I"$cxx_runtime_dir/include/c++/v1" -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
+        -I"$cxx_runtime_dir/include/c++/v1" -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$main_object"
     # PIE segments are link-relative (starting at zero); XSCore supplies the
     # per-process architecture-specific load bias at exec time.
@@ -202,7 +226,7 @@ build_user_pie_program() {
         -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
         -mno-sse -mno-mmx -mno-80387 "${user_extra_flags[@]}" \
-        -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
+        -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$main_object"
     # ET_DYN static PIE images use zero-based segments; XSCore applies their
     # bounded REL/RELA relative relocations at the native user load base.
@@ -225,7 +249,7 @@ build_account_program() {
         -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
         -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
         -mno-sse -mno-mmx -mno-80387 \
-        -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
+        -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
         -c "$source" -o "$main_object"
     ld.lld -m elf_i386 -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         -T "$ROOT_DIR/userspace/linker/user32.ld" \
@@ -290,9 +314,10 @@ build_shared_libc() {
         clang --target=i686-unknown-none-elf \
             -std=c17 -O2 -Wall -Wextra -Werror \
             -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
+            -DAKAOS_LIBC_NO_FORTIFY=1 \
             -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
             -mno-sse -mno-mmx -mno-80387 "${shared_source_extra_flags[@]}" \
-            -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
+            -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
             -c "$source" -o "$object"
         shared_objects+=("$object")
     done
@@ -428,14 +453,15 @@ build_loader_fanout_objects() {
 build_runtime_library() {
     local output="$1"
     local runtime_id="$2"
+    local source="${3:-$ROOT_DIR/userspace/libc/tests/desktop_runtime.c}"
     local object="$BUILD_DIR/runtime-${runtime_id}.o"
     clang --target=i686-unknown-none-elf \
         -std=c17 -Os -Wall -Wextra -Werror \
         -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
         -mno-sse -mno-mmx -mno-80387 \
         -DAKAOS_RUNTIME_ID="${runtime_id}" \
-        -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
-        -c "$ROOT_DIR/userspace/libc/tests/desktop_runtime.c" -o "$object"
+        -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
+        -c "$source" -o "$object"
     ld.lld -m elf_i386 -nostdlib -s -shared -soname "$output" -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
         "$object" "$BUILD_DIR/runtime-io.o" -o "$BUILD_DIR/$output"
 }
@@ -517,7 +543,6 @@ build_user_program reboot "$ROOT_DIR/userspace/bin/reboot/main.c" REBOOT.ELF
 build_user_program poweroff "$ROOT_DIR/userspace/bin/poweroff/main.c" POWEROFF.ELF
 build_user_program lumen "$ROOT_DIR/userspace/bin/lumen/main.c" LUMEN.ELF
 build_user_program palette "$ROOT_DIR/userspace/bin/palette/main.c" PALETTE.ELF
-build_user_program aurora "$ROOT_DIR/userspace/bin/aurora/main.c" AURORA.ELF
 build_user_program terminal "$ROOT_DIR/userspace/bin/terminal/main.c" TERMINAL.ELF
 build_user_program notify "$ROOT_DIR/userspace/bin/notify/main.c" NOTIFY.ELF
 build_user_program beep "$ROOT_DIR/userspace/bin/beep/main.c" BEEP.ELF
@@ -588,6 +613,13 @@ build_user_program chgrp "$ROOT_DIR/userspace/bin/chgrp/main.c" CHGRP.ELF
 build_user_program chpasswd "$ROOT_DIR/userspace/bin/chpasswd/main.c" CHPASSWD.ELF
 build_user_program chroot "$ROOT_DIR/userspace/bin/chroot/main.c" CHROOT.ELF
 build_user_program chkconfig "$ROOT_DIR/userspace/bin/chkconfig/main.c" CHKCONFIG.ELF
+build_user_program cksum "$ROOT_DIR/userspace/bin/cksum/main.c" CKSUM.ELF
+build_user_program comm "$ROOT_DIR/userspace/bin/comm/main.c" COMM.ELF
+build_user_program command "$ROOT_DIR/userspace/bin/command/main.c" COMMAND.ELF
+build_user_program continue "$ROOT_DIR/userspace/bin/continue/main.c" CONTINUE.ELF
+build_user_program fg "$ROOT_DIR/userspace/bin/fg/main.c" FG.ELF
+build_user_program jobs "$ROOT_DIR/userspace/bin/jobs/main.c" JOBS.ELF
+build_user_program pkill "$ROOT_DIR/userspace/bin/pkill/main.c" PKILL.ELF
 build_user_program uptime "$ROOT_DIR/userspace/bin/uptime/main.c" UPTIME.ELF
 build_user_program free "$ROOT_DIR/userspace/bin/free/main.c" FREE.ELF
 build_user_program vmstat "$ROOT_DIR/userspace/bin/vmstat/main.c" VMSTAT.ELF
@@ -614,6 +646,7 @@ build_user_program gzip "$ROOT_DIR/userspace/bin/gzip/main.c" GZIP.ELF
 build_user_program gunzip "$ROOT_DIR/userspace/bin/gunzip/main.c" GUNZIP.ELF
 build_user_program hostname "$ROOT_DIR/userspace/bin/hostname/main.c" HOSTNAME.ELF
 build_user_program history "$ROOT_DIR/userspace/bin/history/main.c" HISTORY.ELF
+build_bzip2
 build_user_program route "$ROOT_DIR/userspace/bin/route/main.c" ROUTE.ELF
 build_user_program traceroute "$ROOT_DIR/userspace/bin/traceroute/main.c" TRACEROUTE.ELF
 build_user_program dig "$ROOT_DIR/userspace/bin/dig/main.c" DIG.ELF
@@ -625,22 +658,6 @@ build_user_program sndinfo "$ROOT_DIR/userspace/bin/sndinfo/main.c" SNDINFO.ELF
 build_user_program acpi "$ROOT_DIR/userspace/bin/acpi/main.c" ACPI.ELF
 build_user_program xsdisplay "$ROOT_DIR/userspace/bin/xsdisplay/main.c" XSDISPLAY.ELF
 build_xserver
-build_user_program wayland-bridge "$ROOT_DIR/userspace/bin/wayland-bridge/main.c" WAYLAND_BRIDGE.ELF
-build_user_program x11-client "$ROOT_DIR/userspace/bin/x11-client/main.c" X11_CLIENT.ELF
-build_user_program x11-wm-client "$ROOT_DIR/userspace/bin/x11-wm-client/main.c" X11_WM_CLIENT.ELF
-build_user_program cairo-upstream-test "$ROOT_DIR/userspace/bin/cairo-upstream-test/main.c" CAIRO_UPSTREAM_TEST.ELF
-build_user_program fontconfig-upstream-test "$ROOT_DIR/userspace/bin/fontconfig-upstream-test/main.c" FONTCONFIG_UPSTREAM_TEST.ELF
-build_user_program freetype-upstream-test "$ROOT_DIR/userspace/bin/freetype-upstream-test/main.c" FREETYPE_UPSTREAM_TEST.ELF
-build_user_program fribidi-upstream-test "$ROOT_DIR/userspace/bin/fribidi-upstream-test/main.c" FRIBIDI_UPSTREAM_TEST.ELF
-build_user_program glib-upstream-test "$ROOT_DIR/userspace/bin/glib-upstream-test/main.c" GLIB_UPSTREAM_TEST.ELF
-build_user_program graphene-upstream-test "$ROOT_DIR/userspace/bin/graphene-upstream-test/main.c" GRAPHENE_UPSTREAM_TEST.ELF
-build_user_program gtk-upstream-test "$ROOT_DIR/userspace/bin/gtk-upstream-test/main.c" GTK_UPSTREAM_TEST.ELF
-build_user_program gtk3-upstream-test "$ROOT_DIR/userspace/bin/gtk3-upstream-test/main.c" GTK3_UPSTREAM_TEST.ELF
-build_user_program harfbuzz-upstream-test "$ROOT_DIR/userspace/bin/harfbuzz-upstream-test/main.c" HARFBUZZ_UPSTREAM_TEST.ELF
-build_user_program pango-upstream-test "$ROOT_DIR/userspace/bin/pango-upstream-test/main.c" PANGO_UPSTREAM_TEST.ELF
-build_user_program wayland-upstream-test "$ROOT_DIR/userspace/bin/wayland-upstream-test/main.c" WAYLAND_UPSTREAM_TEST.ELF
-build_user_program xkbcommon-upstream-test "$ROOT_DIR/userspace/bin/xkbcommon-upstream-test/main.c" XKBCOMMON_UPSTREAM_TEST.ELF
-build_dynamic_cpp_program "$ROOT_DIR/userspace/bin/qtquick-wayland-smoke/main.cpp" QT_QUICK_WAYLAND_SMOKE.ELF
 build_user_program dbus-daemon "$ROOT_DIR/userspace/bin/dbus-daemon/main.c" DBUS_DAEMON.ELF
 build_user_program dltest "$ROOT_DIR/userspace/bin/dltest/main.c" DLTEST.ELF
 build_user_program display-protocols "$ROOT_DIR/userspace/bin/display-protocols/main.c" DISPLAY_PROTOCOLS.ELF
@@ -656,7 +673,7 @@ build_cxx_shared_object libakaos-cxx.so
 build_dynamic_program dynamic-hello "$ROOT_DIR/userspace/bin/dynamic-hello/main.c" DYNAMIC_HELLO.ELF
 build_dependent_shared_object libakaos-dependent.so
 build_loader_fanout_objects
-build_runtime_library libpthread.so 1
+build_runtime_library libpthread.so 1 "$ROOT_DIR/userspace/libc/tests/desktop_runtime_thread.c"
 build_runtime_library libglib.so 2
 build_runtime_library libgio.so 3
 build_runtime_library libgtk.so 4
@@ -667,6 +684,7 @@ build_runtime_library libQt6Widgets.so 8
 
 echo "[BUILD] akaOS x86_32 initramfs archive"
 python3 "$ROOT_DIR/tools/mkinitramfs.py" "$ROOT_DIR/build/initramfs32.img" \
+    "${initramfs_profile_args[@]}" \
     --dir "/bin" \
     --dir "/etc" \
     --dir "/usr" \
@@ -734,7 +752,6 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$ROOT_DIR/build/initramfs32.img" \
     --file "/bin/poweroff:$BUILD_DIR/POWEROFF.ELF:exec" \
     --file "/bin/lumen:$BUILD_DIR/LUMEN.ELF:exec" \
     --file "/bin/palette:$BUILD_DIR/PALETTE.ELF:exec" \
-    --file "/bin/aurora:$BUILD_DIR/AURORA.ELF:exec" \
     --file "/bin/terminal:$BUILD_DIR/TERMINAL.ELF:exec" \
     --file "/bin/notify:$BUILD_DIR/NOTIFY.ELF:exec" \
     --file "/bin/beep:$BUILD_DIR/BEEP.ELF:exec" \
@@ -760,7 +777,6 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$ROOT_DIR/build/initramfs32.img" \
     --file "/bin/telnetd:$BUILD_DIR/TELNETD.ELF:exec" \
     --file "/bin/tftpd:$BUILD_DIR/TFTPD.ELF:exec" \
     --file "/bin/tftp:$BUILD_DIR/TFTP.ELF:exec" \
-
     --file "/bin/notepad:$BUILD_DIR/NOTEPAD.ELF:exec" \
     --file "/bin/taskmgr:$BUILD_DIR/TASKMGR.ELF:exec" \
     --file "/bin/webviewer:$BUILD_DIR/WEBVIEWER.ELF:exec" \
@@ -816,6 +832,11 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$ROOT_DIR/build/initramfs32.img" \
     --file "/bin/chroot:$BUILD_DIR/CHROOT.ELF:exec" \
     --file "/bin/chkconfig:$BUILD_DIR/CHKCONFIG.ELF:exec" \
     --file "/bin/cksum:$BUILD_DIR/CKSUM.ELF:exec" \
+    --file "/bin/comm:$BUILD_DIR/COMM.ELF:exec" \
+    --file "/bin/command:$BUILD_DIR/COMMAND.ELF:exec" \
+    --file "/bin/continue:$BUILD_DIR/CONTINUE.ELF:exec" \
+    --file "/bin/fg:$BUILD_DIR/FG.ELF:exec" \
+    --file "/bin/jobs:$BUILD_DIR/JOBS.ELF:exec" \
     --file "/bin/pkill:$BUILD_DIR/PKILL.ELF:exec" \
     --file "/bin/uptime:$BUILD_DIR/UPTIME.ELF:exec" \
     --file "/bin/free:$BUILD_DIR/FREE.ELF:exec" \
@@ -844,6 +865,9 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$ROOT_DIR/build/initramfs32.img" \
     --file "/bin/gunzip:$BUILD_DIR/GUNZIP.ELF:exec" \
     --file "/bin/hostname:$BUILD_DIR/HOSTNAME.ELF:exec" \
     --file "/bin/history:$BUILD_DIR/HISTORY.ELF:exec" \
+    --file "/bin/bzip2:$BUILD_DIR/BZIP2.ELF:exec" \
+    --file "/bin/bunzip2:$BUILD_DIR/BZIP2.ELF:exec" \
+    --file "/bin/bzcat:$BUILD_DIR/BZIP2.ELF:exec" \
     --file "/bin/route:$BUILD_DIR/ROUTE.ELF:exec" \
     --file "/bin/traceroute:$BUILD_DIR/TRACEROUTE.ELF:exec" \
     --file "/bin/dig:$BUILD_DIR/DIG.ELF:exec" \
@@ -860,26 +884,7 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$ROOT_DIR/build/initramfs32.img" \
     --file "/bin/x11-server:$BUILD_DIR/DISPLAY_PROTOCOLS.ELF:exec" \
     --file "/bin/wayland-compositor:$BUILD_DIR/DISPLAY_PROTOCOLS.ELF:exec" \
     --file "/bin/xserver:$BUILD_DIR/XSERVER.ELF:exec" \
-    --file "/bin/wayland-bridge:$BUILD_DIR/WAYLAND_BRIDGE.ELF:exec" \
-    --file "/bin/x11-client:$BUILD_DIR/X11_CLIENT.ELF:exec" \
-    --file "/bin/x11-wm-client:$BUILD_DIR/X11_WM_CLIENT.ELF:exec" \
-    --file "/bin/cairo-upstream-test:$BUILD_DIR/CAIRO_UPSTREAM_TEST.ELF:exec" \
-    --file "/bin/fontconfig-upstream-test:$BUILD_DIR/FONTCONFIG_UPSTREAM_TEST.ELF:exec" \
-    --file "/bin/freetype-upstream-test:$BUILD_DIR/FREETYPE_UPSTREAM_TEST.ELF:exec" \
-    --file "/bin/fribidi-upstream-test:$BUILD_DIR/FRIBIDI_UPSTREAM_TEST.ELF:exec" \
-    --file "/bin/glib-upstream-test:$BUILD_DIR/GLIB_UPSTREAM_TEST.ELF:exec" \
-    --file "/bin/graphene-upstream-test:$BUILD_DIR/GRAPHENE_UPSTREAM_TEST.ELF:exec" \
-    --file "/bin/gtk-upstream-test:$BUILD_DIR/GTK_UPSTREAM_TEST.ELF:exec" \
-    --file "/bin/gtk3-upstream-test:$BUILD_DIR/GTK3_UPSTREAM_TEST.ELF:exec" \
-    --file "/bin/gtk3-x11-upstream-test:$BUILD_DIR/GTK3_UPSTREAM_TEST.ELF:exec" \
-    --file "/bin/harfbuzz-upstream-test:$BUILD_DIR/HARFBUZZ_UPSTREAM_TEST.ELF:exec" \
-    --file "/bin/pango-upstream-test:$BUILD_DIR/PANGO_UPSTREAM_TEST.ELF:exec" \
-    --file "/bin/wayland-upstream-test:$BUILD_DIR/WAYLAND_UPSTREAM_TEST.ELF:exec" \
-    --file "/bin/xkbcommon-upstream-test:$BUILD_DIR/XKBCOMMON_UPSTREAM_TEST.ELF:exec" \
-    --file "/bin/qtwayland-smoke:$BUILD_DIR/QT_QUICK_WAYLAND_SMOKE.ELF:exec" \
-    --file "/bin/qtquick-wayland-smoke:$BUILD_DIR/QT_QUICK_WAYLAND_SMOKE.ELF:exec" \
     --file "/bin/dbus-update-activation-environment:$BUILD_DIR/DBUS_DAEMON.ELF:exec" \
-
     --file "/etc/test_all_181_commands.sh:$ROOT_DIR/userspace/etc/test_all_181_commands.sh:0755" \
     --dir "/lib" \
     --file "/lib/ld-akaos.so:$BUILD_DIR/LD_AKAOS.ELF:exec" \
@@ -943,7 +948,6 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$ROOT_DIR/build/initramfs32.img" \
     --file "/etc/dbus-services.conf:$ROOT_DIR/userspace/etc/dbus-services.conf:0644" \
     --file "/etc/resolv.conf:$ROOT_DIR/userspace/etc/resolv.conf:0644" \
     --file "/etc/fstab:$ROOT_DIR/userspace/etc/fstab:0644" \
-    --file "/etc/aurora-apps:$ROOT_DIR/userspace/etc/aurora-apps:0644" \
     --dir "/var" \
     --dir "/var/lib" \
     --dir "/var/lib/pkg" \
@@ -953,6 +957,24 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$ROOT_DIR/build/initramfs32.img" \
     --dir "/var/www/cgi-bin" \
     --file "/var/www/cgi-bin/status:$BUILD_DIR/STATUS_CGI.ELF:exec" \
     --file "/var/www/index.html:$ROOT_DIR/userspace/var/www/index.html:0644" \
+    --file "/etc/os-release:$ROOT_DIR/userspace/etc/os-release:0644" \
+    --file "/etc/hosts:$ROOT_DIR/userspace/etc/hosts:0644" \
+    --file "/etc/hostname:$ROOT_DIR/userspace/etc/hostname:0644" \
+    --file "/etc/shells:$ROOT_DIR/userspace/etc/shells:0644" \
+    --file "/etc/profile:$ROOT_DIR/userspace/etc/profile:0644" \
+    --dir "/run" \
+    --dir "/run/dbus" \
+    --dir "/run/user" \
+    --dir "/run/user/0" \
+    --dir "/var/spool" \
+    --dir "/var/spool/at" \
+    --dir "/var/spool/at/spool" \
+    --dir "/usr/share" \
+    --dir "/usr/share/man" \
+    --file "/usr/share/man/whatis:$ROOT_DIR/userspace/share/man/whatis:0644" \
+    --dir "/usr/share/aspell" \
+    --file "/usr/share/aspell/en.dict:$ROOT_DIR/userspace/share/aspell/en.dict:0644" \
+    --file "/usr/share/aspell/en_US.dict:$ROOT_DIR/userspace/share/aspell/en_US.dict:0644" \
     --data "/etc/motd:akaOS XSCore initramfs\n"
 
 (cd "$ROOT_DIR/build" && llvm-objcopy -I binary -O elf32-i386 -B i386 \

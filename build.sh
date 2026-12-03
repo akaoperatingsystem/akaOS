@@ -160,6 +160,7 @@ Kernel & Build Flags:
                                Boot display mode:
                                  splash  : Graphical splash screen with progress indicator (default)
                                  text    : Text-only verbose scrolling console (kernel diagnostics)
+                                 both    : Selectable boot menu (choose splash or text at boot)
   --test                       Enable automated self-test mode in generated boot media
   --verbose                    Enable verbose kernel hardware and boot diagnostics
   --mem-profile full|minimal  Select normal or constrained-memory kernel/console profile
@@ -221,10 +222,13 @@ configure_build_interactively() {
                     "Boot Display & Diagnostic Mode" \
                     "Select the default boot display mode:" "$menu_boot_mode" \
                     "splash" "Graphical Splash Screen (Clean logo & progress indicator)" \
-                    "text" "Text-Only Verbose Console (Line-by-line scrolling kernel diagnostics)")"; then
+                    "text" "Text-Only Verbose Console (Line-by-line scrolling kernel diagnostics)" \
+                    "both" "Selectable Menu (Choose Graphical Splash or Text Console at boot)")"; then
                     menu_boot_mode="$selection"
                     if [[ "$menu_boot_mode" == "text" ]]; then
                         menu_verbose=on
+                    elif [[ "$menu_boot_mode" == "both" || "$menu_boot_mode" == "splash" ]]; then
+                        menu_verbose=off
                     fi
                 fi
                 ;;
@@ -560,7 +564,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         --boot-mode|--boot-display)
             if [[ $# -lt 2 ]]; then
-                echo "$1 requires splash or text" >&2
+                echo "$1 requires splash, text, or both" >&2
                 exit 2
             fi
             boot_mode="$2"
@@ -570,8 +574,11 @@ while [[ $# -gt 0 ]]; do
             elif [[ "$boot_mode" == "splash" || "$boot_mode" == "quiet" ]]; then
                 boot_mode=splash
                 bios_verbose=0
+            elif [[ "$boot_mode" == "both" ]]; then
+                boot_mode=both
+                bios_verbose=0
             else
-                echo "Unsupported boot mode '$boot_mode' (expected splash or text)" >&2
+                echo "Unsupported boot mode '$boot_mode' (expected splash, text, or both)" >&2
                 exit 2
             fi
             shift 2
@@ -753,22 +760,27 @@ if [[ "$disk_type" == "auto" ]]; then
     esac
 fi
 
+if [[ "$firmware" == "bios" && "$disk_type" == "fat32" ]]; then
+    echo "[ERROR] --firmware bios cannot build a UEFI-only FAT32 disk image; use --disk-type iso" >&2
+    exit 2
+fi
+
 need_uefi_payload=0
+need_bios_kernel=0
 need_fat32_image=0
 need_iso_image=0
-if [[ "$firmware" == "uefi" || "$firmware" == "both" || "$disk_type" == "iso" ]]; then
+if [[ "$firmware" == "uefi" || "$firmware" == "both" ]]; then
     need_uefi_payload=1
+fi
+if [[ "$firmware" == "bios" || "$firmware" == "both" ]]; then
+    need_bios_kernel=1
 fi
 if [[ "$disk_type" == "fat32" ]]; then
     need_fat32_image=1
+    need_uefi_payload=1
 fi
 if [[ "$disk_type" == "iso" || "$firmware" == "bios" || "$firmware" == "both" ]]; then
     need_iso_image=1
-fi
-# A FAT32 artifact needs the UEFI payload even when an accompanying BIOS ISO
-# is also requested. BIOS runs select the ISO; UEFI runs select the FAT32 disk.
-if [[ "$need_fat32_image" -eq 1 ]]; then
-    need_uefi_payload=1
 fi
 
 build_tools=(clang ld.lld objcopy readelf python3)
@@ -845,10 +857,17 @@ USER_LIBC_SOURCES=(
     "$ROOT_DIR/userspace/libc/src/regex.c"
     "$ROOT_DIR/userspace/libc/src/syslog.c"
 )
+USER_NEWEST_HEADER=""
+while IFS= read -r hdr; do
+    if [[ -z "$USER_NEWEST_HEADER" || "$hdr" -nt "$USER_NEWEST_HEADER" ]]; then
+        USER_NEWEST_HEADER="$hdr"
+    fi
+done < <(find "$INCLUDE_DIR" "$USER_INCLUDE_DIR" "$ROOT_DIR/xscore/include" "$GENERATED_DIR" -type f -name '*.h' 2>/dev/null)
+
 USER_LIBC_OBJECTS=()
 for source in "${USER_LIBC_SOURCES[@]}"; do
     object="$BUILD_DIR/user-libc-$(basename "${source%.c}").o"
-    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_LIBC:-0}" != "1" && -f "$object" && "$object" -nt "$source" ]]; then
+    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_LIBC:-0}" != "1" && -f "$object" && "$object" -nt "$source" && ( -z "$USER_NEWEST_HEADER" || "$object" -nt "$USER_NEWEST_HEADER" ) ]]; then
         USER_LIBC_OBJECTS+=("$object")
         continue
     fi
@@ -891,7 +910,7 @@ build_user_program() {
     local source="$2"
     local output="$3"
     local main_object="$BUILD_DIR/user-$name-main.o"
-    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" && "$BUILD_DIR/$output" -nt "$BUILD_DIR/libc.a" ]]; then
+    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" && "$BUILD_DIR/$output" -nt "$BUILD_DIR/libc.a" && ( -z "$USER_NEWEST_HEADER" || "$BUILD_DIR/$output" -nt "$USER_NEWEST_HEADER" ) ]]; then
         return 0
     fi
     clang --target=x86_64-unknown-none-elf \
@@ -925,7 +944,8 @@ build_xserver() {
             -newer "$BUILD_DIR/$output" -print -quit 2>/dev/null)"
     fi
     if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" &&
-          -z "$newer_source" && "$BUILD_DIR/$output" -nt "$BUILD_DIR/libc.a" ]]; then
+          -z "$newer_source" && "$BUILD_DIR/$output" -nt "$BUILD_DIR/libc.a" &&
+          ( -z "$USER_NEWEST_HEADER" || "$BUILD_DIR/$output" -nt "$USER_NEWEST_HEADER" ) ]]; then
         return 0
     fi
     local objects=()
@@ -951,7 +971,7 @@ build_xserver() {
 
 build_bzip2() {
     local source_dir="$ROOT_DIR/userspace/bin/bzip2"
-    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/BZIP2.ELF" && "$BUILD_DIR/BZIP2.ELF" -nt "$source_dir/bzip2.c" && "$BUILD_DIR/BZIP2.ELF" -nt "$BUILD_DIR/libc.a" ]]; then
+    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/BZIP2.ELF" && "$BUILD_DIR/BZIP2.ELF" -nt "$source_dir/bzip2.c" && "$BUILD_DIR/BZIP2.ELF" -nt "$BUILD_DIR/libc.a" && ( -z "$USER_NEWEST_HEADER" || "$BUILD_DIR/BZIP2.ELF" -nt "$USER_NEWEST_HEADER" ) ]]; then
         return 0
     fi
     local objects=()
@@ -980,7 +1000,7 @@ build_user_cpp_program() {
     local source="$2"
     local output="$3"
     local main_object="$BUILD_DIR/user-$name-main.o"
-    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" ]]; then
+    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" && ( -z "$USER_NEWEST_HEADER" || "$BUILD_DIR/$output" -nt "$USER_NEWEST_HEADER" ) ]]; then
         return 0
     fi
     local cxx_runtime_dir="$ROOT_DIR/build/cxx-runtime/llvm-21.1.8/x86_64"
@@ -1017,7 +1037,7 @@ build_user_pie_program() {
     local source="$2"
     local output="$3"
     local main_object="$BUILD_DIR/user-$name-main.o"
-    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" && "$BUILD_DIR/$output" -nt "$BUILD_DIR/libc.a" ]]; then
+    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" && "$BUILD_DIR/$output" -nt "$BUILD_DIR/libc.a" && ( -z "$USER_NEWEST_HEADER" || "$BUILD_DIR/$output" -nt "$USER_NEWEST_HEADER" ) ]]; then
         return 0
     fi
     clang --target=x86_64-unknown-none-elf \
@@ -1041,7 +1061,7 @@ build_account_program() {
     local source="$2"
     local output="$3"
     local main_object="$BUILD_DIR/user-$name-main.o"
-    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" && "$BUILD_DIR/$output" -nt "$BUILD_DIR/libc.a" ]]; then
+    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" && "$BUILD_DIR/$output" -nt "$BUILD_DIR/libc.a" && ( -z "$USER_NEWEST_HEADER" || "$BUILD_DIR/$output" -nt "$USER_NEWEST_HEADER" ) ]]; then
         return 0
     fi
     clang --target=x86_64-unknown-none-elf \
@@ -1077,7 +1097,7 @@ build_shared_libc() {
     for source in "${USER_LIBC_SOURCES[@]}"; do
         local base="$(basename "$source" .c)"
         local object="$BUILD_DIR/shared-libc-$base.o"
-        if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_LIBC:-0}" != "1" && -f "$object" && "$object" -nt "$source" ]]; then
+        if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_LIBC:-0}" != "1" && -f "$object" && "$object" -nt "$source" && ( -z "$USER_NEWEST_HEADER" || "$object" -nt "$USER_NEWEST_HEADER" ) ]]; then
             shared_objects+=("$object")
             continue
         fi
@@ -1258,7 +1278,7 @@ build_runtime_library() {
     local output="$1"
     local runtime_id="$2"
     local source="${3:-$ROOT_DIR/userspace/libc/tests/desktop_runtime.c}"
-    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" ]]; then
+    if [[ "$USER_HARDENING_CURRENT" -eq 1 && "${AKAOS_REBUILD_USER:-0}" != "1" && -f "$BUILD_DIR/$output" && "$BUILD_DIR/$output" -nt "$source" && ( -z "$USER_NEWEST_HEADER" || "$BUILD_DIR/$output" -nt "$USER_NEWEST_HEADER" ) ]]; then
         return 0
     fi
     local object="$BUILD_DIR/runtime-${runtime_id}.o"
@@ -4019,6 +4039,7 @@ echo "[BUILD] XSCore kernel"
 
 XSCORE_C_SOURCES=(
     "$ROOT_DIR/xscore/kernel/main.c"
+    "$ROOT_DIR/xscore/kernel/klog.c"
     "$ROOT_DIR/xscore/kernel/sched.c"
     "$ROOT_DIR/xscore/kernel/sched_linux.c"
     "$ROOT_DIR/xscore/kernel/thread.c"
@@ -4130,13 +4151,15 @@ ld.lld -nostdlib -static -z max-page-size=0x1000 \
     -T "$kernel_linker" \
     "${XSCORE_OBJECTS[@]}" -o "$BUILD_DIR/XSCORE.ELF"
 
-# The BIOS Multiboot2 image enters through the 32-bit protected-mode bridge
-# in entry.S. Keep a separately linked ELF so the UEFI image retains its
-# normal SysV x86-64 xscore_entry point.
-ld.lld -nostdlib -static -z max-page-size=0x1000 \
-    -e xscore_multiboot_entry \
-    -T "$kernel_linker" \
-    "${XSCORE_OBJECTS[@]}" -o "$BUILD_DIR/XSCORE-BIOS.ELF"
+if [[ "$need_bios_kernel" -eq 1 ]]; then
+    # The BIOS Multiboot2 image enters through the 32-bit protected-mode bridge
+    # in entry.S. Keep a separately linked ELF so the UEFI image retains its
+    # normal SysV x86-64 xscore_entry point.
+    ld.lld -nostdlib -static -z max-page-size=0x1000 \
+        -e xscore_multiboot_entry \
+        -T "$kernel_linker" \
+        "${XSCORE_OBJECTS[@]}" -o "$BUILD_DIR/XSCORE-BIOS.ELF"
+fi
 
 if [[ "$need_uefi_payload" -eq 1 ]]; then
     echo "[BUILD] akaOS UEFI loader"
@@ -4179,9 +4202,15 @@ if [[ "$need_fat32_image" -eq 1 ]]; then
             : > "$BUILD_DIR/AKAOS.TEST"
             mcopy -o -i "$BUILD_DIR/akaos.img@@1M" "$BUILD_DIR/AKAOS.TEST" ::/AKAOS.TEST 2>/dev/null || mcopy -o -i "$BUILD_DIR/akaos.img" "$BUILD_DIR/AKAOS.TEST" ::/AKAOS.TEST
         fi
-        if [[ "$bios_verbose" -eq 1 ]]; then
+        if [[ "$boot_mode" == "text" || ( "$boot_mode" != "both" && "$bios_verbose" -eq 1 ) ]]; then
             : > "$BUILD_DIR/VERBOSE"
             mcopy -o -i "$BUILD_DIR/akaos.img@@1M" "$BUILD_DIR/VERBOSE" ::/VERBOSE 2>/dev/null || mcopy -o -i "$BUILD_DIR/akaos.img" "$BUILD_DIR/VERBOSE" ::/VERBOSE
+        elif [[ "$boot_mode" == "both" ]]; then
+            : > "$BUILD_DIR/BOOTBOTH"
+            mcopy -o -i "$BUILD_DIR/akaos.img@@1M" "$BUILD_DIR/BOOTBOTH" ::/BOOTBOTH 2>/dev/null || mcopy -o -i "$BUILD_DIR/akaos.img" "$BUILD_DIR/BOOTBOTH" ::/BOOTBOTH
+        else
+            : > "$BUILD_DIR/SPLASH"
+            mcopy -o -i "$BUILD_DIR/akaos.img@@1M" "$BUILD_DIR/SPLASH" ::/SPLASH 2>/dev/null || mcopy -o -i "$BUILD_DIR/akaos.img" "$BUILD_DIR/SPLASH" ::/SPLASH
         fi
     else
         mkfs.fat -F 32 -n AKAOS "$BUILD_DIR/akaos.img" >/dev/null
@@ -4192,9 +4221,15 @@ if [[ "$need_fat32_image" -eq 1 ]]; then
             : > "$BUILD_DIR/AKAOS.TEST"
             mcopy -o -i "$BUILD_DIR/akaos.img" "$BUILD_DIR/AKAOS.TEST" ::/AKAOS.TEST
         fi
-        if [[ "$bios_verbose" -eq 1 ]]; then
+        if [[ "$boot_mode" == "text" || ( "$boot_mode" != "both" && "$bios_verbose" -eq 1 ) ]]; then
             : > "$BUILD_DIR/VERBOSE"
             mcopy -o -i "$BUILD_DIR/akaos.img" "$BUILD_DIR/VERBOSE" ::/VERBOSE
+        elif [[ "$boot_mode" == "both" ]]; then
+            : > "$BUILD_DIR/BOOTBOTH"
+            mcopy -o -i "$BUILD_DIR/akaos.img" "$BUILD_DIR/BOOTBOTH" ::/BOOTBOTH
+        else
+            : > "$BUILD_DIR/SPLASH"
+            mcopy -o -i "$BUILD_DIR/akaos.img" "$BUILD_DIR/SPLASH" ::/SPLASH
         fi
     fi
 
@@ -4225,12 +4260,12 @@ strip_artifacts() {
 }
 
 if [[ "$need_iso_image" -eq 1 ]]; then
-    echo "[BUILD] akaOS dual-firmware ISO"
-    bios_args=(--no-build)
+    echo "[BUILD] akaOS $firmware ISO"
+    bios_args=(--no-build --firmware "$firmware")
     if [[ "$bios_test" -eq 1 ]]; then
         bios_args+=(--test)
     fi
-    if [[ "$bios_verbose" -eq 1 || "$boot_mode" == "text" ]]; then
+    if [[ "$boot_mode" != "both" && ( "$bios_verbose" -eq 1 || "$boot_mode" == "text" ) ]]; then
         bios_args+=(--verbose)
     fi
     bios_args+=(--boot-mode "$boot_mode")

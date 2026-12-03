@@ -81,48 +81,22 @@ void xscore_canvas_draw_wordmark(struct canvas *canvas, uint32_t x, uint32_t y,
     }
 }
 
-static uint32_t font_text_width(const char *text) {
-    uint32_t width = 0;
-    while (*text) {
-        unsigned char c = (unsigned char)*text++;
-        if (c < AKAOS_FONT_FIRST || c > AKAOS_FONT_LAST) c = '?';
-        unsigned idx = c - AKAOS_FONT_FIRST;
-        width += (uint32_t)akaos_font_advances[idx] + 1;
-    }
-    return width;
-}
-
-static void font_draw_text(struct canvas *canvas, uint32_t x, uint32_t y,
-                           uint32_t color, const char *text) {
-    if (!canvas || !canvas->pixels) return;
-    uint32_t cursor_x = x;
-    while (*text) {
-        unsigned char c = (unsigned char)*text++;
-        if (c < AKAOS_FONT_FIRST || c > AKAOS_FONT_LAST) c = '?';
-        unsigned idx = c - AKAOS_FONT_FIRST;
-        const uint8_t *alpha = akaos_font_alpha + (size_t)idx * AKAOS_FONT_CELL_WIDTH * AKAOS_FONT_CELL_HEIGHT;
-        for (unsigned r = 0; r < AKAOS_FONT_CELL_HEIGHT; ++r) {
-            for (unsigned col = 0; col < AKAOS_FONT_CELL_WIDTH; ++col) {
-                uint8_t a = alpha[r * AKAOS_FONT_CELL_WIDTH + col];
-                if (a) {
-                    xscore_canvas_blend_pixel(canvas, cursor_x + col, y + r, color, a);
-                }
-            }
-        }
-        cursor_x += (uint32_t)akaos_font_advances[idx] + 1;
-    }
-}
-
 /* ================================================================
- * Bootsplash Spinner
+ * Anti-Aliased Bootsplash Spinner (Fixed-Point 4x4 SDF)
  * ================================================================ */
 
-#define SPINNER_RADIUS 16
-#define SPINNER_DOT_SIZE 4
+#define SPINNER_RING_RADIUS_PX 18U
+#define SPINNER_DOT_RADIUS_FP 640
+#define SPINNER_DOT_RADIUS_SQ (SPINNER_DOT_RADIUS_FP * SPINNER_DOT_RADIUS_FP)
 
-static const int8_t spinner_offsets[8][2] = {
-    { 0, -16 }, { 11, -11 }, { 16, 0 }, { 11, 11 },
-    { 0, 16 }, { -11, 11 }, { -16, 0 }, { -11, -11 }
+static const int32_t spinner_dot_offsets_fp[XSCORE_SPINNER_STEPS][2] = {
+    {     0, -4608 }, {  2304, -3991 }, {  3991, -2304 }, {  4608,     0 },
+    {  3991,  2304 }, {  2304,  3991 }, {     0,  4608 }, { -2304,  3991 },
+    { -3991,  2304 }, { -4608,     0 }, { -3991, -2304 }, { -2304, -3991 }
+};
+
+static const uint8_t spinner_trail_luma[XSCORE_SPINNER_STEPS] = {
+    245, 205, 165, 128, 94, 66, 48, 42, 40, 40, 40, 42
 };
 
 static uint32_t spinner_center_x;
@@ -130,23 +104,74 @@ static uint32_t spinner_center_y;
 static uint32_t spinner_phase;
 static int splash_active = 0;
 
+void xscore_canvas_draw_spinner(struct canvas *canvas, uint32_t center_x,
+                                uint32_t center_y, uint32_t phase) {
+    if (!canvas || !canvas->pixels) return;
+    int32_t bound = (int32_t)XSCORE_SPINNER_BOUND;
+    int32_t min_x = (int32_t)center_x - bound;
+    int32_t max_x = (int32_t)center_x + bound;
+    int32_t min_y = (int32_t)center_y - bound;
+    int32_t max_y = (int32_t)center_y + bound;
+    if (min_x < 0) min_x = 0;
+    if (min_y < 0) min_y = 0;
+    if (max_x >= (int32_t)canvas->width) max_x = (int32_t)canvas->width - 1;
+    if (max_y >= (int32_t)canvas->height) max_y = (int32_t)canvas->height - 1;
+    if (min_x > max_x || min_y > max_y) return;
+
+    int32_t dot_cx[XSCORE_SPINNER_STEPS];
+    int32_t dot_cy[XSCORE_SPINNER_STEPS];
+    uint8_t dot_luma[XSCORE_SPINNER_STEPS];
+    uint32_t head = phase % XSCORE_SPINNER_STEPS;
+    for (uint32_t d = 0; d < XSCORE_SPINNER_STEPS; ++d) {
+        dot_cx[d] = (int32_t)center_x * 256 + 128 + spinner_dot_offsets_fp[d][0];
+        dot_cy[d] = (int32_t)center_y * 256 + 128 + spinner_dot_offsets_fp[d][1];
+        uint32_t dist_behind = (head + XSCORE_SPINNER_STEPS - d) % XSCORE_SPINNER_STEPS;
+        dot_luma[d] = spinner_trail_luma[dist_behind];
+    }
+
+    static const int32_t sub_off[4] = { 32, 96, 160, 224 };
+    for (int32_t py = min_y; py <= max_y; ++py) {
+        uint32_t *row = canvas->pixels + (uint32_t)py * canvas->stride;
+        int32_t py_fp = py * 256;
+        for (int32_t px = min_x; px <= max_x; ++px) {
+            int32_t px_fp = px * 256;
+            uint32_t accum = 0;
+            for (uint32_t d = 0; d < XSCORE_SPINNER_STEPS; ++d) {
+                int32_t adx = px_fp + 128 - dot_cx[d];
+                int32_t ady = py_fp + 128 - dot_cy[d];
+                if (adx < -900 || adx > 900 || ady < -900 || ady > 900) continue;
+                uint32_t hits = 0;
+                for (unsigned sy = 0; sy < 4; ++sy) {
+                    int32_t dy = (py_fp + sub_off[sy]) - dot_cy[d];
+                    int32_t dy2 = dy * dy;
+                    for (unsigned sx = 0; sx < 4; ++sx) {
+                        int32_t dx = (px_fp + sub_off[sx]) - dot_cx[d];
+                        if (dx * dx + dy2 <= SPINNER_DOT_RADIUS_SQ) {
+                            ++hits;
+                        }
+                    }
+                }
+                if (hits) {
+                    uint32_t c = ((uint32_t)dot_luma[d] * hits + 8U) >> 4;
+                    accum += c;
+                }
+            }
+            if (accum > 255U) accum = 255U;
+            uint32_t rgb = (accum << 16) | (accum << 8) | accum;
+            row[px] = native_color(canvas, rgb);
+        }
+    }
+}
+
 static void spinner_draw(void) {
     if (!g_boot_canvas_valid || !splash_active) return;
-    uint32_t box = SPINNER_RADIUS + SPINNER_DOT_SIZE + 2;
-    xscore_canvas_fill_rect(&g_boot_canvas, spinner_center_x - box, spinner_center_y - box,
-                            box * 2 + 1, box * 2 + 1, 0x000000);
-    for (unsigned dot = 0; dot < 8; ++dot) {
-        unsigned lit = ((dot - spinner_phase + 8) % 8) < 4;
-        uint32_t color = lit ? 0xe2e2e2 : 0x2e2e2e;
-        xscore_canvas_fill_rect(&g_boot_canvas,
-                                spinner_center_x + (uint32_t)spinner_offsets[dot][0] - SPINNER_DOT_SIZE / 2,
-                                spinner_center_y + (uint32_t)spinner_offsets[dot][1] - SPINNER_DOT_SIZE / 2,
-                                SPINNER_DOT_SIZE, SPINNER_DOT_SIZE, color);
-    }
+    xscore_canvas_draw_spinner(&g_boot_canvas, spinner_center_x, spinner_center_y,
+                               spinner_phase);
 }
 
 void xscore_splash_init(const struct akaos_boot_info *boot_info) {
     if (!boot_info || !boot_info->framebuffer.address) return;
+    if ((boot_info->flags & AKAOS_BOOT_FLAG_VERBOSE) != 0) return;
     if (!xscore_canvas_init(&g_boot_canvas, (void *)(uintptr_t)boot_info->framebuffer.address,
                             boot_info->framebuffer.width, boot_info->framebuffer.height,
                             boot_info->framebuffer.pixels_per_scanline,
@@ -157,20 +182,16 @@ void xscore_splash_init(const struct akaos_boot_info *boot_info) {
 
     xscore_canvas_fill_rect(&g_boot_canvas, 0, 0, g_boot_canvas.width, g_boot_canvas.height, 0x000000);
 
+    const uint32_t spinner_gap = 28U;
+    const uint32_t spinner_height = XSCORE_SPINNER_BOUND * 2U;
     uint32_t logo_x = g_boot_canvas.width > AKAOS_LOGO_WIDTH ? (g_boot_canvas.width - AKAOS_LOGO_WIDTH) / 2 : 0;
-    uint32_t total_h = AKAOS_LOGO_HEIGHT + 16 + AKAOS_FONT_CELL_HEIGHT + 24 + SPINNER_RADIUS * 2;
+    uint32_t total_h = AKAOS_LOGO_HEIGHT + spinner_gap + spinner_height;
     uint32_t logo_y = g_boot_canvas.height > total_h ? (g_boot_canvas.height - total_h) / 2 : 0;
 
     xscore_canvas_draw_wordmark(&g_boot_canvas, logo_x, logo_y, 0xf0f0f0);
 
-    const char *subtitle = "Starting XSCore";
-    uint32_t sub_y = logo_y + AKAOS_LOGO_HEIGHT + 16;
-    uint32_t sub_w = font_text_width(subtitle);
-    uint32_t sub_x = g_boot_canvas.width > sub_w ? (g_boot_canvas.width - sub_w) / 2 : 0;
-    font_draw_text(&g_boot_canvas, sub_x, sub_y, 0x8b9bad, subtitle);
-
     spinner_center_x = g_boot_canvas.width / 2;
-    spinner_center_y = sub_y + AKAOS_FONT_CELL_HEIGHT + 24 + SPINNER_RADIUS;
+    spinner_center_y = logo_y + AKAOS_LOGO_HEIGHT + spinner_gap + spinner_height / 2;
     spinner_phase = 0;
     splash_active = 1;
     spinner_draw();
@@ -178,7 +199,7 @@ void xscore_splash_init(const struct akaos_boot_info *boot_info) {
 
 void xscore_splash_step(void) {
     if (!splash_active) return;
-    spinner_phase = (spinner_phase + 1) % 8;
+    spinner_phase = (spinner_phase + 1U) % XSCORE_SPINNER_STEPS;
     spinner_draw();
 }
 
@@ -333,7 +354,9 @@ static void handle_csi_command(char cmd) {
     }
 }
 
-void xscore_fb_console_sink(char c) {
+static xscore_spinlock_t fb_console_lock = XSCORE_SPINLOCK_INIT;
+
+static void fb_console_sink_locked(char c) {
     if (!g_boot_canvas_valid) return;
 
     if (shell_escape_state == 1) {
@@ -396,6 +419,12 @@ void xscore_fb_console_sink(char c) {
     if ((unsigned char)c < 32 || (unsigned char)c == 127) return;
 
     shell_put_char((unsigned char)c, SHELL_TEXT);
+}
+
+void xscore_fb_console_sink(char c) {
+    uintptr_t irq_flags = xscore_spin_lock_irqsave(&fb_console_lock);
+    fb_console_sink_locked(c);
+    xscore_spin_unlock_irqrestore(&fb_console_lock, irq_flags);
 }
 
 void xscore_fb_console_init(const struct akaos_boot_info *boot_info) {

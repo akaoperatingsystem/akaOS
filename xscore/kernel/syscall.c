@@ -9,6 +9,7 @@
 #include <xscore/serial.h>
 #include <xscore/syscall.h>
 #include <xscore/thread.h>
+#include <xscore/time.h>
 #include <xscore/timer.h>
 #include <xscore/tty.h>
 #include <xscore/usercopy.h>
@@ -223,11 +224,18 @@ struct xscore_poll_waiter {
 
 static struct xscore_poll_waiter poll_waiters[XSCORE_MAX_THREADS];
 static xscore_spinlock_t poll_wait_lock = XSCORE_SPINLOCK_INIT;
-static volatile uint64_t poll_event_epoch;
+static uint32_t poll_event_epoch;
+
+static uint32_t poll_read_epoch(void) {
+    uintptr_t flags = xscore_spin_lock_irqsave(&poll_wait_lock);
+    uint32_t epoch = poll_event_epoch;
+    xscore_spin_unlock_irqrestore(&poll_wait_lock, flags);
+    return epoch;
+}
 
 void xscore_syscall_poll_wake_waiters(void) {
-    __atomic_fetch_add(&poll_event_epoch, 1U, __ATOMIC_SEQ_CST);
     uintptr_t flags = xscore_spin_lock_irqsave(&poll_wait_lock);
+    ++poll_event_epoch;
     for (uint32_t index = 0; index < XSCORE_MAX_THREADS; ++index) {
         struct xscore_poll_waiter *waiter = &poll_waiters[index];
         if (!waiter->used || !waiter->is_fd_waiter) continue;
@@ -237,26 +245,6 @@ void xscore_syscall_poll_wake_waiters(void) {
         }
     }
     xscore_spin_unlock_irqrestore(&poll_wait_lock, flags);
-}
-
-static uint64_t futex_divide_u64_u32(uint64_t dividend, uint32_t divisor,
-                                     uint32_t *remainder_out) {
-    uint64_t quotient = 0U;
-    uint64_t remainder = 0U;
-    if (divisor == 0U) {
-        if (remainder_out) *remainder_out = 0U;
-        return UINT64_MAX;
-    }
-    for (int bit = 63; bit >= 0; --bit) {
-        remainder = (remainder << 1) |
-            ((dividend >> (uint32_t)bit) & UINT64_C(1));
-        if (remainder >= divisor) {
-            remainder -= divisor;
-            quotient |= UINT64_C(1) << (uint32_t)bit;
-        }
-    }
-    if (remainder_out) *remainder_out = (uint32_t)remainder;
-    return quotient;
 }
 
 static uint64_t futex_saturating_multiply_u64_u32(uint64_t value,
@@ -282,7 +270,7 @@ static uint64_t futex_timeout_ticks(const struct akaos_futex_timeout *timeout) {
     uint64_t fractional_product =
         (uint64_t)timeout->nanoseconds * (uint64_t)frequency;
     uint32_t remainder = 0U;
-    uint64_t fractional_ticks = futex_divide_u64_u32(
+    uint64_t fractional_ticks = xscore_divide_u64_u32(
         fractional_product, UINT32_C(1000000000), &remainder);
     if (remainder != 0U) ++fractional_ticks;
     if (UINT64_MAX - whole_ticks < fractional_ticks) return UINT64_MAX;
@@ -436,11 +424,13 @@ void xscore_syscall_futex_timer_tick(void) {
     }
     xscore_spin_unlock_irqrestore(&futex_wait_lock, flags);
 
-    int sweep_fds = (now % UINT64_C(5)) == 0U;
-    if (sweep_fds) {
-        __atomic_fetch_add(&poll_event_epoch, 1U, __ATOMIC_SEQ_CST);
-    }
+    uint32_t now_rem = 0U;
+    (void)xscore_divide_u64_u32(now, UINT32_C(5), &now_rem);
+    int sweep_fds = (now_rem == 0U);
     uintptr_t pflags = xscore_spin_lock_irqsave(&poll_wait_lock);
+    if (sweep_fds) {
+        ++poll_event_epoch;
+    }
     for (uint32_t index = 0; index < XSCORE_MAX_THREADS; ++index) {
         struct xscore_poll_waiter *waiter = &poll_waiters[index];
         if (!waiter->used) continue;
@@ -1753,7 +1743,7 @@ uint64_t xscore_syscall_dispatch(uint64_t number, uint64_t argument0,
 
         uint64_t self_tid = xscore_thread_current_id();
         for (;;) {
-            uint64_t epoch = __atomic_load_n(&poll_event_epoch, __ATOMIC_SEQ_CST);
+            uint32_t epoch = poll_read_epoch();
             xscore_tty_poll_keyboard();
             int ready_count = 0;
             for (uint64_t index = 0; index < argument1; ++index) {
@@ -1792,8 +1782,7 @@ uint64_t xscore_syscall_dispatch(uint64_t number, uint64_t argument0,
                     }
                 }
                 if (slot < XSCORE_MAX_THREADS) {
-                    if (argument1 != 0 &&
-                        __atomic_load_n(&poll_event_epoch, __ATOMIC_SEQ_CST) != epoch) {
+                    if (argument1 != 0 && poll_event_epoch != epoch) {
                         xscore_spin_unlock_irqrestore(&poll_wait_lock, pflags);
                         continue;
                     }

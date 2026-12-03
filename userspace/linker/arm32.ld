@@ -1,10 +1,9 @@
 ENTRY(_start)
 
-/* ARM32 userspace is linked at the address where XSCore maps it. This keeps
- * absolute GOT/data references valid without a dynamic relocator. */
+/* ARM32 userspace is position-independent (ET_DYN) loaded at USER_CODE_ADDRESS. */
 SECTIONS
 {
-    . = 0x10000000;
+    . = 0;
     .text : ALIGN(0x1000) { *(.text.start .text .text.*) }
     .rodata : ALIGN(0x1000) { *(.rodata .rodata.*) }
     .ARM.extab : ALIGN(4) {

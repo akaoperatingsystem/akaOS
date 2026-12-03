@@ -1005,7 +1005,9 @@ static uint64_t sysv_shm_now(void) {
     if (seconds != 0U) return seconds;
     /* Ports without an RTC still expose useful, monotonic second timestamps. */
     uint32_t frequency = xscore_timer_frequency();
-    return frequency != 0U ? xscore_timer_ticks() / frequency : 1U;
+    return frequency != 0U
+        ? xscore_divide_u64_u32(xscore_timer_ticks(), frequency, 0)
+        : 1U;
 }
 
 static struct process_sysv_shm *sysv_shm_find_id_locked(int32_t shmid) {
@@ -3858,9 +3860,15 @@ static void process_prepare_exec_return(struct xscore_process *process) {
     uint64_t *frame = (uint64_t *)process->last_syscall_frame;
     for (uint32_t i = 0; i < 32; ++i) frame[i] = 0;
     uint64_t spsr = 0;
+    frame[32] = process->entry;
+    frame[33] = spsr;
+    struct xscore_user_transition *transition =
+        xscore_thread_current_user_transition();
+    if (transition) transition->user_rsp = process->stack_top;
     __asm__ volatile("msr elr_el1, %0" : : "r"(process->entry));
     __asm__ volatile("msr sp_el0, %0" : : "r"(process->stack_top));
     __asm__ volatile("msr spsr_el1, %0" : : "r"(spsr));
+    __asm__ volatile("msr tpidr_el0, xzr");
     __asm__ volatile("isb" ::: "memory");
 #elif defined(__arm__)
     uint32_t *frame = (uint32_t *)process->last_syscall_frame;
@@ -3881,6 +3889,7 @@ static void process_prepare_exec_return(struct xscore_process *process) {
     frame[28] = process->stack_top;
     frame[29] = process->entry;
     frame[30] = sstatus;
+    frame[32] = 0;
 #else
     uint32_t *frame = (uint32_t *)process->last_syscall_frame;
     uint32_t sstatus = frame[30];
@@ -3888,8 +3897,10 @@ static void process_prepare_exec_return(struct xscore_process *process) {
     frame[28] = (uint32_t)process->stack_top;
     frame[29] = (uint32_t)process->entry;
     frame[30] = sstatus;
+    frame[32] = 0;
 #endif
 #endif
+    xscore_thread_set_user_tp(0);
 }
 
 static void process_adopt_staged_image(struct xscore_process *process,
@@ -5102,11 +5113,16 @@ int xscore_process_dispatch_user_signal(void *trap_frame) {
 #elif defined(__aarch64__)
     uint64_t *ctx = trap_frame ? (uint64_t *)trap_frame : (process->last_syscall_frame ? (uint64_t *)process->last_syscall_frame : (uint64_t *)process->fork_context);
     if (!ctx) return 0;
+    int is_irq_frame = (trap_frame != 0);
     sf.x[0] = 0;
-    for (int i = 1; i <= 30; ++i) sf.x[i] = ctx[i + 1];
-    __asm__ volatile("mrs %0, elr_el1" : "=r"(sf.elr_el1));
+    if (is_irq_frame) {
+        for (int i = 1; i <= 30; ++i) sf.x[i] = ctx[i];
+    } else {
+        for (int i = 1; i <= 30; ++i) sf.x[i] = ctx[i + 1];
+    }
+    sf.elr_el1 = ctx[32];
+    sf.spsr_el1 = ctx[33];
     __asm__ volatile("mrs %0, sp_el0" : "=r"(sf.sp_el0));
-    __asm__ volatile("mrs %0, spsr_el1" : "=r"(sf.spsr_el1));
 
     uint64_t user_sp = sf.sp_el0;
     uint64_t sp = (user_sp - sizeof(struct xscore_sigframe)) & ~UINT64_C(0xF);
@@ -5115,13 +5131,23 @@ int xscore_process_dispatch_user_signal(void *trap_frame) {
         return 0;
     }
 
-    ctx[0]  = (uint64_t)signal;             /* x0 = signal */
+    ctx[0] = (uint64_t)signal;             /* x0 = signal */
     if (siginfo_handler) {
         uint64_t frame_address = sp;
-        ctx[2] = frame_address + offsetof(struct xscore_sigframe, siginfo);
-        ctx[3] = frame_address;
+        if (is_irq_frame) {
+            ctx[1] = frame_address + offsetof(struct xscore_sigframe, siginfo);
+            ctx[2] = frame_address;
+        } else {
+            ctx[2] = frame_address + offsetof(struct xscore_sigframe, siginfo);
+            ctx[3] = frame_address;
+        }
     }
-    ctx[31] = restorer;                     /* x30 = restorer */
+    if (is_irq_frame) {
+        ctx[30] = restorer;                 /* x30 = restorer */
+    } else {
+        ctx[31] = restorer;                 /* x30 = restorer */
+    }
+    ctx[32] = (uint64_t)(uintptr_t)handler;
     __asm__ volatile("msr elr_el1, %0" : : "r"((uint64_t)(uintptr_t)handler));
     __asm__ volatile("msr sp_el0, %0" : : "r"(sp));
     if (process->fork_context && (void*)ctx != (void*)process->fork_context) {
@@ -5134,6 +5160,7 @@ int xscore_process_dispatch_user_signal(void *trap_frame) {
             fctx[3] = frame_address;
         }
         fctx[31] = restorer;
+        fctx[32] = (uint64_t)(uintptr_t)handler;
     }
 
 #elif defined(__arm__)
@@ -5301,7 +5328,7 @@ int xscore_process_dispatch_user_signal(void *trap_frame) {
     return 1;
 }
 
-#if defined(__x86_64__) || defined(__i386__) || defined(__arm__)
+#if defined(__x86_64__) || defined(__i386__) || defined(__arm__) || defined(__aarch64__)
 /* Validate before committing any part of the user-controlled return frame.
  * Probe below SP so a stack pointer at the end of a mapping remains valid. */
 static int process_sigreturn_addresses_valid(uint64_t pc, uint64_t sp) {
@@ -5408,15 +5435,23 @@ int64_t xscore_process_sigreturn(void) {
     if (!xscore_copy_from_user(&sf, sp, sizeof(sf)) || sf.magic != XSCORE_SIGFRAME_MAGIC) {
         return -AKAOS_EINVAL;
     }
+    if ((sf.elr_el1 & UINT64_C(3)) != 0 ||
+        !process_sigreturn_addresses_valid(sf.elr_el1, sf.sp_el0)) {
+        return -AKAOS_EINVAL;
+    }
+    uint64_t safe_spsr = sf.spsr_el1 & UINT64_C(0xF0000000);
     ctx[0] = sf.x[0];
     for (int i = 1; i <= 30; ++i) ctx[i + 1] = sf.x[i];
+    ctx[32] = sf.elr_el1;
+    ctx[33] = safe_spsr;
     __asm__ volatile("msr elr_el1, %0" : : "r"(sf.elr_el1));
     __asm__ volatile("msr sp_el0, %0" : : "r"(sf.sp_el0));
-    __asm__ volatile("msr spsr_el1, %0" : : "r"(sf.spsr_el1));
+    __asm__ volatile("msr spsr_el1, %0" : : "r"(safe_spsr));
     if (process->fork_context && (void*)ctx != (void*)process->fork_context) {
         uint64_t *fctx = (uint64_t *)process->fork_context;
         fctx[0] = sf.x[0];
         for (int i = 1; i <= 30; ++i) fctx[i + 1] = sf.x[i];
+        fctx[32] = sf.elr_el1;
     }
     process->signal_mask = sf.signal_mask;
     process->fork_resume = 1;

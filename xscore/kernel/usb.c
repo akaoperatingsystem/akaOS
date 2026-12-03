@@ -304,7 +304,7 @@ static int xhci_initialize_controller(const struct xscore_pci_device *pci_dev) {
             mmio_write32(legsup_addr, legsup | (1U << 24)); /* Request OS ownership */
             for (int spin = 0; spin < 50000; ++spin) {
                 if (!(mmio_read32(legsup_addr) & (1U << 16))) break;
-                __asm__ volatile("pause");
+                xscore_cpu_relax();
             }
         }
     }
@@ -315,7 +315,7 @@ static int xhci_initialize_controller(const struct xscore_pci_device *pci_dev) {
         mmio_write32(s_xhci.op_base + XHCI_OP_USBCMD, usbcmd & ~XHCI_CMD_RS);
         for (int spin = 0; spin < 100000; ++spin) {
             if (mmio_read32(s_xhci.op_base + XHCI_OP_USBSTS) & XHCI_STS_HCH) break;
-            __asm__ volatile("pause");
+            xscore_cpu_relax();
         }
     }
     mmio_write32(s_xhci.op_base + XHCI_OP_USBCMD, XHCI_CMD_HCRST);
@@ -323,7 +323,7 @@ static int xhci_initialize_controller(const struct xscore_pci_device *pci_dev) {
         uint32_t cmd = mmio_read32(s_xhci.op_base + XHCI_OP_USBCMD);
         uint32_t sts = mmio_read32(s_xhci.op_base + XHCI_OP_USBSTS);
         if (!(cmd & XHCI_CMD_HCRST) && !(sts & XHCI_STS_CNR)) break;
-        __asm__ volatile("pause");
+        xscore_cpu_relax();
     }
 
     /* Configure Max Slots */
@@ -375,7 +375,7 @@ static int xhci_initialize_controller(const struct xscore_pci_device *pci_dev) {
     mmio_write32(s_xhci.op_base + XHCI_OP_USBCMD, XHCI_CMD_RS | XHCI_CMD_INTE);
     for (int spin = 0; spin < 50000; ++spin) {
         if (!(mmio_read32(s_xhci.op_base + XHCI_OP_USBSTS) & XHCI_STS_HCH)) break;
-        __asm__ volatile("pause");
+        xscore_cpu_relax();
     }
 
     s_xhci.active = 1;
@@ -398,7 +398,7 @@ static int xhci_initialize_controller(const struct xscore_pci_device *pci_dev) {
             for (int spin = 0; spin < 50000; ++spin) {
                 portsc = mmio_read32(port_reg);
                 if (!(portsc & XHCI_PORT_PR) && (portsc & XHCI_PORT_PED)) break;
-                __asm__ volatile("pause");
+                xscore_cpu_relax();
             }
 
             uint8_t speed_code = (portsc >> 10) & 0x0F;

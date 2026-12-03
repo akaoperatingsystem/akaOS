@@ -37,6 +37,18 @@ typedef struct {
     uint32_t reserved;
 } EFI_TABLE_HEADER;
 
+typedef struct {
+    uint16_t scan_code;
+    CHAR16 unicode_char;
+} EFI_INPUT_KEY;
+
+typedef struct EFI_SIMPLE_TEXT_INPUT_PROTOCOL EFI_SIMPLE_TEXT_INPUT_PROTOCOL;
+struct EFI_SIMPLE_TEXT_INPUT_PROTOCOL {
+    EFI_STATUS(EFIAPI *reset)(EFI_SIMPLE_TEXT_INPUT_PROTOCOL *, BOOLEAN);
+    EFI_STATUS(EFIAPI *read_key_stroke)(EFI_SIMPLE_TEXT_INPUT_PROTOCOL *, EFI_INPUT_KEY *);
+    void *wait_for_key;
+};
+
 typedef struct EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL;
 struct EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL {
     EFI_STATUS(EFIAPI *reset)(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *, BOOLEAN);
@@ -45,7 +57,7 @@ struct EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL {
     void *query_mode;
     void *set_mode;
     void *set_attribute;
-    void *clear_screen;
+    EFI_STATUS(EFIAPI *clear_screen)(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *);
     void *set_cursor_position;
     void *enable_cursor;
     void *mode;
@@ -148,7 +160,7 @@ typedef struct {
     void *unload_image;
     EFI_STATUS(EFIAPI *exit_boot_services)(EFI_HANDLE, UINTN);
     void *get_next_monotonic_count;
-    void *stall;
+    EFI_STATUS(EFIAPI *stall)(UINTN);
     void *set_watchdog_timer;
     void *connect_controller;
     void *disconnect_controller;
@@ -171,7 +183,7 @@ typedef struct {
     uint32_t firmware_revision;
     uint32_t padding;
     EFI_HANDLE console_in_handle;
-    void *con_in;
+    EFI_SIMPLE_TEXT_INPUT_PROTOCOL *con_in;
     EFI_HANDLE console_out_handle;
     EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *con_out;
     EFI_HANDLE standard_error_handle;

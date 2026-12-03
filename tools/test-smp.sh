@@ -34,6 +34,9 @@ OVMF_VARS_SOURCE="$(find_ovmf_vars)"
 echo "[TEST] Testing SMP with 2 Cores (-smp 2)..."
 SMP2_IMAGE="$ROOT_DIR/build/akaos-smp2.img"
 SMP2_LOG="$ROOT_DIR/build/boot-smp2.log"
+SMP2_SERIAL_LOG="$(make_qemu_serial_log)"
+SMP4_SERIAL_LOG="$(make_qemu_serial_log)"
+trap 'rm -f "$SMP2_SERIAL_LOG" "$SMP4_SERIAL_LOG"' EXIT
 SMP2_VARS="$ROOT_DIR/build/OVMF_VARS.smp2.fd"
 
 cp "$ROOT_DIR/build/akaos.img" "$SMP2_IMAGE"
@@ -54,12 +57,13 @@ timeout "$SMP_QEMU_TIMEOUT" qemu-system-x86_64 \
     -device virtio-net-pci,netdev=net0,disable-legacy=off \
     -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
     -display none \
-    -serial file:"$SMP2_LOG" \
+    -serial file:"$SMP2_SERIAL_LOG" \
     -monitor none \
     -d int,cpu_reset,guest_errors -D "$ROOT_DIR/build/qemu_debug.log" \
     -no-reboot
 QEMU_STATUS_2=$?
 set -e
+cp -f "$SMP2_SERIAL_LOG" "$SMP2_LOG"
 
 if [[ "$QEMU_STATUS_2" -ne 33 ]]; then
     echo "[FAIL] QEMU -smp 2 exited with status $QEMU_STATUS_2 (expected 33)." >&2
@@ -111,11 +115,12 @@ timeout "$SMP_QEMU_TIMEOUT" qemu-system-x86_64 \
     -device virtio-net-pci,netdev=net0,disable-legacy=off \
     -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
     -display none \
-    -serial file:"$SMP4_LOG" \
+    -serial file:"$SMP4_SERIAL_LOG" \
     -monitor none \
     -no-reboot
 QEMU_STATUS_4=$?
 set -e
+cp -f "$SMP4_SERIAL_LOG" "$SMP4_LOG"
 
 if [[ "$QEMU_STATUS_4" -ne 33 ]]; then
     echo "[FAIL] QEMU -smp 4 exited with status $QEMU_STATUS_4 (expected 33)." >&2

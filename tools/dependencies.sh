@@ -118,14 +118,19 @@ if [[ "$mode" == "build" ]]; then
     fi
 
     if [[ "$arch" == "x86_64" ]]; then
-        need_fat_tools=1
-        for command_name in lld-link mkfs.fat mmd mcopy truncate; do
-            require_command "$command_name"
-        done
+        if [[ "$firmware" == "uefi" || "$firmware" == "both" || "$disk_type" == "fat32" ]]; then
+            need_fat_tools=1
+            for command_name in lld-link mkfs.fat mmd mcopy truncate; do
+                require_command "$command_name"
+            done
+        fi
         if [[ "$disk_type" == "iso" || "$firmware" == "bios" || "$firmware" == "both" ]]; then
-            need_grub_bios=1
             need_xorriso=1
-            for command_name in grub-mkrescue grub-file xorriso; do
+            require_command xorriso
+        fi
+        if [[ "$firmware" == "bios" || "$firmware" == "both" ]]; then
+            need_grub_bios=1
+            for command_name in grub-mkrescue grub-file; do
                 require_command "$command_name"
             done
             if ! akaos_find_grub_platform_dir i386-pc \
