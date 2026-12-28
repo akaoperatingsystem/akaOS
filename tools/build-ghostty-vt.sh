@@ -24,13 +24,15 @@ done
 [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "AKAOS_GHOSTTY_JOBS must be positive" >&2; exit 2; }
 
 mkdir -p "$WORKROOT"
-if [[ ! -f "$SOURCE/build.zig" ]]; then
+PATCH_SHA="$(sha256sum "$ROOT_DIR/tools/ghostty-akaos.patch" | awk '{print $1}')"
+if [[ ! -f "$SOURCE/build.zig" || "$(cat "$WORKROOT/.patch.sha256" 2>/dev/null || true)" != "$PATCH_SHA" ]]; then
     rm -rf "$SOURCE"
     cp -a "$SOURCE_ARCHIVE" "$SOURCE"
 fi
 if ! patch --dry-run --reverse -p1 -d "$SOURCE" < "$ROOT_DIR/tools/ghostty-akaos.patch" >/dev/null 2>&1; then
     patch --batch --forward -p1 -d "$SOURCE" < "$ROOT_DIR/tools/ghostty-akaos.patch"
 fi
+printf '%s\n' "$PATCH_SHA" > "$WORKROOT/.patch.sha256"
 
 rm -rf "$PREFIX"
 (

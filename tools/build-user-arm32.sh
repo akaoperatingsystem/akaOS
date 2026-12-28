@@ -704,7 +704,7 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$ROOT_DIR/build/initramfs_arm32.img" \
     --dir "/home" \
     --dir "/home/user:0755" \
     --dir "/mnt" \
-    --dir "/tmp" \
+    --dir "/tmp:01777" \
     --file "/bin/hello:$BUILD_DIR/HELLO.ELF:exec" \
     --file "/bin/cxxabi-test:$BUILD_DIR/CXXABI_TEST.ELF:exec" \
     --file "/bin/cxx-dynamic-test:$BUILD_DIR/CXX_DYNAMIC_TEST.ELF:exec" \

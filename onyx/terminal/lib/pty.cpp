@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
@@ -97,19 +98,32 @@ bool Pty::start(const Options& options)
     std::string program = options.program;
     if (program.find('/') == std::string::npos)
         program = onyx::base::paths::findExecutable(program);
-    if (program.empty() || ::access(program.c_str(), X_OK) != 0)
+    if (program.empty() || ::access(program.c_str(), X_OK) != 0) {
+        std::fprintf(stderr, "onyx-terminal: shell unavailable (%s): %s\n",
+                     program.c_str(), std::strerror(errno));
         return false;
+    }
 
     const int master = ::posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
-    if (master < 0)
+    if (master < 0) {
+        std::fprintf(stderr, "onyx-terminal: posix_openpt failed: %s\n",
+                     std::strerror(errno));
         return false;
+    }
     char name[128];
-    if (::grantpt(master) != 0 || ::unlockpt(master) != 0 || ::ptsname_r(master, name, sizeof(name)) != 0) {
+    const int pt_err = (::grantpt(master) != 0 || ::unlockpt(master) != 0)
+            ? (errno ? errno : EIO)
+            : ::ptsname_r(master, name, sizeof(name));
+    if (pt_err != 0) {
+        std::fprintf(stderr, "onyx-terminal: pt setup failed: %s\n",
+                     std::strerror(pt_err));
         ::close(master);
         return false;
     }
     const int slave = ::open(name, O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (slave < 0) {
+        std::fprintf(stderr, "onyx-terminal: open slave %s failed: %s\n",
+                     name, std::strerror(errno));
         ::close(master);
         return false;
     }
@@ -137,6 +151,8 @@ bool Pty::start(const Options& options)
 
     const pid_t pid = ::fork();
     if (pid < 0) {
+        std::fprintf(stderr, "onyx-terminal: fork failed: %s\n",
+                     std::strerror(errno));
         ::close(slave);
         ::close(master);
         return false;

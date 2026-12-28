@@ -2,12 +2,14 @@
 #include <xscore/device_irq.h>
 #include <xscore/heap.h>
 #include <xscore/memory.h>
+#include <xscore/process.h>
 #include <xscore/sched.h>
 #include <xscore/serial.h>
 #include <xscore/stack.h>
 #include <xscore/thread.h>
 #include <xscore/vmm.h>
 #include <akaos/errno.h>
+#include <akaos/signal.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -529,8 +531,12 @@ static uint64_t thread_create_internal(void (*entry)(void *argument),
     fabricate_initial_context(thread);
     thread->state = XSCORE_THREAD_READY;
     ready_mask_add_locked(index);
+    uint64_t created_id = thread->id;
     xscore_spin_unlock_irqrestore(&thread_lock, irq_flags);
-    return thread->id;
+    if (cpu_index != current_cpu()) {
+        xscore_smp_request_reschedule(cpu_index);
+    }
+    return created_id;
 }
 
 uint64_t xscore_thread_create_on_cpu(void (*entry)(void *argument),
@@ -725,6 +731,16 @@ static void exit_current_thread_if_requested(void) {
 
 void xscore_thread_yield(void) {
     if (!threads_initialized) return;
+#if defined(__x86_64__) || defined(__i386__)
+    /* Blocking syscalls enter through int $0x80 with IF=0. Pulse interrupts so
+     * pending TLB shootdowns, reschedule IPIs, and timer IRQs can run even
+     * when this CPU has no other runnable threads. */
+    uintptr_t irq_flags = xscore_irq_save();
+    __asm__ volatile("sti; nop; pause" ::: "memory");
+    if (!(irq_flags & (UINT64_C(1) << 9))) {
+        __asm__ volatile("cli" ::: "memory");
+    }
+#endif
     exit_current_thread_if_requested();
     reap_detached_threads();
     uint32_t next = find_next_runnable();
@@ -1006,18 +1022,21 @@ void xscore_thread_exit(void) {
     if (waiter_thread_id) (void)xscore_thread_wake(waiter_thread_id);
     /* The stack remains live until another thread reaps this TCB. */
     for (;;) {
+#if defined(__x86_64__) || defined(__i386__)
+        __asm__ volatile("cli" ::: "memory");
+#endif
         uint32_t next = find_next_runnable();
         if (next != current_thread_index) {
             switch_to(next);
+            continue;
         }
-        /* No runnable thread besides us — should not happen for the boot
-         * thread, but halt to be safe. */
+        /* No runnable thread besides this exited TCB right now. Wait with
+         * interrupts enabled so timer ticks, device IRQs, and reschedule/TLB
+         * IPIs can wake this CPU; on x86, STI shadows HLT atomically. */
 #if defined(__x86_64__) || defined(__i386__)
-        __asm__ volatile("cli; hlt");
-#elif defined(__aarch64__)
-        __asm__ volatile("wfe");
-#elif defined(__arm__) || defined(__riscv)
-        __asm__ volatile("wfi");
+        __asm__ volatile("sti; hlt" ::: "memory");
+#elif defined(__aarch64__) || defined(__arm__) || defined(__riscv)
+        __asm__ volatile("wfi" ::: "memory");
 #else
         __asm__ volatile("");
 #endif
@@ -1108,8 +1127,17 @@ int64_t xscore_thread_join(uint64_t thread_id, uint64_t *return_value) {
         }
         target->join_waiter_id = xscore_thread_current_id();
         xscore_spin_unlock_irqrestore(&thread_lock, flags);
-        if (!xscore_thread_block() && xscore_thread_current_exit_requested())
+        (void)xscore_thread_block();
+        if (xscore_thread_current_exit_requested() ||
+            xscore_process_pending_signal(
+                threads[current_thread_index].process) == AKAOS_SIGKILL) {
+            flags = xscore_spin_lock_irqsave(&thread_lock);
+            if (target->join_waiter_id == xscore_thread_current_id()) {
+                target->join_waiter_id = 0;
+            }
+            xscore_spin_unlock_irqrestore(&thread_lock, flags);
             return -AKAOS_EINTR;
+        }
     }
 }
 

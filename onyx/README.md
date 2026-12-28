@@ -32,3 +32,10 @@ External C/C++ runtime dependencies (`Skia`, `PDFium`, `Zig`/`libghostty-vt`, an
 ./build.sh --arch x86_64 --desktop onyx
 ./run.sh --arch x86_64 --desktop onyx
 ```
+
+## License
+
+- Core desktop framework, compositor, session services, and standard applications: **BSD 3-Clause** (see root [`LICENSE`](LICENSE) and component `LICENSE` files; `onyx-compositor` also incorporates components under [`LICENSE.apsl`](onyx-compositor/LICENSE.apsl), [`LICENSE.chromium`](onyx-compositor/LICENSE.chromium), and [`LICENSE.sommelier`](onyx-compositor/LICENSE.sommelier))
+- `terminal`: **MIT License** ([`terminal/LICENSE`](terminal/LICENSE))
+- `icons`: **GNU GPL v3** ([`icons/LICENSE`](icons/LICENSE))
+- `wallpapers`: **Unsplash License** ([`wallpapers/LICENSE`](wallpapers/LICENSE))

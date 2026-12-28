@@ -315,8 +315,10 @@ void EglRenderer::releaseTarget(EglRenderTarget *target)
         if (!target || target != m_lastTarget)
             return;
         m_swPasses.clear();
-        if (target == m_lastSoftwareTarget)
+        if (target == m_lastSoftwareTarget) {
             m_lastSoftwareTarget = nullptr;
+            m_lastSoftwareDamage.reset();
+        }
         clearTextureCache();
         m_current = nullptr;
         m_lastTarget = nullptr;
@@ -736,6 +738,28 @@ std::unique_ptr<Texture> EglRenderer::renderShadow(const base::Size &size,
             p.drawBitmap(base::RectF(base::PointF(lobe.offset), base::SizeF(size)), soft, true);
             p.restore();
         }
+        const int cw = std::min(size.width(), casterSw->bitmap.width());
+        const int ch = std::min(size.height(), casterSw->bitmap.height());
+        const bool alphaOnly = casterSw->bitmap.format() == ui::Bitmap::Format::Alpha8;
+        for (int y = 0; y < ch; ++y) {
+            uint8_t *dst = out.scanLine(y);
+            const uint8_t *src = casterSw->bitmap.constScanLine(y);
+            for (int x = 0; x < cw; ++x) {
+                const uint8_t ca = alphaOnly ? src[x] : src[x * 4 + 3];
+                if (ca == 255) {
+                    dst[x * 4 + 0] = 0;
+                    dst[x * 4 + 1] = 0;
+                    dst[x * 4 + 2] = 0;
+                    dst[x * 4 + 3] = 0;
+                } else if (ca > 0) {
+                    const uint32_t inv = 255u - ca;
+                    dst[x * 4 + 0] = uint8_t((dst[x * 4 + 0] * inv + 127u) / 255u);
+                    dst[x * 4 + 1] = uint8_t((dst[x * 4 + 1] * inv + 127u) / 255u);
+                    dst[x * 4 + 2] = uint8_t((dst[x * 4 + 2] * inv + 127u) / 255u);
+                    dst[x * 4 + 3] = uint8_t((dst[x * 4 + 3] * inv + 127u) / 255u);
+                }
+            }
+        }
         return std::make_unique<SoftwareTexture>(std::move(out), PixelFormat::Bgra8888);
     }
     if (!m_current || !m_dropShadow)
@@ -783,7 +807,14 @@ bool EglRenderer::endFrame()
     if (m_software) {
         m_swPasses.clear();
         const bool ok = m_current->swap(m_swapState);
+        const bool targetChanged = m_lastSoftwareTarget != m_current;
         m_lastSoftwareTarget = m_current;
+        m_lastSoftwareDamage.reset();
+        if (!targetChanged && m_current->damagePrepared() && m_repaint && !m_repaint->isEmpty()) {
+            const int margin = std::max(2, base::ceilToInt(rasterScale()) + 1);
+            m_lastSoftwareDamage = m_repaint->adjusted(-margin, -margin, margin, margin)
+                                           .intersected(base::Rect(base::Point(), m_current->size()));
+        }
         ++m_framesEnded;
         m_repaint.reset();
         paintClip.reset();

@@ -313,8 +313,9 @@ void xscore_irq_dispatch(uint64_t vector, uint64_t *frame) {
         /* Only the BSP owns the legacy TTY and foreground process state. */
         if (xscore_smp_is_bsp()) {
             /* Poll the legacy keyboard from the timer so Ctrl+C can interrupt
-             * a foreground process even when it is CPU-bound. */
-            if (!xscore_tty_interrupts_enabled()) xscore_tty_poll_keyboard();
+             * a foreground process even when it is CPU-bound, and no missed
+             * edge-triggered IRQ leaves buffered PS/2 or UART input stranded. */
+            xscore_tty_poll_keyboard();
         }
         /*
          * Interrupt-return preemption: if the timer fired while in Ring 3

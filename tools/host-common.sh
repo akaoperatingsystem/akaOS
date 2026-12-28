@@ -30,6 +30,30 @@ akaos_find_dejavu_font() {
     return 1
 }
 
+akaos_find_dejavu_mono_font() {
+    local candidate
+    if [[ -n "${AKAOS_MONO_FONT_FILE:-}" ]]; then
+        if [[ -f "$AKAOS_MONO_FONT_FILE" ]]; then
+            printf '%s\n' "$AKAOS_MONO_FONT_FILE"
+            return 0
+        fi
+        echo "AKAOS_MONO_FONT_FILE does not exist: $AKAOS_MONO_FONT_FILE" >&2
+        return 1
+    fi
+
+    for candidate in \
+        /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf \
+        /usr/share/fonts/dejavu/DejaVuSansMono.ttf \
+        /usr/share/fonts/TTF/DejaVuSansMono.ttf \
+        /usr/share/fonts/truetype/ttf-dejavu/DejaVuSansMono.ttf; do
+        if [[ -f "$candidate" ]]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
 akaos_find_grub_platform_dir() {
     local platform="$1"
     local override="${2:-}"

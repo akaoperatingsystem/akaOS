@@ -2218,14 +2218,14 @@ int ptsname_r(int descriptor, char *buffer, size_t capacity) {
         errno = EINVAL;
         return EINVAL;
     }
-    int saved = errno;
     int64_t result = translate_result(syscall3(
         AKAOS_SYSCALL_PTSNAME, (uint64_t)descriptor,
         (uint64_t)(uintptr_t)buffer, capacity));
     if (result < 0) {
         int err = errno;
-        errno = saved;
-        return err ? err : EINVAL;
+        if (!err) err = EINVAL;
+        errno = err;
+        return err;
     }
     return 0;
 }

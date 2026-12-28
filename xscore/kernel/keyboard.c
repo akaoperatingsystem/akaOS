@@ -204,17 +204,27 @@ char xscore_keyboard_translate(uint8_t scancode, int shift, int altgr, int capsl
     return c;
 }
 
+#if defined(__x86_64__) || defined(__i386__)
+static void ps2_keyboard_send_cmd2(uint8_t cmd, uint8_t arg) {
+    uintptr_t lock_flags = xscore_ps2_lock();
+    uint8_t ack = 0;
+    if (xscore_ps2_wait_input_clear()) {
+        port_out8(0x60, cmd);
+        if (xscore_ps2_wait_output(&ack) && ack == 0xFA &&
+            xscore_ps2_wait_input_clear()) {
+            port_out8(0x60, arg);
+            (void)xscore_ps2_wait_output(&ack);
+        }
+    }
+    xscore_ps2_unlock(lock_flags);
+}
+#endif
+
 /* Hardware LED Control (PS/2 Command 0xED) */
 void xscore_keyboard_set_leds(uint8_t leds) {
     g_current_leds = leds & 0x07;
 #if defined(__x86_64__) || defined(__i386__)
-    if (!xscore_ps2_wait_input_clear()) return;
-    port_out8(0x60, 0xED);
-    uint8_t ack = 0;
-    if (!xscore_ps2_wait_output(&ack) || ack != 0xFA) return;
-    if (!xscore_ps2_wait_input_clear()) return;
-    port_out8(0x60, g_current_leds);
-    (void)xscore_ps2_wait_output(&ack);
+    ps2_keyboard_send_cmd2(0xED, g_current_leds);
 #endif
 }
 
@@ -225,13 +235,7 @@ uint8_t xscore_keyboard_get_leds(void) {
 /* Hardware Typematic Rate (PS/2 Command 0xF3) */
 void xscore_keyboard_set_typematic(uint8_t delay_rate_byte) {
 #if defined(__x86_64__) || defined(__i386__)
-    if (!xscore_ps2_wait_input_clear()) return;
-    port_out8(0x60, 0xF3);
-    uint8_t ack = 0;
-    if (!xscore_ps2_wait_output(&ack) || ack != 0xFA) return;
-    if (!xscore_ps2_wait_input_clear()) return;
-    port_out8(0x60, delay_rate_byte);
-    (void)xscore_ps2_wait_output(&ack);
+    ps2_keyboard_send_cmd2(0xF3, delay_rate_byte);
 #else
     (void)delay_rate_byte;
 #endif

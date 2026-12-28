@@ -128,8 +128,27 @@ static void broadcast_name_owner_changed(const char *name,
                                          const char *new_owner);
 
 static void usage(void) {
-    puts("Usage: dbus-daemon [--session|--system|--version]\n"
+    puts("Usage: dbus-daemon [--session|--system|--address=unix:path=<path>|--version]\n"
          "akaOS native D-Bus bus (line bootstrap + bounded wire/name ABI)");
+}
+
+static void ensure_parent_directory(const char *path) {
+    if (!path || path[0] != '/') return;
+    char buffer[UNIX_PATH_MAX + 1];
+    size_t length = strlen(path);
+    if (length == 0U || length >= sizeof(buffer)) return;
+    memcpy(buffer, path, length + 1U);
+    char *slash = strrchr(buffer, '/');
+    if (!slash || slash == buffer) return;
+    *slash = '\0';
+    for (char *p = buffer + 1; *p; ++p) {
+        if (*p == '/') {
+            *p = '\0';
+            (void)mkdir(buffer, 0755);
+            *p = '/';
+        }
+    }
+    (void)mkdir(buffer, 0700);
 }
 
 static int wait_socket_io(int fd, short events, int timeout_ms) {
@@ -452,7 +471,7 @@ static int create_unix_listener(const char *path) {
 }
 
 static void publish_bus_address(const char *file, const char *path) {
-    int descriptor = open(file, O_CREAT | O_WRONLY | O_TRUNC);
+    int descriptor = open(file, O_CREAT | O_WRONLY | O_TRUNC, 0644);
     if (descriptor < 0) return;
     char address[160];
     int length = snprintf(address, sizeof(address), "unix:path=%s\n", path);
@@ -2600,8 +2619,6 @@ static void handle_client(int client, int unix_transport) {
         close(client);
         return;
     }
-    if (dbus_trace_enabled())
-        fprintf(stderr, "[dbus] UNIX client accepted\n");
     unsigned char first[AKAOS_DBUS_MAX_MESSAGE];
     ssize_t count = 0;
     if (!recv_bootstrap_line(client, first, sizeof(first), &count)) {
@@ -2706,20 +2723,36 @@ static void *unix_accept_worker(void *argument) {
 
 int main(int argc, char **argv) {
     int session = 1;
-    if (argc > 1) {
-        if (strcmp(argv[1], "--version") == 0) {
+    const char *custom_unix_path = NULL;
+    for (int index = 1; index < argc; ++index) {
+        if (strcmp(argv[index], "--version") == 0) {
             puts("akaOS D-Bus session bus 1.0 (native transport ABI 1)");
             return 0;
         }
-        if (strcmp(argv[1], "--help") == 0) {
+        if (strcmp(argv[index], "--help") == 0) {
             usage();
             return 0;
         }
-        if (strcmp(argv[1], "--system") == 0) session = 0;
-        else if (strcmp(argv[1], "--session") != 0) {
+        if (strcmp(argv[index], "--system") == 0) {
+            session = 0;
+        } else if (strcmp(argv[index], "--session") == 0) {
+            session = 1;
+        } else if (strncmp(argv[index], "--address=", 10U) == 0) {
+            const char *spec = argv[index] + 10U;
+            if (strncmp(spec, "unix:path=", 10U) != 0 || spec[10] != '/' ||
+                strlen(spec + 10U) >= UNIX_PATH_MAX) {
+                usage();
+                return 2;
+            }
+            custom_unix_path = spec + 10U;
+        } else {
             usage();
             return 2;
         }
+    }
+    if (!session && custom_unix_path != NULL) {
+        usage();
+        return 2;
     }
 
     dbus_routes = (struct dbus_pending_route *)calloc(
@@ -2732,33 +2765,40 @@ int main(int argc, char **argv) {
     dbus_session_bus = session;
     initialize_dbus_guid(session);
 
-    if (mkdir("/run", 0755) != 0 && errno != EEXIST)
-        fprintf(stderr, "dbus-daemon: mkdir /run failed (errno=%d)\n", errno);
-    if (mkdir("/run/dbus", 0755) != 0 && errno != EEXIST)
-        fprintf(stderr, "dbus-daemon: mkdir /run/dbus failed (errno=%d)\n", errno);
-    if (mkdir("/run/user", 0755) != 0 && errno != EEXIST)
-        fprintf(stderr, "dbus-daemon: mkdir /run/user failed (errno=%d)\n", errno);
-    if (mkdir("/run/user/0", 0700) != 0 && errno != EEXIST)
-        fprintf(stderr, "dbus-daemon: mkdir /run/user/0 failed (errno=%d)\n", errno);
-    int listener = socket(AF_INET, SOCK_STREAM, 0);
-    if (listener < 0) {
-        fprintf(stderr, "dbus-daemon: socket failed (errno=%d)\n", errno);
-        return 1;
-    }
-    struct sockaddr_in address;
-    memset(&address, 0, sizeof(address));
-    address.sin_family = AF_INET;
-    address.sin_port = htons((uint16_t)(session ? AKAOS_DBUS_PORT : AKAOS_DBUS_PORT + 1U));
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind(listener, (const struct sockaddr *)&address, sizeof(address)) < 0 ||
-        listen(listener, 64) < 0) {
-        fprintf(stderr, "dbus-daemon: bind/listen failed (errno=%d)\n", errno);
-        close(listener);
-        return 1;
+    int listener = -1;
+    if (!custom_unix_path) {
+        if (mkdir("/run", 0755) != 0 && errno != EEXIST)
+            fprintf(stderr, "dbus-daemon: mkdir /run failed (errno=%d)\n", errno);
+        if (mkdir("/run/dbus", 0755) != 0 && errno != EEXIST)
+            fprintf(stderr, "dbus-daemon: mkdir /run/dbus failed (errno=%d)\n", errno);
+        if (mkdir("/run/user", 0755) != 0 && errno != EEXIST)
+            fprintf(stderr, "dbus-daemon: mkdir /run/user failed (errno=%d)\n", errno);
+        if (mkdir("/run/user/0", 0700) != 0 && errno != EEXIST)
+            fprintf(stderr, "dbus-daemon: mkdir /run/user/0 failed (errno=%d)\n", errno);
+        listener = socket(AF_INET, SOCK_STREAM, 0);
+        if (listener < 0) {
+            fprintf(stderr, "dbus-daemon: socket failed (errno=%d)\n", errno);
+            return 1;
+        }
+        struct sockaddr_in address;
+        memset(&address, 0, sizeof(address));
+        address.sin_family = AF_INET;
+        address.sin_port = htons((uint16_t)(session ? AKAOS_DBUS_PORT : AKAOS_DBUS_PORT + 1U));
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (bind(listener, (const struct sockaddr *)&address, sizeof(address)) < 0 ||
+            listen(listener, 64) < 0) {
+            fprintf(stderr, "dbus-daemon: bind/listen failed (errno=%d)\n", errno);
+            close(listener);
+            return 1;
+        }
+    } else {
+        ensure_parent_directory(custom_unix_path);
     }
 
-    const char *unix_path = session ? AKAOS_DBUS_SESSION_ENDPOINT :
-                                      AKAOS_DBUS_SYSTEM_ENDPOINT;
+    const char *unix_path = custom_unix_path
+                                ? custom_unix_path
+                                : (session ? AKAOS_DBUS_SESSION_ENDPOINT
+                                           : AKAOS_DBUS_SYSTEM_ENDPOINT);
     /* Socket names are tracked by the kernel independently of VFS nodes.
      * Remove old marker files so the conventional paths are not mistaken
      * for ordinary files by userspace tools. */
@@ -2767,15 +2807,28 @@ int main(int argc, char **argv) {
     if (unix_listener < 0) {
         fprintf(stderr, "dbus-daemon: Unix socket bind/listen failed at %s (errno=%d)\n",
                 unix_path, errno);
-        close(listener);
+        if (listener >= 0) close(listener);
         return 1;
     }
-    publish_bus_address(session ? "/run/user/0/bus.address" :
-                                   "/run/dbus/system-bus.address", unix_path);
+    char custom_address_file[UNIX_PATH_MAX + 16];
+    const char *address_file = session ? "/run/user/0/bus.address"
+                                       : "/run/dbus/system-bus.address";
+    if (custom_unix_path &&
+        snprintf(custom_address_file, sizeof(custom_address_file), "%s.address",
+                 unix_path) < (int)sizeof(custom_address_file)) {
+        address_file = custom_address_file;
+    }
+    publish_bus_address(address_file, unix_path);
     load_activation_registry();
     pthread_t supervisor;
     if (pthread_create(&supervisor, NULL, activation_supervisor, NULL) == 0)
         (void)pthread_detach(supervisor);
+
+    if (listener < 0) {
+        (void)unix_accept_worker(&unix_listener);
+        close(unix_listener);
+        return 0;
+    }
 
     pthread_t unix_accept_thread;
     if (pthread_create(&unix_accept_thread, NULL, unix_accept_worker,

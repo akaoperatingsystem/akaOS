@@ -69,6 +69,7 @@ public:
     std::shared_ptr<render::Texture> sharedTexture(render::Renderer &renderer, bool dirty);
     // In device pixels.
     const base::Region &lastDamage() const { return m_lastDamage; }
+    const base::Region &pendingUpload() const { return m_pendingUpload; }
     void releaseRenderResources();
     bool lastFrameOnGpu() const { return m_lastOnGpu; }
 

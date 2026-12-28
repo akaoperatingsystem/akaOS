@@ -833,9 +833,11 @@ add_library(onyx-toolkit-host STATIC
 target_include_directories(onyx-toolkit-host PUBLIC src)
 target_link_libraries(onyx-toolkit-host PUBLIC Onyx::Toolkit onyx-render)
 
-find_library(PAM_LIBRARY pam REQUIRED)
+find_library(PAM_LIBRARY pam)
 add_executable(onyx-auth-helper src/auth/auth_helper.cpp)
-target_link_libraries(onyx-auth-helper PRIVATE ${PAM_LIBRARY})
+if(PAM_LIBRARY)
+    target_link_libraries(onyx-auth-helper PRIVATE ${PAM_LIBRARY})
+endif()
 install(TARGETS onyx-auth-helper RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})
 # Fedora/RHEL use authselect's system-auth rather than Debian's common-*.
 set(_onyx_pam_default "${CMAKE_CURRENT_SOURCE_DIR}/data/onyx-auth")

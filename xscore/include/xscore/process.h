@@ -85,7 +85,6 @@ uint32_t xscore_process_cwd_node(const struct xscore_process *process);
 int xscore_process_set_cwd(struct xscore_process *process, const char *path);
 int xscore_process_set_cwd_node(struct xscore_process *process,
                                 uint32_t node_id);
-const char *xscore_process_get_name(const struct xscore_process *process);
 void xscore_process_set_name(struct xscore_process *process, const char *name);
 uint32_t xscore_process_uid(const struct xscore_process *process);
 uint32_t xscore_process_gid(const struct xscore_process *process);

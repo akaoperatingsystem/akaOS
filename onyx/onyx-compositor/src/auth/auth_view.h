@@ -28,7 +28,9 @@ class ChoiceMenu;
 class ErrorLabel;
 class HintLabel;
 class PasswordField;
+class PowerBar;
 class RaisedLabel;
+class SleepVeil;
 class UserGrid;
 class UnlockPrompt;
 class UserNameField;
@@ -37,6 +39,12 @@ class UserView;
 class AuthScreen final : public ui::View
 {
 public:
+    enum class PowerAction {
+        Sleep,
+        Restart,
+        Shutdown,
+    };
+
     AuthScreen(ui::Window *window, AuthController *controller);
     ~AuthScreen() override;
 
@@ -47,6 +55,10 @@ public:
     // Brings out the password field the reader's prompt holds back; any key
     // asks for it.
     void revealPassword();
+    void setSleeping(bool sleeping);
+    bool isSleeping() const { return m_sleeping; }
+
+    std::function<void(PowerAction)> onPowerActionRequested;
 
     // In panel coordinates; it moves with the shake.
     base::RectF fieldBounds() const;
@@ -67,6 +79,8 @@ private:
     void updateSwappable();
     void setPickerOpen(bool open);
     void updatePicker();
+    void updateSwitchUserAction();
+    void toggleManualUser();
 
     ui::Window *m_window;
     AuthController *m_controller;
@@ -86,6 +100,10 @@ private:
     ErrorLabel *m_error = nullptr;
     ChoiceMenu *m_sessions = nullptr;
     UserGrid *m_picker = nullptr;
+    PowerBar *m_powerBar = nullptr;
+    SleepVeil *m_sleepVeil = nullptr;
+    bool m_manualUser = false;
+    bool m_sleeping = false;
     std::unique_ptr<ui::Animation> m_pickerFade;
     bool m_pickerOpen = false;
     double m_pickerProgress = 0;

@@ -15,6 +15,7 @@
 #include "auth/auth_controller.h"
 #include "base/i18n.h"
 #include "base/locale.h"
+#include "core/logging.h"
 #include "onyx/accounts/account_picture.h"
 #include "ui/animation.h"
 #include "ui/application.h"
@@ -1297,6 +1298,267 @@ private:
     double m_availableWidth = 0;
 };
 
+enum class PowerGlyph {
+    SwitchUser,
+    Sleep,
+    Restart,
+    Shutdown,
+};
+
+class PowerActionButton final : public Clickable
+{
+public:
+    PowerActionButton(PowerGlyph glyph, const std::string &labelText)
+        : m_glyph(glyph)
+    {
+        setCursorShape(ui::CursorShape::Pointer);
+        m_label = addChild<RaisedLabel>(12, 500, kWhite, kBlack.withAlpha(0.35));
+        m_label->setText(labelText);
+        onHoverChanged = [this] { requestPaint(); };
+        onPressedChanged = [this] { requestPaint(); };
+    }
+
+    void setLabel(const std::string &labelText)
+    {
+        if (m_label->text() == labelText)
+            return;
+        m_label->setText(labelText);
+        requestLayout();
+        requestPaint();
+    }
+
+    ui::SizeF sizeHint() const override
+    {
+        const ui::SizeF label = m_label->sizeHint();
+        return {12 + 14 + 7 + label.width + 13, 30};
+    }
+
+    bool acceptsFocus() const override { return isEnabled(); }
+
+protected:
+    void focusIn(ui::FocusReason) override { requestPaint(); }
+    void focusOut() override { requestPaint(); }
+
+    void layout() override
+    {
+        const ui::SizeF label = m_label->sizeHint();
+        m_label->setGeometry({12 + 14 + 7, centeredStart(geometry().height, label.height),
+                              label.width, label.height});
+    }
+
+    bool keyPress(const ui::KeyEvent &event) override
+    {
+        if (event.repeat || !isEnabled())
+            return false;
+        if (event.key != XKB_KEY_Return && event.key != XKB_KEY_KP_Enter
+            && event.key != XKB_KEY_space)
+            return false;
+        if (onClicked)
+            onClicked();
+        return true;
+    }
+
+    void paint(ui::Painter &painter) override
+    {
+        const ui::RectF rect = localRect();
+        const bool active = isEnabled();
+        const bool hovered = active && containsMouse();
+        const bool pressed = hovered && isPressed();
+        const bool focused = active && hasVisibleFocus();
+        ui::Color fill = white(0);
+        if (pressed)
+            fill = white(0.10);
+        else if (hovered)
+            fill = white(0.20);
+        else if (focused)
+            fill = white(0.14);
+        if (fill.a > 0 || focused)
+            drawPanelRect(painter, rect, rect.height / 2, fill, focused ? 1.5 : 0.0,
+                          white(focused ? 0.75 : 0.0));
+
+        const ui::Color ink = white(active ? 0.94 : 0.45);
+        const double cx = 12 + 7.0;
+        const double cy = rect.height / 2;
+        switch (m_glyph) {
+        case PowerGlyph::SwitchUser: {
+            ui::Path head;
+            head.addEllipse({cx - 2.3, cy - 5.2, 4.6, 4.6});
+            painter.strokePath(head, ink, 1.4);
+            ui::Path shoulders;
+            shoulders.arcTo({cx - 5.0, cy - 0.2, 10.0, 8.0}, 20, 140);
+            painter.strokePath(shoulders, ink, 1.4);
+            break;
+        }
+        case PowerGlyph::Sleep: {
+            ui::Path moon;
+            moon.arcTo({cx - 5.0, cy - 5.0, 10.0, 10.0}, 105, 250);
+            moon.quadTo(cx - 0.8, cy - 0.8, cx - 1.29, cy - 4.83);
+            painter.strokePath(moon, ink, 1.4);
+            break;
+        }
+        case PowerGlyph::Restart: {
+            ui::Path arc;
+            arc.arcTo({cx - 5.0, cy - 5.0, 10.0, 10.0}, 130, 290);
+            painter.strokePath(arc, ink, 1.4);
+            ui::Path head;
+            head.moveTo(cx + 2.4, cy - 6.7);
+            head.lineTo(cx + 2.5, cy - 4.3);
+            head.lineTo(cx + 5.1, cy - 3.6);
+            painter.strokePath(head, ink, 1.4);
+            break;
+        }
+        case PowerGlyph::Shutdown: {
+            ui::Path arc;
+            arc.arcTo({cx - 5.0, cy - 5.0, 10.0, 10.0}, 135, 270);
+            painter.strokePath(arc, ink, 1.4);
+            ui::Path stem;
+            stem.moveTo(cx, cy - 6.1);
+            stem.lineTo(cx, cy - 0.8);
+            painter.strokePath(stem, ink, 1.4);
+            break;
+        }
+        }
+    }
+
+private:
+    PowerGlyph m_glyph;
+    RaisedLabel *m_label = nullptr;
+};
+
+class PowerBar final : public ui::View
+{
+public:
+    PowerBar()
+    {
+        setName("power-bar");
+        m_switchUser = addChild<PowerActionButton>(PowerGlyph::SwitchUser, tr("Switch User"));
+        m_sleep = addChild<PowerActionButton>(PowerGlyph::Sleep, tr("Sleep"));
+        m_restart = addChild<PowerActionButton>(PowerGlyph::Restart, tr("Restart"));
+        m_shutdown = addChild<PowerActionButton>(PowerGlyph::Shutdown, tr("Shut Down"));
+
+        m_switchUser->setVisible(false);
+        m_switchUser->onClicked = [this] {
+            if (onSwitchUserRequested)
+                onSwitchUserRequested();
+        };
+        m_sleep->onClicked = [this] {
+            if (onPowerRequested)
+                onPowerRequested(AuthScreen::PowerAction::Sleep);
+        };
+        m_restart->onClicked = [this] {
+            if (onPowerRequested)
+                onPowerRequested(AuthScreen::PowerAction::Restart);
+        };
+        m_shutdown->onClicked = [this] {
+            if (onPowerRequested)
+                onPowerRequested(AuthScreen::PowerAction::Shutdown);
+        };
+    }
+
+    void setSwitchUserVisible(bool visible)
+    {
+        if (m_switchUser->isVisible() == visible)
+            return;
+        m_switchUser->setVisible(visible);
+        requestLayout();
+    }
+
+    void setSwitchUserActive(bool active)
+    {
+        m_switchActive = active;
+        m_switchUser->setLabel(active ? tr("Default User") : tr("Switch User"));
+        requestLayout();
+    }
+
+    void retranslate()
+    {
+        m_switchUser->setLabel(m_switchActive ? tr("Default User") : tr("Switch User"));
+        m_sleep->setLabel(tr("Sleep"));
+        m_restart->setLabel(tr("Restart"));
+        m_shutdown->setLabel(tr("Shut Down"));
+        requestLayout();
+    }
+
+    ui::SizeF sizeHint() const override
+    {
+        double width = 8;
+        int visibleCount = 0;
+        for (PowerActionButton *btn : {m_switchUser, m_sleep, m_restart, m_shutdown}) {
+            if (!btn->isVisible())
+                continue;
+            if (visibleCount++ > 0)
+                width += 4;
+            width += btn->sizeHint().width;
+        }
+        return {width + 8, 38};
+    }
+
+    std::function<void()> onSwitchUserRequested;
+    std::function<void(AuthScreen::PowerAction)> onPowerRequested;
+
+protected:
+    void layout() override
+    {
+        double x = 8;
+        for (PowerActionButton *btn : {m_switchUser, m_sleep, m_restart, m_shutdown}) {
+            if (!btn->isVisible())
+                continue;
+            const ui::SizeF hint = btn->sizeHint();
+            btn->setGeometry({x, 4, hint.width, 30});
+            x += hint.width + 4;
+        }
+    }
+
+    void paint(ui::Painter &painter) override
+    {
+        drawPanelRect(painter, localRect(), 19, kBlack.withAlpha(0.46), 1.0, white(0.14));
+    }
+
+private:
+    PowerActionButton *m_switchUser = nullptr;
+    PowerActionButton *m_sleep = nullptr;
+    PowerActionButton *m_restart = nullptr;
+    PowerActionButton *m_shutdown = nullptr;
+    bool m_switchActive = false;
+};
+
+class SleepVeil final : public ui::View
+{
+public:
+    SleepVeil()
+    {
+        setName("sleep-veil");
+        setVisible(false);
+        m_hint = addChild<RaisedLabel>(13, 500, white(0.76), kBlack.withAlpha(0.4));
+        m_hint->setText(tr("Press any key or click to wake"));
+    }
+
+    void retranslate()
+    {
+        m_hint->setText(tr("Press any key or click to wake"));
+        requestLayout();
+    }
+
+    bool acceptsPointer() const override { return isVisible(); }
+
+protected:
+    void layout() override
+    {
+        const ui::SizeF hint = m_hint->sizeHint();
+        m_hint->setGeometry({centeredStart(geometry().width, hint.width),
+                             centeredStart(geometry().height, hint.height),
+                             hint.width, hint.height});
+    }
+
+    void paint(ui::Painter &painter) override
+    {
+        painter.fillRect(localRect(), kBlack.withAlpha(0.88));
+    }
+
+private:
+    RaisedLabel *m_hint = nullptr;
+};
+
 AuthScreen::AuthScreen(ui::Window *window, AuthController *controller)
     : m_window(window)
     , m_controller(controller)
@@ -1348,6 +1610,13 @@ AuthScreen::AuthScreen(ui::Window *window, AuthController *controller)
     m_error->setLayoutHints(centred(true));
     m_sessions = m_pod->addChild<ChoiceMenu>("session-menu", popups);
     m_sessions->setLayoutHints(centred(false));
+
+    m_powerBar = addChild<PowerBar>();
+    m_powerBar->onSwitchUserRequested = [this] { toggleManualUser(); };
+    m_powerBar->onPowerRequested = [this](PowerAction action) {
+        if (onPowerActionRequested)
+            onPowerActionRequested(action);
+    };
 
     m_picker = addChild<UserGrid>(window);
     m_picker->setName("user-grid");
@@ -1403,9 +1672,12 @@ AuthScreen::AuthScreen(ui::Window *window, AuthController *controller)
             input->setText(text);
     };
     const auto usersChanged = [this] {
+        m_manualUser = false;
+        m_powerBar->setSwitchUserActive(false);
         m_picker->setUsers(m_controller->userNames(), m_controller->userLogins(), m_controller->userIcons());
         m_userName->setVisible(m_controller->typesUserName());
         updateSwappable();
+        updateSwitchUserAction();
     };
     const auto sessionsChanged = [this] {
         m_sessions->setNames(m_controller->sessionNames());
@@ -1417,7 +1689,9 @@ AuthScreen::AuthScreen(ui::Window *window, AuthController *controller)
         m_password->setFieldEnabled(enabled);
         m_userName->input()->setEnabled(enabled);
         m_sessions->setMenuEnabled(enabled);
+        m_powerBar->setEnabled(enabled && !m_pickerOpen && !m_sleeping);
         updateSwappable();
+        updateSwitchUserAction();
         m_error->setMessage(m_controller->errorMessage(), m_controller->failed());
     };
     m_subscriptions.push_back(m_controller->userChanged.connect(userChanged));
@@ -1445,6 +1719,7 @@ AuthScreen::AuthScreen(ui::Window *window, AuthController *controller)
 
     m_clockTimer.setSingleShot(true);
     m_clockTimer.onTimeout = [this] { tick(); };
+    m_sleepVeil = addChild<SleepVeil>();
     tick();
 }
 
@@ -1459,6 +1734,8 @@ void AuthScreen::retranslate()
     m_password->setPlaceholder(tr("Enter Password"));
     updateFingerprint();
     m_unlock->retranslate();
+    m_powerBar->retranslate();
+    m_sleepVeil->retranslate();
     tick();
 }
 
@@ -1491,7 +1768,23 @@ void AuthScreen::setBlocked(bool blocked)
     if (blocked == m_blocked)
         return;
     m_blocked = blocked;
+    if (!blocked)
+        setSleeping(false);
     tick();
+}
+
+void AuthScreen::setSleeping(bool sleeping)
+{
+    if (sleeping == m_sleeping)
+        return;
+    m_sleeping = sleeping;
+    m_sleepVeil->setVisible(sleeping);
+    m_pod->setEnabled(!sleeping && !m_pickerOpen);
+    m_powerBar->setEnabled(!sleeping && !m_pickerOpen && !m_controller->busy()
+                           && !m_controller->succeeded());
+    if (!sleeping)
+        focusPassword();
+    requestPaint();
 }
 
 void AuthScreen::setKeyboardFocused(bool focused)
@@ -1537,12 +1830,45 @@ void AuthScreen::updateSwappable()
         setPickerOpen(false);
 }
 
+void AuthScreen::updateSwitchUserAction()
+{
+    const bool allowManual = m_controller->mode() == AuthController::Login
+                             && !m_controller->canPickUser() && !m_controller->typesUserName();
+    m_powerBar->setSwitchUserVisible(allowManual);
+    m_powerBar->setSwitchUserActive(m_manualUser);
+    m_userName->setVisible(m_controller->typesUserName() || (allowManual && m_manualUser));
+}
+
+void AuthScreen::toggleManualUser()
+{
+    if (m_controller->busy() || m_controller->succeeded()
+        || m_controller->mode() != AuthController::Login || m_controller->canPickUser())
+        return;
+    m_manualUser = !m_manualUser;
+    if (m_controller->failed())
+        m_controller->reset();
+    m_password->clear();
+    updateSwitchUserAction();
+    if (m_manualUser) {
+        m_userName->input()->setText("");
+        m_userName->input()->setFocus();
+    } else {
+        const auto logins = m_controller->userLogins();
+        if (!logins.empty())
+            m_controller->setUserName(logins.front());
+        focusPassword();
+    }
+    requestLayout();
+}
+
 void AuthScreen::setPickerOpen(bool open)
 {
     if (open == m_pickerOpen || (open && !canSwitchUser()))
         return;
     m_pickerOpen = open;
-    m_pod->setEnabled(!open);
+    m_pod->setEnabled(!open && !m_sleeping);
+    m_powerBar->setEnabled(!open && !m_sleeping && !m_controller->busy()
+                           && !m_controller->succeeded());
     m_picker->setEnabled(open);
     if (open) {
         m_sessions->setOpen(false);
@@ -1562,6 +1888,8 @@ void AuthScreen::updatePicker()
 {
     m_pod->setOpacity(1 - m_pickerProgress);
     m_pod->setVisible(!m_pickerOpen || m_pickerProgress < 1);
+    m_powerBar->setOpacity(1 - m_pickerProgress);
+    m_powerBar->setVisible(!m_pickerOpen || m_pickerProgress < 1);
     m_picker->setOpacity(m_pickerProgress);
     m_picker->setVisible(m_pickerOpen || m_pickerProgress > 0);
 }
@@ -1620,11 +1948,16 @@ void AuthScreen::layout()
     const double podWidth = std::min(width - 48, 240.0);
     m_unlock->setAvailableWidth(width - 48);
     const double podHeight = m_pod->verticalExtent(podWidth).preferred;
-    m_pod->setGeometry({centeredStart(width, podWidth), height - 64 - podHeight, podWidth, podHeight});
+    m_pod->setGeometry({centeredStart(width, podWidth), height - 86 - podHeight, podWidth, podHeight});
+
+    const ui::SizeF power = m_powerBar->sizeHint();
+    m_powerBar->setGeometry({centeredStart(width, power.width), height - 24 - power.height,
+                             power.width, power.height});
 
     const ui::SizeF grid = m_picker->sizeFor(width - 48);
-    const double gridTop = std::min(height - 64 - podHeight - UserTile::kHalo, height - 64 - grid.height);
+    const double gridTop = std::min(height - 86 - podHeight - UserTile::kHalo, height - 86 - grid.height);
     m_picker->setGeometry({centeredStart(width, grid.width), gridTop, grid.width, grid.height});
+    m_sleepVeil->setGeometry({0, 0, width, height});
 }
 
 void AuthScreen::childrenLaidOut()

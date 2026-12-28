@@ -1,6 +1,6 @@
---- a/src/build/GhosttyLibVt.zig
-+++ b/src/build/GhosttyLibVt.zig
-@@ -284,7 +284,7 @@
+--- a/src/build/GhosttyLibVt.zig	2026-12-14 12:32:07.212189088 +0700
++++ b/src/build/GhosttyLibVt.zig	2026-12-14 12:32:07.260390674 +0700
+@@ -283,8 +283,8 @@
          // Enable PIC so the static library can be linked into PIE
          // executables, which is the default on most Linux distributions.
          // Native freestanding targets don't have a dynamic loader and some,
@@ -11,3 +11,68 @@
      }
  
      if (target.result.os.tag == .windows) {
+--- a/src/lib/allocator.zig	2026-12-14 12:32:07.232337803 +0700
++++ b/src/lib/allocator.zig	2026-12-14 12:32:07.260560752 +0700
+@@ -69,15 +69,59 @@
+     // Wasm
+     if (comptime builtin.target.cpu.arch.isWasm()) return std.heap.wasm_allocator;
+ 
+-    // Freestanding targets don't have a default heap. Using the failing
+-    // allocator makes a missing allocator show up as out-of-memory.
+-    if (comptime builtin.target.os.tag == .freestanding) return std.mem.Allocator.failing;
++    // Native freestanding targets (akaOS) link libghostty-vt into libc
++    // executables, so back default allocations with the C heap.
++    if (comptime builtin.target.os.tag == .freestanding) return AkaosCAllocator.instance;
+ 
+     // No libc, use the preferred allocator for releases which is the
+     // Zig SMP allocator.
+     return std.heap.smp_allocator;
+ }
+ 
++const AkaosCAllocator = struct {
++    extern fn malloc(size: usize) ?*anyopaque;
++    extern fn posix_memalign(memptr: *?*anyopaque, alignment: usize, size: usize) c_int;
++    extern fn free(ptr: ?*anyopaque) void;
++
++    const zig_vtable: ZigVTable = .{
++        .alloc = alloc,
++        .resize = resize,
++        .remap = remap,
++        .free = freeFn,
++    };
++
++    const instance: std.mem.Allocator = .{
++        .ptr = undefined,
++        .vtable = &zig_vtable,
++    };
++
++    fn alloc(_: *anyopaque, len: usize, alignment: std.mem.Alignment, _: usize) ?[*]u8 {
++        const size = @max(len, 1);
++        const align_bytes = alignment.toByteUnits();
++        if (align_bytes <= 16) {
++            const ptr = malloc(size) orelse return null;
++            return @ptrCast(ptr);
++        }
++        var ptr: ?*anyopaque = null;
++        if (posix_memalign(&ptr, @max(align_bytes, @sizeOf(usize)), size) != 0) {
++            return null;
++        }
++        return @ptrCast(ptr orelse return null);
++    }
++
++    fn resize(_: *anyopaque, memory: []u8, _: std.mem.Alignment, new_len: usize, _: usize) bool {
++        return new_len <= memory.len;
++    }
++
++    fn remap(_: *anyopaque, _: []u8, _: std.mem.Alignment, _: usize, _: usize) ?[*]u8 {
++        return null;
++    }
++
++    fn freeFn(_: *anyopaque, memory: []u8, _: std.mem.Alignment, _: usize) void {
++        free(memory.ptr);
++    }
++};
++
+ /// The Allocator interface for custom memory allocation strategies
+ /// within C libghostty APIs.
+ ///

@@ -5,6 +5,7 @@
 
 #include <xscore/mouse.h>
 #include <xscore/input.h>
+#include <xscore/syscall.h>
 #include <akaos/input.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -65,6 +66,9 @@ void xscore_usb_mouse_input_report(const uint8_t *report, size_t length) {
 
     s_usb_mouse_buttons = buttons;
     xscore_input_publish(AKAOS_EV_SYN, AKAOS_SYN_REPORT, 0);
+    xscore_syscall_poll_wake_filtered(
+        XSCORE_POLL_KIND_INPUT | XSCORE_POLL_KIND_CONSOLE,
+        XSCORE_POLL_BIT_INPUT | XSCORE_POLL_BIT_CONSOLE);
 }
 
 static int usb_mouse_initialize(void) {

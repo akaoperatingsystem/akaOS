@@ -29,6 +29,7 @@
 #include <akaos/net.h>
 #include <xscore/socket.h>
 #include <xscore/acpi.h>
+#include <xscore/input.h>
 #include <xscore/smp.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -67,6 +68,61 @@ static int64_t open_character_device(struct xscore_fd_table *table,
         return xscore_fd_open_random(table);
     }
     return -AKAOS_ENOENT;
+}
+
+/* Dispatch device-node and VFS opens uniformly after VFS permission checks. */
+static int64_t open_device_or_vfs_at(struct xscore_fd_table *table,
+                                     uint32_t open_cwd, const char *path,
+                                     uint64_t flags, uint32_t mode) {
+    enum xscore_device_kind device =
+        xscore_vfs_device_kind_at(open_cwd, path);
+    if (device != XSCORE_DEVICE_NONE) {
+        int error = authorize_device_open(open_cwd, path, flags);
+        if (error != 0) return (int64_t)error;
+    }
+    if (device == XSCORE_DEVICE_TTY1 || device == XSCORE_DEVICE_NULL ||
+        device == XSCORE_DEVICE_ZERO || device == XSCORE_DEVICE_RANDOM) {
+        return open_character_device(table, device, flags);
+    }
+    /* Seat managers (e.g. onyx-dm) delegate /dev/fb0 and /dev/input/event0
+     * via VFS chown/chmod checked above, so non-root compositors work too. */
+    if (device == XSCORE_DEVICE_INPUT_EVENT0) {
+        if ((flags & UINT64_C(3)) != AKAOS_O_RDONLY) return -AKAOS_EACCES;
+        return xscore_fd_open_input(table, (uint32_t)flags);
+    }
+    if (device == XSCORE_DEVICE_FRAMEBUFFER) {
+        uint64_t access = flags & UINT64_C(3);
+        if (access > AKAOS_O_RDWR) return -AKAOS_EINVAL;
+        return xscore_fd_open_framebuffer(table, access != AKAOS_O_WRONLY,
+                                          access != AKAOS_O_RDONLY);
+    }
+    if (device == XSCORE_DEVICE_PTMX) {
+        if ((flags & UINT64_C(3)) != AKAOS_O_RDWR) return -AKAOS_EINVAL;
+        return xscore_fd_open_ptmx(table);
+    }
+    if (device == XSCORE_DEVICE_AUDIO || device == XSCORE_DEVICE_NET) {
+        uint64_t access = flags & UINT64_C(3);
+        if (access > AKAOS_O_RDWR) return -AKAOS_EINVAL;
+        if (device == XSCORE_DEVICE_AUDIO) {
+            return xscore_fd_open_audio(table, access != AKAOS_O_WRONLY,
+                                        access != AKAOS_O_RDONLY);
+        }
+        return xscore_fd_open_net(table, access != AKAOS_O_WRONLY,
+                                  access != AKAOS_O_RDONLY);
+    }
+    if (device == XSCORE_DEVICE_PTS) {
+        uint32_t pty_number = 0U, slave_node = 0U;
+        if (!xscore_vfs_device_number_at(open_cwd, path, &pty_number,
+                                          &slave_node)) {
+            return -AKAOS_ENODEV;
+        }
+        uint64_t access = flags & UINT64_C(3);
+        if (access > AKAOS_O_RDWR) return -AKAOS_EINVAL;
+        return xscore_fd_open_pts(table, pty_number, slave_node,
+                                  access != AKAOS_O_WRONLY,
+                                  access != AKAOS_O_RDONLY);
+    }
+    return xscore_vfs_open_at(table, open_cwd, path, flags, mode);
 }
 
 static int copy_at_path_from_user(
@@ -219,32 +275,44 @@ struct xscore_poll_waiter {
     uint64_t deadline_ticks;
     uint32_t timed;
     uint32_t is_fd_waiter;
+    uint32_t kind_mask;
     uint32_t used;
+    uint64_t tag_bits;
 };
 
+#define XSCORE_POLL_EPOCH_SLOTS 64U
 static struct xscore_poll_waiter poll_waiters[XSCORE_MAX_THREADS];
 static xscore_spinlock_t poll_wait_lock = XSCORE_SPINLOCK_INIT;
 static uint32_t poll_event_epoch;
+static uint32_t poll_bit_epochs[XSCORE_POLL_EPOCH_SLOTS];
 
-static uint32_t poll_read_epoch(void) {
-    uintptr_t flags = xscore_spin_lock_irqsave(&poll_wait_lock);
-    uint32_t epoch = poll_event_epoch;
-    xscore_spin_unlock_irqrestore(&poll_wait_lock, flags);
-    return epoch;
-}
-
-void xscore_syscall_poll_wake_waiters(void) {
+void xscore_syscall_poll_wake_filtered(uint32_t kind_mask, uint64_t tag_bits) {
     uintptr_t flags = xscore_spin_lock_irqsave(&poll_wait_lock);
     ++poll_event_epoch;
+    uint64_t remaining = tag_bits;
+    while (remaining != 0U) {
+        uint32_t bit = (uint32_t)__builtin_ctzll(remaining);
+        ++poll_bit_epochs[bit];
+        remaining &= remaining - UINT64_C(1);
+    }
     for (uint32_t index = 0; index < XSCORE_MAX_THREADS; ++index) {
         struct xscore_poll_waiter *waiter = &poll_waiters[index];
         if (!waiter->used || !waiter->is_fd_waiter) continue;
+        if ((waiter->kind_mask & kind_mask) == 0U ||
+            (waiter->tag_bits & tag_bits) == 0U) {
+            continue;
+        }
         if (!xscore_thread_wake(waiter->thread_id) &&
             xscore_thread_state(waiter->thread_id) == XSCORE_THREAD_UNUSED) {
             waiter->used = 0U;
         }
     }
     xscore_spin_unlock_irqrestore(&poll_wait_lock, flags);
+}
+
+void xscore_syscall_poll_wake_waiters(void) {
+    xscore_syscall_poll_wake_filtered(XSCORE_POLL_KIND_ANY,
+                                      XSCORE_POLL_BITS_ALL);
 }
 
 static uint64_t futex_saturating_multiply_u64_u32(uint64_t value,
@@ -378,6 +446,8 @@ static int64_t syscall_futex(struct xscore_process *process, uint64_t address,
         if (wait_result == XSCORE_FUTEX_RESULT_WOKEN) return 0;
         if (wait_result == XSCORE_FUTEX_RESULT_TIMED_OUT)
             return -AKAOS_ETIMEDOUT;
+        if (xscore_process_signal_pending_current())
+            return -AKAOS_EINTR;
         return -AKAOS_EAGAIN;
     }
 
@@ -424,17 +494,31 @@ void xscore_syscall_futex_timer_tick(void) {
     }
     xscore_spin_unlock_irqrestore(&futex_wait_lock, flags);
 
+    #define XSCORE_POLL_SWEEP_KINDS                                              \
+        (XSCORE_POLL_KIND_SIGNALFD | XSCORE_POLL_KIND_AUDIO |                  \
+         XSCORE_POLL_KIND_NET | XSCORE_POLL_KIND_OTHER)
+    #define XSCORE_POLL_SWEEP_BITS                                               \
+        (XSCORE_POLL_BIT_SIGNALFD | XSCORE_POLL_BIT_AUDIO |                    \
+         XSCORE_POLL_BIT_NET | XSCORE_POLL_BIT_OTHER)
+
     uint32_t now_rem = 0U;
     (void)xscore_divide_u64_u32(now, UINT32_C(5), &now_rem);
     int sweep_fds = (now_rem == 0U);
     uintptr_t pflags = xscore_spin_lock_irqsave(&poll_wait_lock);
     if (sweep_fds) {
         ++poll_event_epoch;
+        uint64_t m = XSCORE_POLL_SWEEP_BITS;
+        while (m != 0U) {
+            uint32_t b = (uint32_t)__builtin_ctzll(m);
+            ++poll_bit_epochs[b];
+            m &= m - UINT64_C(1);
+        }
     }
     for (uint32_t index = 0; index < XSCORE_MAX_THREADS; ++index) {
         struct xscore_poll_waiter *waiter = &poll_waiters[index];
         if (!waiter->used) continue;
-        if ((sweep_fds && waiter->is_fd_waiter) ||
+        if ((sweep_fds && waiter->is_fd_waiter &&
+             (waiter->kind_mask & XSCORE_POLL_SWEEP_KINDS) != 0U) ||
             (waiter->timed && now >= waiter->deadline_ticks)) {
             if (!xscore_thread_wake(waiter->thread_id) &&
                 xscore_thread_state(waiter->thread_id) == XSCORE_THREAD_UNUSED) {
@@ -443,13 +527,15 @@ void xscore_syscall_futex_timer_tick(void) {
         }
     }
     xscore_spin_unlock_irqrestore(&poll_wait_lock, pflags);
+    #undef XSCORE_POLL_SWEEP_KINDS
+    #undef XSCORE_POLL_SWEEP_BITS
 }
 
 static uint64_t check_and_deliver_pending_signals(struct xscore_process *process) {
     if (!process) return 0;
     if (xscore_process_signal_pending_current()) {
         uint32_t sig = xscore_process_pending_signal(process);
-        if (xscore_process_dispatch_user_signal(0)) {
+        if (sig != AKAOS_SIGKILL && xscore_process_dispatch_user_signal(0)) {
             return (uint64_t)sig;
         }
         uint32_t signal = 0;
@@ -847,8 +933,12 @@ uint64_t xscore_syscall_dispatch(uint64_t number, uint64_t argument0,
         return 0;
     }
     if (number == AKAOS_SYSCALL_FUTEX) {
-        return (uint64_t)syscall_futex(process, argument0, argument1,
-                                       argument2);
+        int64_t result = syscall_futex(process, argument0, argument1, argument2);
+        if (result < 0 && process) {
+            uint64_t sig_res = check_and_deliver_pending_signals(process);
+            if (sig_res != 0) return sig_res;
+        }
+        return (uint64_t)result;
     }
 
     if (number == AKAOS_SYSCALL_THREAD_CREATE) {
@@ -871,6 +961,10 @@ uint64_t xscore_syscall_dispatch(uint64_t number, uint64_t argument0,
     if (number == AKAOS_SYSCALL_THREAD_JOIN) {
         uint64_t value = 0;
         int64_t result = xscore_thread_join(argument0, &value);
+        if (result < 0 && process) {
+            uint64_t sig_res = check_and_deliver_pending_signals(process);
+            if (sig_res != 0) return sig_res;
+        }
         if (result != 0) return (uint64_t)result;
         if (argument1 && !xscore_copy_to_user(argument1, &value,
                                                sizeof(value))) {
@@ -943,12 +1037,8 @@ uint64_t xscore_syscall_dispatch(uint64_t number, uint64_t argument0,
                                          argument2);
         (void)xscore_heap_free(buffer);
         if (process) {
-            uint32_t signal = 0;
-            if (xscore_process_take_pending_signal(&signal)) {
-                xscore_process_record_termination_signal(signal);
-                xscore_thread_record_user_exit(UINT64_C(128) + signal);
-                return XSCORE_SYSCALL_EXIT_TO_KERNEL;
-            }
+            uint64_t sig_res = check_and_deliver_pending_signals(process);
+            if (sig_res != 0) return sig_res;
         }
         return (uint64_t)result;
     }
@@ -1031,68 +1121,8 @@ uint64_t xscore_syscall_dispatch(uint64_t number, uint64_t argument0,
             return (uint64_t)-AKAOS_EFAULT;
         }
         path[argument1] = 0;
-        enum xscore_device_kind device =
-            xscore_vfs_device_kind_at(cwd_node, path);
-        if (device != XSCORE_DEVICE_NONE) {
-            int error = authorize_device_open(cwd_node, path, argument2);
-            if (error != 0) return (uint64_t)(int64_t)error;
-        }
-        if (device == XSCORE_DEVICE_TTY1 || device == XSCORE_DEVICE_NULL ||
-            device == XSCORE_DEVICE_ZERO || device == XSCORE_DEVICE_RANDOM) {
-            return (uint64_t)open_character_device(table, device, argument2);
-        }
-        if (device == XSCORE_DEVICE_INPUT_EVENT0) {
-            if (!process || xscore_process_effective_uid(process) != 0) {
-                return (uint64_t)-AKAOS_EACCES;
-            }
-            if ((argument2 & UINT64_C(3)) != AKAOS_O_RDONLY) {
-                return (uint64_t)-AKAOS_EACCES;
-            }
-            return (uint64_t)xscore_fd_open_input(table, (uint32_t)argument2);
-        }
-        if (device == XSCORE_DEVICE_FRAMEBUFFER) {
-            if (!process || xscore_process_effective_uid(process) != 0) {
-                return (uint64_t)-AKAOS_EACCES;
-            }
-            uint64_t access = argument2 & UINT64_C(3);
-            if (access > AKAOS_O_RDWR) return (uint64_t)-AKAOS_EINVAL;
-            return (uint64_t)xscore_fd_open_framebuffer(
-                table, access != AKAOS_O_WRONLY,
-                access != AKAOS_O_RDONLY);
-        }
-        if (device == XSCORE_DEVICE_PTMX) {
-            if ((argument2 & UINT64_C(3)) != AKAOS_O_RDWR) {
-                return (uint64_t)-AKAOS_EINVAL;
-            }
-            return (uint64_t)xscore_fd_open_ptmx(table);
-        }
-        if (device == XSCORE_DEVICE_AUDIO) {
-            uint64_t access = argument2 & UINT64_C(3);
-            if (access > AKAOS_O_RDWR) return (uint64_t)-AKAOS_EINVAL;
-            return (uint64_t)xscore_fd_open_audio(
-                table, access != AKAOS_O_WRONLY,
-                access != AKAOS_O_RDONLY);
-        }
-        if (device == XSCORE_DEVICE_NET) {
-            uint64_t access = argument2 & UINT64_C(3);
-            if (access > AKAOS_O_RDWR) return (uint64_t)-AKAOS_EINVAL;
-            return (uint64_t)xscore_fd_open_net(
-                table, access != AKAOS_O_WRONLY,
-                access != AKAOS_O_RDONLY);
-        }
-        if (device == XSCORE_DEVICE_PTS) {
-            uint32_t pty_number = 0, slave_node = 0;
-            if (!xscore_vfs_device_number_at(cwd_node, path,
-                                              &pty_number, &slave_node)) {
-                return (uint64_t)-AKAOS_ENODEV;
-            }
-            uint64_t access = argument2 & UINT64_C(3);
-            if (access > AKAOS_O_RDWR) return (uint64_t)-AKAOS_EINVAL;
-            return (uint64_t)xscore_fd_open_pts(
-                table, pty_number, slave_node, access != AKAOS_O_WRONLY,
-                access != AKAOS_O_RDONLY);
-        }
-        return (uint64_t)xscore_vfs_open_at(table, cwd_node, path, argument2, 0644);
+        return (uint64_t)open_device_or_vfs_at(table, cwd_node, path,
+                                               argument2, 0644);
     }
     if (number == AKAOS_SYSCALL_OPENAT) {
         if (!table ||
@@ -1135,60 +1165,8 @@ uint64_t xscore_syscall_dispatch(uint64_t number, uint64_t argument0,
                 return (uint64_t)-AKAOS_ENOTDIR;
         }
 
-        enum xscore_device_kind device =
-            xscore_vfs_device_kind_at(open_cwd, path);
-        if (device != XSCORE_DEVICE_NONE) {
-            int error = authorize_device_open(open_cwd, path, args.flags);
-            if (error != 0) return (uint64_t)(int64_t)error;
-        }
-        if (device == XSCORE_DEVICE_TTY1 || device == XSCORE_DEVICE_NULL ||
-            device == XSCORE_DEVICE_ZERO || device == XSCORE_DEVICE_RANDOM) {
-            return (uint64_t)open_character_device(table, device, args.flags);
-        }
-        if (device == XSCORE_DEVICE_INPUT_EVENT0) {
-            if (!process || xscore_process_effective_uid(process) != 0)
-                return (uint64_t)-AKAOS_EACCES;
-            if ((args.flags & UINT32_C(3)) != AKAOS_O_RDONLY)
-                return (uint64_t)-AKAOS_EACCES;
-            return (uint64_t)xscore_fd_open_input(table, args.flags);
-        }
-        if (device == XSCORE_DEVICE_FRAMEBUFFER) {
-            if (!process || xscore_process_effective_uid(process) != 0)
-                return (uint64_t)-AKAOS_EACCES;
-            uint64_t access = args.flags & UINT32_C(3);
-            if (access > AKAOS_O_RDWR) return (uint64_t)-AKAOS_EINVAL;
-            return (uint64_t)xscore_fd_open_framebuffer(
-                table, access != AKAOS_O_WRONLY, access != AKAOS_O_RDONLY);
-        }
-        if (device == XSCORE_DEVICE_PTMX) {
-            if ((args.flags & UINT32_C(3)) != AKAOS_O_RDWR)
-                return (uint64_t)-AKAOS_EINVAL;
-            return (uint64_t)xscore_fd_open_ptmx(table);
-        }
-        if (device == XSCORE_DEVICE_AUDIO || device == XSCORE_DEVICE_NET) {
-            uint64_t access = args.flags & UINT32_C(3);
-            if (access > AKAOS_O_RDWR) return (uint64_t)-AKAOS_EINVAL;
-            if (device == XSCORE_DEVICE_AUDIO)
-                return (uint64_t)xscore_fd_open_audio(
-                    table, access != AKAOS_O_WRONLY,
-                    access != AKAOS_O_RDONLY);
-            return (uint64_t)xscore_fd_open_net(
-                table, access != AKAOS_O_WRONLY,
-                access != AKAOS_O_RDONLY);
-        }
-        if (device == XSCORE_DEVICE_PTS) {
-            uint32_t pty_number = 0U, slave_node = 0U;
-            if (!xscore_vfs_device_number_at(open_cwd, path,
-                                              &pty_number, &slave_node))
-                return (uint64_t)-AKAOS_ENODEV;
-            uint64_t access = args.flags & UINT32_C(3);
-            if (access > AKAOS_O_RDWR) return (uint64_t)-AKAOS_EINVAL;
-            return (uint64_t)xscore_fd_open_pts(
-                table, pty_number, slave_node, access != AKAOS_O_WRONLY,
-                access != AKAOS_O_RDONLY);
-        }
-        return (uint64_t)xscore_vfs_open_at(table, open_cwd, path,
-                                            args.flags, args.mode);
+        return (uint64_t)open_device_or_vfs_at(table, open_cwd, path,
+                                               args.flags, args.mode);
     }
     if (number == AKAOS_SYSCALL_UNLINKAT) {
         if (!table ||
@@ -1619,6 +1597,10 @@ uint64_t xscore_syscall_dispatch(uint64_t number, uint64_t argument0,
         }
         uint64_t status = 0;
         int64_t res = xscore_process_waitpid_options(argument0, &status, (uint32_t)argument2);
+        if (res < 0 && process) {
+            uint64_t sig_res = check_and_deliver_pending_signals(process);
+            if (sig_res != 0) return sig_res;
+        }
         if (res < 0) return (uint64_t)res;
 
         if (argument1 != 0) {
@@ -1741,10 +1723,34 @@ uint64_t xscore_syscall_dispatch(uint64_t number, uint64_t argument0,
             deadline = poll_clock_now() + poll_clock_delta(timeout);
         }
 
+        uint32_t wait_kinds = 0U;
+        uint64_t wait_bits = 0U;
+        for (uint64_t index = 0; index < argument1; ++index) {
+            if (descriptors[index].fd < 0) continue;
+            uint32_t kind = 0U;
+            uint64_t bits = 0U;
+            xscore_fd_poll_target(table, descriptors[index].fd, &kind, &bits);
+            wait_kinds |= kind;
+            wait_bits |= bits;
+        }
+
         uint64_t self_tid = xscore_thread_current_id();
         for (;;) {
-            uint32_t epoch = poll_read_epoch();
-            xscore_tty_poll_keyboard();
+            uint32_t snap_epochs[XSCORE_POLL_EPOCH_SLOTS];
+            if (wait_bits != 0U) {
+                uintptr_t eflags = xscore_spin_lock_irqsave(&poll_wait_lock);
+                uint64_t m = wait_bits;
+                while (m != 0U) {
+                    uint32_t b = (uint32_t)__builtin_ctzll(m);
+                    snap_epochs[b] = poll_bit_epochs[b];
+                    m &= m - UINT64_C(1);
+                }
+                xscore_spin_unlock_irqrestore(&poll_wait_lock, eflags);
+            }
+            if ((wait_kinds & (XSCORE_POLL_KIND_CONSOLE |
+                               XSCORE_POLL_KIND_INPUT)) != 0U) {
+                xscore_tty_poll_keyboard();
+            }
             int ready_count = 0;
             for (uint64_t index = 0; index < argument1; ++index) {
                 if (descriptors[index].fd < 0) {
@@ -1782,14 +1788,28 @@ uint64_t xscore_syscall_dispatch(uint64_t number, uint64_t argument0,
                     }
                 }
                 if (slot < XSCORE_MAX_THREADS) {
-                    if (argument1 != 0 && poll_event_epoch != epoch) {
+                    int changed = 0;
+                    if (wait_bits != 0U) {
+                        uint64_t m = wait_bits;
+                        while (m != 0U) {
+                            uint32_t b = (uint32_t)__builtin_ctzll(m);
+                            if (poll_bit_epochs[b] != snap_epochs[b]) {
+                                changed = 1;
+                                break;
+                            }
+                            m &= m - UINT64_C(1);
+                        }
+                    }
+                    if (changed) {
                         xscore_spin_unlock_irqrestore(&poll_wait_lock, pflags);
                         continue;
                     }
                     poll_waiters[slot].thread_id = self_tid;
                     poll_waiters[slot].deadline_ticks = deadline;
                     poll_waiters[slot].timed = timeout > 0;
-                    poll_waiters[slot].is_fd_waiter = argument1 != 0;
+                    poll_waiters[slot].is_fd_waiter = wait_bits != 0U;
+                    poll_waiters[slot].kind_mask = wait_kinds;
+                    poll_waiters[slot].tag_bits = wait_bits;
                     poll_waiters[slot].used = 1U;
                     xscore_spin_unlock_irqrestore(&poll_wait_lock, pflags);
                     (void)xscore_thread_block();
@@ -2030,8 +2050,7 @@ if (number == AKAOS_SYSCALL_FCHMOD || number == AKAOS_SYSCALL_FCHOWN) {
         return (uint64_t)xscore_process_setsid();
     }
     if (number == AKAOS_SYSCALL_PTSNAME) {
-        if (!table || argument2 < 11 || argument2 > AKAOS_SYSCALL_PATH_MAX ||
-            !xscore_user_range_prepare(argument1, (size_t)argument2, 1)) {
+        if (!table || argument1 == 0) {
             return (uint64_t)-AKAOS_EFAULT;
         }
         uint32_t pty_number = 0;
@@ -2039,7 +2058,11 @@ if (number == AKAOS_SYSCALL_FCHMOD || number == AKAOS_SYSCALL_FCHOWN) {
             pty_number > 9) return (uint64_t)-AKAOS_ENOTTY;
         char path[] = "/dev/pts/0";
         path[9] = (char)('0' + pty_number);
-        if (!xscore_copy_to_user(argument1, path, sizeof(path))) {
+        if (argument2 < sizeof(path)) {
+            return (uint64_t)-AKAOS_ERANGE;
+        }
+        if (!xscore_user_range_prepare(argument1, sizeof(path), 1) ||
+            !xscore_copy_to_user(argument1, path, sizeof(path))) {
             return (uint64_t)-AKAOS_EFAULT;
         }
         return 0;

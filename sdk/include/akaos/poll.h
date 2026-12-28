@@ -10,7 +10,7 @@
 #define AKAOS_POLLHUP  INT16_C(0x0010)
 #define AKAOS_POLLNVAL INT16_C(0x0020)
 
-#define AKAOS_POLL_MAX_FDS 64
+#define AKAOS_POLL_MAX_FDS 128
 
 struct akaos_pollfd {
     int32_t fd;

@@ -1568,7 +1568,7 @@ int xscore_vfs_mkdir_at(uint32_t cwd_node, const char *path, uint32_t mode) {
     node->size = 0;
     current_credentials(&node->uid, &node->gid);
     node->is_dynamic = 1;
-    node->mode = AKAOS_MODE_DIRECTORY | (mode & 0777);
+    node->mode = AKAOS_MODE_DIRECTORY | (mode & 01777);
     node->references = 0;
     node->unlinked = 0;
     if ((uint32_t)slot >= node_count) node_count = (uint32_t)slot + 1;
@@ -1907,6 +1907,7 @@ int64_t xscore_vfs_open_at(struct xscore_fd_table *table, uint32_t cwd_node,
     if ((flags & AKAOS_O_TRUNC) && (flags & 3) == AKAOS_O_RDONLY)
         return -AKAOS_EINVAL;
     int changed = 0;
+    int created_new = 0;
     uint32_t target;
     uintptr_t lock_flags = 0;
     if (vfs_locked) lock_flags = xscore_spin_lock_irqsave(&vfs_lock);
@@ -1979,6 +1980,7 @@ int64_t xscore_vfs_open_at(struct xscore_fd_table *table, uint32_t cwd_node,
             if ((uint32_t)slot >= node_count) node_count = (uint32_t)slot + 1;
             target = (uint32_t)slot;
             changed = 1;
+            created_new = 1;
         } else {
             vfs_lock_release(lock_flags);
             return -AKAOS_ENOENT;
@@ -2049,7 +2051,7 @@ int64_t xscore_vfs_open_at(struct xscore_fd_table *table, uint32_t cwd_node,
     uint32_t requested = 0;
     if ((flags & 3) == AKAOS_O_RDONLY || (flags & 3) == AKAOS_O_RDWR) requested |= 4;
     if ((flags & 3) == AKAOS_O_WRONLY || (flags & 3) == AKAOS_O_RDWR) requested |= 2;
-    if (!node_allows(&nodes[target], requested)) {
+    if (!created_new && !node_allows(&nodes[target], requested)) {
         vfs_lock_release(lock_flags);
         return -AKAOS_EACCES;
     }
@@ -2084,9 +2086,12 @@ int64_t xscore_vfs_open_at(struct xscore_fd_table *table, uint32_t cwd_node,
         }
         if (target == proc_processes_node) {
             if ((flags & 3) != AKAOS_O_RDONLY) return -AKAOS_EACCES;
-            uint8_t generated[2048];
-            size_t size = xscore_process_proc_list((char *)generated, sizeof(generated));
-            return xscore_fd_open_generated(table, generated, size);
+            uint8_t *generated = (uint8_t *)xscore_heap_allocate(4096);
+            if (!generated) return -AKAOS_ENOMEM;
+            size_t size = xscore_process_proc_list((char *)generated, 4096);
+            int64_t fd = xscore_fd_open_generated(table, generated, size);
+            xscore_heap_free(generated);
+            return fd;
         }
         if (target == proc_mounts_node) {
             if ((flags & 3) != AKAOS_O_RDONLY) return -AKAOS_EACCES;

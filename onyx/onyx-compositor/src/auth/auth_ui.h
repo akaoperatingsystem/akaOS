@@ -4,6 +4,7 @@
 
 #ifndef ONYX_AUTH_UI_H
 #define ONYX_AUTH_UI_H
+#include "auth/auth_view.h"
 #include "base/dbus.h"
 #include "base/geometry.h"
 #include "base/signal.h"
@@ -116,6 +117,7 @@ private:
     panelOutput(const std::vector<session::SecureOutput> &outputs) const;
     bool sendKey(uint32_t code, bool pressed, bool repeat);
     void updateCursor();
+    void handlePowerAction(AuthScreen::PowerAction action);
     session::SessionController *m_session;
     const input::XkbTracker *m_xkb;
     AuthBackend *m_injectedBackend;
@@ -123,6 +125,7 @@ private:
     base::Timer m_repeatTimer;
     // logind's Lock for this session.
     base::dbus::Match m_lockRequested;
+    base::dbus::PendingCall m_powerCall;
     input::KeyRepeatSettings m_keyRepeat;
     uint32_t m_repeatCode = 0;
     ui::View *m_repeatFocus = nullptr;

@@ -3,6 +3,7 @@
 #include <xscore/vmm.h>
 #include <xscore/serial.h>
 #include <xscore/input.h>
+#include <xscore/syscall.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -275,6 +276,9 @@ void xscore_virtio_input_poll(void) {
 
         if (refilled) {
             mmio_write32(device->mmio, VIRTIO_MMIO_QUEUE_NOTIFY, 0);
+            xscore_syscall_poll_wake_filtered(
+                XSCORE_POLL_KIND_INPUT | XSCORE_POLL_KIND_CONSOLE,
+                XSCORE_POLL_BIT_INPUT | XSCORE_POLL_BIT_CONSOLE);
         }
     }
 }

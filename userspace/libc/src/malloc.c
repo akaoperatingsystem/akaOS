@@ -415,7 +415,9 @@ void *realloc(void *ptr, size_t size) {
         return NULL;
     }
 
-    size_t copy_size = header->size < size ? header->size : size;
+    size_t user_offset = (size_t)((uintptr_t)ptr - (uintptr_t)header - BLOCK_HEADER_SIZE);
+    size_t usable_size = header->size > user_offset ? header->size - user_offset : 0U;
+    size_t copy_size = usable_size < size ? usable_size : size;
     memcpy(new_ptr, ptr, copy_size);
     free_locked(ptr);
     heap_lock_release();

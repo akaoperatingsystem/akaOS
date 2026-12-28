@@ -61,8 +61,10 @@ protected:
             fade.ignoresOpaqueBackdrop = true;
             const base::RectF blurred =
                     transform.mapRect(field.translated(base::PointF(geometry.origin())));
-            renderer.drawBackgroundBlur(blurred.toEnclosingRect(),
-                                        base::roundToInt(blurred.height() / 2), geometry, fade);
+            const base::Rect blurredRect = blurred.toEnclosingRect();
+            if (renderer.drawsInto(blurredRect))
+                renderer.drawBackgroundBlur(blurredRect, base::roundToInt(blurred.height() / 2),
+                                            geometry, fade);
         }
         // Mapped at rest, so its device-density texels land on device pixels.
         if (sample.panelScale == 1) {
@@ -223,6 +225,7 @@ void AuthUi::scheduleRefresh()
 
 void AuthUi::clear()
 {
+    m_powerCall = {};
     m_repeatTimer.stop();
     m_repeatFocus = nullptr;
     m_started = false;
@@ -309,6 +312,9 @@ void AuthUi::refresh()
         m_window = std::make_unique<ui::EmbeddedWindow>();
         auto screen = std::make_unique<AuthScreen>(m_window.get(), m_controller.get());
         m_screen = screen.get();
+        m_screen->onPowerActionRequested = [this](AuthScreen::PowerAction action) {
+            handlePowerAction(action);
+        };
         m_window->setContentView(std::move(screen));
         m_screen->focusPassword();
         m_panel = std::make_unique<toolkit::PanelTexture>(m_window.get());
@@ -354,6 +360,7 @@ void AuthUi::refresh()
     if (size.isEmpty())
         return;
     // Drawn at the output's density, so the image is not stretched and blurred.
+    bool sizedChanged = false;
     if (!(m_window->size() == ui::SizeF {double(size.width()), double(size.height())})
         || m_scale != scale || !m_sized) {
         m_scale = scale;
@@ -361,12 +368,32 @@ void AuthUi::refresh()
         m_window->setSize({double(size.width()), double(size.height())});
         m_sized = true;
         m_dirty = true;
+        sizedChanged = true;
     }
     if (m_dirty) {
-        if (m_session->isBlocked())
-            m_node->notifyChanged();
-        else
+        if (m_session->isBlocked()) {
+            if (!sizedChanged && !m_panel->lastFrameOnGpu() && !m_panel->image().isNull()) {
+                m_dirty = false;
+                if (m_panel->renderImage()) {
+                    ++m_imageGeneration;
+                    const double inv = 1.0 / std::max(0.1, m_scale);
+                    base::Region logical;
+                    for (const base::Rect &r : m_panel->pendingUpload()) {
+                        logical |= base::RectF(r.x() * inv, r.y() * inv, r.width() * inv, r.height() * inv)
+                                           .toEnclosingRect();
+                    }
+                    const base::RectF field = fieldBounds();
+                    if (!field.isEmpty() && logical.intersects(field.toEnclosingRect()))
+                        logical |= field.toEnclosingRect();
+                    if (!logical.isEmpty())
+                        m_node->notifyDamage(logical);
+                }
+            } else {
+                m_node->notifyChanged();
+            }
+        } else {
             renderImage();
+        }
     }
     if (m_session->isBlocked())
         updateCursor();
@@ -534,6 +561,13 @@ bool AuthUi::onKey(input::Timestamp, uint32_t code, bool pressed)
 {
     if (!pressed && code == m_repeatCode)
         m_repeatTimer.stop();
+    if (m_screen && m_screen->isSleeping()) {
+        if (pressed) {
+            m_screen->setSleeping(false);
+            m_controller->userActive();
+        }
+        return true;
+    }
     if (!sendKey(code, pressed, false))
         return true;
     if (pressed) {
@@ -607,6 +641,13 @@ bool AuthUi::onPointerButton(input::Timestamp, const base::PointF &position, uin
 {
     if (m_resetPending || !m_window || !m_node->isEffectivelyVisible())
         return true;
+    if (m_screen && m_screen->isSleeping()) {
+        if (pressed) {
+            m_screen->setSleeping(false);
+            m_controller->userActive();
+        }
+        return true;
+    }
     if (pressed)
         m_controller->userActive();
     if (button != BTN_LEFT)
@@ -616,5 +657,46 @@ bool AuthUi::onPointerButton(input::Timestamp, const base::PointF &position, uin
     m_window->pointerMove({local.x(), local.y()});
     m_window->pointerButton(ui::MouseButton::Left, pressed, m_xkb ? toolkitModifiers(m_xkb) : 0);
     return true;
+}
+
+void AuthUi::handlePowerAction(AuthScreen::PowerAction action)
+{
+    if (!m_screen || m_controller->busy() || m_controller->succeeded())
+        return;
+
+    const char *greetdAction = nullptr;
+    const char *logindMethod = nullptr;
+    switch (action) {
+    case AuthScreen::PowerAction::Sleep:
+        m_screen->setSleeping(true);
+        greetdAction = "suspend";
+        logindMethod = "Suspend";
+        break;
+    case AuthScreen::PowerAction::Restart:
+        greetdAction = "reboot";
+        logindMethod = "Reboot";
+        break;
+    case AuthScreen::PowerAction::Shutdown:
+        greetdAction = "poweroff";
+        logindMethod = "PowerOff";
+        break;
+    }
+
+    if (auto *greetd = dynamic_cast<GreetdBackend *>(m_backend.get())) {
+        if (greetdAction && greetd->requestPowerAction(greetdAction))
+            return;
+    }
+
+    if (base::dbus::Connection *bus = base::dbus::Connection::system(core::mainLoop())) {
+        const base::dbus::Proxy manager(bus, "org.freedesktop.login1",
+                                        "/org/freedesktop/login1",
+                                        "org.freedesktop.login1.Manager");
+        m_powerCall = manager.callAsync(
+                logindMethod,
+                [this](const base::dbus::Reply &) {
+                    base::dbus::PendingCall done = std::move(m_powerCall);
+                },
+                false);
+    }
 }
 } // namespace onyx::auth

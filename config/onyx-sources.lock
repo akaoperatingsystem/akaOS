@@ -1,5 +1,5 @@
 # Pinned public Onyx Desktop source repository (akaOS upstream fork)
-onyx b4deccf0b7d810307ccf2b392ace95f8cfec5a91 https://github.com/akaoperatingsystem/onyx.git
+onyx a190ef1dfa7acb4ea69442e1754a7e54e9ebe7c1 https://github.com/akaoperatingsystem/onyx.git
 component onyx-toolkit
 component onyx-framework
 component onyx-core

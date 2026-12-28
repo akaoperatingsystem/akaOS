@@ -28,6 +28,7 @@ public:
     void accept() override { }
 
     void setSession(const LoginSession &session) override { m_session = session; }
+    bool requestPowerAction(const std::string &action);
 
 private:
     enum class Phase {
@@ -58,6 +59,7 @@ private:
     Phase m_phase = Phase::Idle;
     bool m_sessionOpen = false;
     bool m_retry = false;
+    bool m_powerActionPending = false;
 };
 } // namespace onyx::auth
 #endif

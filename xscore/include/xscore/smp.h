@@ -80,6 +80,29 @@ static inline void xscore_spin_unlock_irqrestore(xscore_spinlock_t *lock, uintpt
     xscore_irq_restore(flags);
 }
 
+/* Acquire a non-ISR spinlock while keeping hardware interrupts (including
+ * TLB shootdown IPIs) deliverable while contended. */
+static inline uintptr_t xscore_spin_lock_irqsave_allow_ipi(xscore_spinlock_t *lock) {
+    uintptr_t flags = xscore_irq_save();
+    for (;;) {
+        uint32_t expected = 0;
+        if (__atomic_compare_exchange_n(&lock->locked, &expected, 1, 0,
+                                        __ATOMIC_ACQUIRE,
+                                        __ATOMIC_RELAXED)) {
+            return flags;
+        }
+#if defined(__x86_64__) || defined(__i386__)
+        __asm__ volatile("sti" ::: "memory");
+        while (__atomic_load_n(&lock->locked, __ATOMIC_ACQUIRE)) {
+            xscore_cpu_relax();
+        }
+        __asm__ volatile("cli" ::: "memory");
+#else
+        xscore_cpu_relax();
+#endif
+    }
+}
+
 struct xscore_cpu_core {
     uint32_t cpu_index;          /* 0 = BSP, 1 = AP 1, etc. */
     uint32_t apic_id;            /* Local APIC ID */

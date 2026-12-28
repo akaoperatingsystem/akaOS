@@ -120,6 +120,14 @@ void xscore_ps2_flush_output(void) {}
 
 #endif
 
+uintptr_t xscore_ps2_lock(void) {
+    return xscore_spin_lock_irqsave(&tty_poll_lock);
+}
+
+void xscore_ps2_unlock(uintptr_t flags) {
+    xscore_spin_unlock_irqrestore(&tty_poll_lock, flags);
+}
+
 void xscore_tty_initialize(void) {
     xscore_input_initialize();
     tty_line_len = 0;
@@ -214,21 +222,18 @@ static size_t tty_visual_len(const char *buf, size_t len) {
 
 static void tty_refresh_line(const char *old_buf, size_t old_len,
                              const char *new_buf, size_t new_len) {
-    struct xscore_fd_table ktable;
-    xscore_fd_table_initialize(&ktable);
-
     size_t old_vis = tty_visual_len(old_buf, old_len);
     size_t new_vis = tty_visual_len(new_buf, new_len);
 
     /* Move cursor to start of line, erasing old characters */
     for (size_t i = 0; i < old_vis; ++i) {
         char b = '\b';
-        xscore_fd_write(&ktable, 1, &b, 1);
+        xscore_console_write_direct(&b, 1);
     }
 
     /* Print new line */
     if (new_len > 0) {
-        xscore_fd_write(&ktable, 1, new_buf, new_len);
+        xscore_console_write_direct(new_buf, new_len);
     }
 
     /* If old line was longer, clear leftover characters on serial/console */
@@ -236,15 +241,13 @@ static void tty_refresh_line(const char *old_buf, size_t old_len,
         size_t diff = old_vis - new_vis;
         for (size_t i = 0; i < diff; ++i) {
             char sp = ' ';
-            xscore_fd_write(&ktable, 1, &sp, 1);
+            xscore_console_write_direct(&sp, 1);
         }
         for (size_t i = 0; i < diff; ++i) {
             char b = '\b';
-            xscore_fd_write(&ktable, 1, &b, 1);
+            xscore_console_write_direct(&b, 1);
         }
     }
-
-    xscore_fd_table_close_all(&ktable);
 }
 
 static void tty_handle_up_arrow(void) {
@@ -374,11 +377,8 @@ static void tty_handle_tab(void) {
 
     if (res == 0 || match_count == 0) {
         /* No match: leave line untouched, ring bell */
-        struct xscore_fd_table ktable;
-        xscore_fd_table_initialize(&ktable);
         char bell = '\a';
-        xscore_fd_write(&ktable, 1, &bell, 1);
-        xscore_fd_table_close_all(&ktable);
+        xscore_console_write_direct(&bell, 1);
         return;
     }
 
@@ -392,10 +392,7 @@ static void tty_handle_tab(void) {
             for (size_t i = 0; i < compl_len; ++i) {
                 tty_line_buf[tty_line_len++] = completion[i];
             }
-            struct xscore_fd_table ktable;
-            xscore_fd_table_initialize(&ktable);
-            xscore_fd_write(&ktable, 1, completion, compl_len);
-            xscore_fd_table_close_all(&ktable);
+            xscore_console_write_direct(completion, compl_len);
         }
         return;
     }
@@ -411,10 +408,7 @@ static void tty_handle_tab(void) {
             for (size_t i = 0; i < compl_len; ++i) {
                 tty_line_buf[tty_line_len++] = completion[i];
             }
-            struct xscore_fd_table ktable;
-            xscore_fd_table_initialize(&ktable);
-            xscore_fd_write(&ktable, 1, completion, compl_len);
-            xscore_fd_table_close_all(&ktable);
+            xscore_console_write_direct(completion, compl_len);
         }
         return;
     }
@@ -422,36 +416,29 @@ static void tty_handle_tab(void) {
     /* Common prefix already matched. On double-tab, display choices like Linux */
     if (tty_tab_count >= 2) {
         tty_tab_count = 0;
-        struct xscore_fd_table ktable;
-        xscore_fd_table_initialize(&ktable);
-
         char nl = '\n';
-        xscore_fd_write(&ktable, 1, &nl, 1);
+        xscore_console_write_direct(&nl, 1);
         for (size_t i = 0; i < match_count; ++i) {
             size_t mlen = 0;
             while (matches[i][mlen]) mlen++;
-            xscore_fd_write(&ktable, 1, matches[i], mlen);
+            xscore_console_write_direct(matches[i], mlen);
             char sp2[] = "  ";
-            xscore_fd_write(&ktable, 1, sp2, 2);
+            xscore_console_write_direct(sp2, 2);
         }
-        xscore_fd_write(&ktable, 1, &nl, 1);
+        xscore_console_write_direct(&nl, 1);
 
         /* Redisplay prompt */
         if (tty_prompt_len > 0) {
-            xscore_fd_write(&ktable, 1, tty_prompt, tty_prompt_len);
+            xscore_console_write_direct(tty_prompt, tty_prompt_len);
         }
         /* Redisplay current line buffer */
         if (tty_line_len > 0) {
-            xscore_fd_write(&ktable, 1, tty_line_buf, tty_line_len);
+            xscore_console_write_direct(tty_line_buf, tty_line_len);
         }
-        xscore_fd_table_close_all(&ktable);
     } else {
         /* First tab on ambiguous match: ring bell without adding spaces */
-        struct xscore_fd_table ktable;
-        xscore_fd_table_initialize(&ktable);
         char bell = '\a';
-        xscore_fd_write(&ktable, 1, &bell, 1);
-        xscore_fd_table_close_all(&ktable);
+        xscore_console_write_direct(&bell, 1);
     }
 }
 
@@ -527,12 +514,8 @@ static void tty_process_char(char c) {
             tty_line_len = 1;
         }
 
-        struct xscore_fd_table ktable;
-        xscore_fd_table_initialize(&ktable);
         const char interrupt_text[] = "^C\n";
-        (void)xscore_fd_write(&ktable, 1, interrupt_text,
-                              sizeof(interrupt_text) - 1);
-        xscore_fd_table_close_all(&ktable);
+        xscore_console_write_direct(interrupt_text, sizeof(interrupt_text) - 1);
         return;
     }
     if (c == 26 && (tty_termios.c_lflag & AKAOS_ISIG)) {
@@ -547,12 +530,8 @@ static void tty_process_char(char c) {
             tty_line_len = 1;
         }
 
-        struct xscore_fd_table ktable;
-        xscore_fd_table_initialize(&ktable);
         const char stop_text[] = "^Z\n";
-        (void)xscore_fd_write(&ktable, 1, stop_text,
-                              sizeof(stop_text) - 1);
-        xscore_fd_table_close_all(&ktable);
+        xscore_console_write_direct(stop_text, sizeof(stop_text) - 1);
         return;
     }
     if (c == 4 && (tty_termios.c_lflag & AKAOS_ICANON)) {
@@ -571,10 +550,7 @@ static void tty_process_char(char c) {
                  tty_termios.c_cc[AKAOS_VMIN] : 1);
             tty_read_pos = 0;
             if (tty_echo_enabled) {
-                struct xscore_fd_table ktable;
-                xscore_fd_table_initialize(&ktable);
-                xscore_fd_write(&ktable, 1, &c, 1);
-                xscore_fd_table_close_all(&ktable);
+                xscore_console_write_direct(&c, 1);
             }
         }
         return;
@@ -584,20 +560,17 @@ static void tty_process_char(char c) {
         if (tty_line_len > 0) {
             char removed = tty_line_buf[--tty_line_len];
             if (tty_echo_enabled) {
-                struct xscore_fd_table ktable;
-                xscore_fd_table_initialize(&ktable);
                 if (removed == '\t') {
                     size_t col = tty_visual_len(tty_line_buf, tty_line_len);
                     size_t spaces = 4 - (col % 4);
                     for (size_t s = 0; s < spaces; ++s) {
                         char b = '\b';
-                        xscore_fd_write(&ktable, 1, &b, 1);
+                        xscore_console_write_direct(&b, 1);
                     }
                 } else {
                     char b = '\b';
-                    xscore_fd_write(&ktable, 1, &b, 1);
+                    xscore_console_write_direct(&b, 1);
                 }
-                xscore_fd_table_close_all(&ktable);
             }
         }
         return;
@@ -634,21 +607,15 @@ static void tty_process_char(char c) {
         tty_line_ready = 1;
         tty_read_pos = 0;
         /* Echo newline to console */
-        struct xscore_fd_table ktable;
-        xscore_fd_table_initialize(&ktable);
         char nl = '\n';
-        xscore_fd_write(&ktable, 1, &nl, 1);
-        xscore_fd_table_close_all(&ktable);
+        xscore_console_write_direct(&nl, 1);
         return;
     }
 
     if (tty_line_len < TTY_BUF_SIZE - 2) {
         tty_line_buf[tty_line_len++] = c;
         if (tty_echo_enabled) {
-            struct xscore_fd_table ktable;
-            xscore_fd_table_initialize(&ktable);
-            xscore_fd_write(&ktable, 1, &c, 1);
-            xscore_fd_table_close_all(&ktable);
+            xscore_console_write_direct(&c, 1);
         }
     }
 }
@@ -680,19 +647,59 @@ void xscore_tty_input_char(char c) {
     tty_deliver_char(c);
 }
 
+static uint16_t ps2_extended_to_evdev(uint8_t base_scancode) {
+    switch (base_scancode) {
+    case 0x1C: return 96;  /* KEY_KPENTER */
+    case 0x1D: return 97;  /* KEY_RIGHTCTRL */
+    case 0x35: return 98;  /* KEY_KPSLASH */
+    case 0x37: return 99;  /* KEY_SYSRQ */
+    case 0x38: return 100; /* KEY_RIGHTALT */
+    case 0x47: return 102; /* KEY_HOME */
+    case 0x48: return 103; /* KEY_UP */
+    case 0x49: return 104; /* KEY_PAGEUP */
+    case 0x4B: return 105; /* KEY_LEFT */
+    case 0x4D: return 106; /* KEY_RIGHT */
+    case 0x4F: return 107; /* KEY_END */
+    case 0x50: return 108; /* KEY_DOWN */
+    case 0x51: return 109; /* KEY_PAGEDOWN */
+    case 0x52: return 110; /* KEY_INSERT */
+    case 0x53: return 111; /* KEY_DELETE */
+    case 0x5B: return 125; /* KEY_LEFTMETA */
+    case 0x5C: return 126; /* KEY_RIGHTMETA */
+    case 0x5D: return 127; /* KEY_COMPOSE */
+    default:   return (uint16_t)base_scancode;
+    }
+}
+
 void xscore_tty_input_scancode(uint8_t scan_code) {
     if (scan_code == 0xe0) {
         tty_extended = 1;
         return;
     }
 
-    xscore_input_publish(AKAOS_EV_KEY, (uint16_t)(scan_code & 0x7f),
-                         (scan_code & 0x80) ? 0 : 1);
+    int extended = tty_extended;
+    tty_extended = 0;
+    uint8_t base_code = (uint8_t)(scan_code & 0x7f);
+    int pressed = (scan_code & 0x80) == 0;
+    uint16_t ev_code = extended ? ps2_extended_to_evdev(base_code)
+                                : (uint16_t)base_code;
+    xscore_input_publish(AKAOS_EV_KEY, ev_code, pressed ? 1 : 0);
 
-    if (tty_extended) {
-        tty_extended = 0;
-        if (xscore_input_is_grabbed()) return;
-        if (scan_code == 0x48) { /* Up Arrow (PS/2) */
+    if (extended) {
+        if (base_code == 0x38) {
+            tty_altgr = pressed;
+            return;
+        }
+        if (base_code == 0x1d) {
+            tty_ctrl = pressed;
+            return;
+        }
+        if (!pressed || xscore_input_is_grabbed()) return;
+        if (base_code == 0x1c) {
+            xscore_tty_input_char('\n');
+            return;
+        }
+        if (base_code == 0x48) { /* Up Arrow (PS/2) */
             if (tty_line_ready || tty_draining_pending) {
                 tty_pending_push('\033');
                 tty_pending_push('[');
@@ -701,7 +708,7 @@ void xscore_tty_input_scancode(uint8_t scan_code) {
                 tty_handle_up_arrow();
             }
             return;
-        } else if (scan_code == 0x50) { /* Down Arrow (PS/2) */
+        } else if (base_code == 0x50) { /* Down Arrow (PS/2) */
             if (tty_line_ready || tty_draining_pending) {
                 tty_pending_push('\033');
                 tty_pending_push('[');
@@ -759,12 +766,7 @@ void xscore_tty_input_scancode(uint8_t scan_code) {
         xscore_keyboard_set_leds(tty_capslock ? KEYBOARD_LED_CAPS_LOCK : 0);
         return;
     }
-    if (scan_code == 0x38) {
-        if (tty_extended) tty_altgr = 1;
-        return;
-    }
-    if (scan_code == 0xb8) {
-        tty_altgr = 0;
+    if (scan_code == 0x38 || scan_code == 0xb8) {
         return;
     }
     if (scan_code & 0x80) return;
@@ -796,12 +798,8 @@ void xscore_tty_input_scancode(uint8_t scan_code) {
         }
 
         /* Match a conventional TTY's visible interrupt indication. */
-        struct xscore_fd_table ktable;
-        xscore_fd_table_initialize(&ktable);
         const char interrupt_text[] = "^C\n";
-        (void)xscore_fd_write(&ktable, 1, interrupt_text,
-                              sizeof(interrupt_text) - 1);
-        xscore_fd_table_close_all(&ktable);
+        xscore_console_write_direct(interrupt_text, sizeof(interrupt_text) - 1);
         return;
     }
 
@@ -818,12 +816,8 @@ void xscore_tty_input_scancode(uint8_t scan_code) {
             tty_line_len = 1;
         }
 
-        struct xscore_fd_table ktable;
-        xscore_fd_table_initialize(&ktable);
         const char stop_text[] = "^Z\n";
-        (void)xscore_fd_write(&ktable, 1, stop_text,
-                              sizeof(stop_text) - 1);
-        xscore_fd_table_close_all(&ktable);
+        xscore_console_write_direct(stop_text, sizeof(stop_text) - 1);
         return;
     }
 
@@ -877,24 +871,29 @@ failed:
 
 void xscore_tty_poll_keyboard(void) {
     if (!tty_initialized) return;
-    int got_event = 0;
+    uint32_t wake_kinds = 0U;
+    uint64_t wake_bits = 0U;
     uintptr_t saved = xscore_spin_lock_irqsave(&tty_poll_lock);
 #if defined(__x86_64__) || defined(__i386__)
     for (;;) {
         uint8_t status = port_in8(0x64);
         if (!(status & 1)) break;
         uint8_t sc = port_in8(0x60);
-        got_event = 1;
         if (status & 0x20) {
+            wake_kinds |= XSCORE_POLL_KIND_INPUT;
+            wake_bits |= XSCORE_POLL_BIT_INPUT;
             ps2_mouse_input_byte(sc);
         } else {
+            wake_kinds |= XSCORE_POLL_KIND_CONSOLE | XSCORE_POLL_KIND_INPUT;
+            wake_bits |= XSCORE_POLL_BIT_CONSOLE | XSCORE_POLL_BIT_INPUT;
             xscore_tty_input_scancode(sc);
         }
     }
     while (port_in8(0x3F8 + 5) & 1) {
         uint8_t ch = port_in8(0x3F8);
         if (ch == '\r') ch = '\n';
-        got_event = 1;
+        wake_kinds |= XSCORE_POLL_KIND_CONSOLE | XSCORE_POLL_KIND_INPUT;
+        wake_bits |= XSCORE_POLL_BIT_CONSOLE | XSCORE_POLL_BIT_INPUT;
         tty_input_serial_char((char)ch);
     }
 #elif defined(__aarch64__)
@@ -903,6 +902,8 @@ void xscore_tty_poll_keyboard(void) {
     while (!(*(volatile uint32_t*)0x09000018 & (1 << 4))) {
         uint8_t ch = (uint8_t)(*(volatile uint32_t*)0x09000000 & 0xFF);
         if (ch == '\r') ch = '\n';
+        wake_kinds |= XSCORE_POLL_KIND_CONSOLE | XSCORE_POLL_KIND_INPUT;
+        wake_bits |= XSCORE_POLL_BIT_CONSOLE | XSCORE_POLL_BIT_INPUT;
         tty_input_serial_char((char)ch);
     }
 #elif defined(__arm__)
@@ -911,6 +912,8 @@ void xscore_tty_poll_keyboard(void) {
     while (!(*(volatile uint32_t*)0x09000018 & (1 << 4))) {
         uint8_t ch = (uint8_t)(*(volatile uint32_t*)0x09000000 & 0xFF);
         if (ch == '\r') ch = '\n';
+        wake_kinds |= XSCORE_POLL_KIND_CONSOLE | XSCORE_POLL_KIND_INPUT;
+        wake_bits |= XSCORE_POLL_BIT_CONSOLE | XSCORE_POLL_BIT_INPUT;
         tty_input_serial_char((char)ch);
     }
 #elif defined(__riscv)
@@ -919,12 +922,14 @@ void xscore_tty_poll_keyboard(void) {
     while (*(volatile uint8_t*)0x10000005 & 1) {
         uint8_t ch = *(volatile uint8_t*)0x10000000;
         if (ch == '\r') ch = '\n';
+        wake_kinds |= XSCORE_POLL_KIND_CONSOLE | XSCORE_POLL_KIND_INPUT;
+        wake_bits |= XSCORE_POLL_BIT_CONSOLE | XSCORE_POLL_BIT_INPUT;
         tty_input_serial_char((char)ch);
     }
 #endif
     xscore_spin_unlock_irqrestore(&tty_poll_lock, saved);
-    if (got_event) {
-        xscore_syscall_poll_wake_waiters();
+    if (wake_kinds != 0U) {
+        xscore_syscall_poll_wake_filtered(wake_kinds, wake_bits);
     }
 }
 

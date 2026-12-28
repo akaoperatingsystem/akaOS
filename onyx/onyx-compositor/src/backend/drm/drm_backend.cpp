@@ -114,17 +114,25 @@ struct DrmBackend::AkaosFbState {
             if (flags & DRM_MODE_ATOMIC_TEST_ONLY)
                 return true;
             if (state->pendingValid && state->fbFd >= 0 && !state->fbBuffer.empty()) {
-                if (::lseek(state->fbFd, 0, SEEK_SET) >= 0) {
-                    size_t written = 0;
-                    const size_t total = state->fbBuffer.size();
-                    while (written < total) {
-                        const size_t chunk = std::min<size_t>(total - written, AKAOS_SYSCALL_MAX_IO);
-                        const ssize_t n = ::write(state->fbFd, state->fbBuffer.data() + written, chunk);
-                        if (n <= 0)
-                            break;
-                        written += size_t(n);
+                const size_t rowBytes = size_t(state->info.stride_pixels) * 4U;
+                const uint32_t y0 = std::min(state->dirtyY0, state->info.height);
+                const uint32_t y1 = std::min(state->dirtyY1, state->info.height);
+                if (y1 > y0) {
+                    const size_t start = size_t(y0) * rowBytes;
+                    const size_t total = size_t(y1 - y0) * rowBytes;
+                    if (::lseek(state->fbFd, off_t(start), SEEK_SET) >= 0) {
+                        size_t written = 0;
+                        while (written < total) {
+                            const size_t chunk = std::min<size_t>(total - written, AKAOS_SYSCALL_MAX_IO);
+                            const ssize_t n = ::write(state->fbFd, state->fbBuffer.data() + start + written, chunk);
+                            if (n <= 0)
+                                break;
+                            written += size_t(n);
+                        }
                     }
                 }
+                state->dirtyY0 = state->info.height;
+                state->dirtyY1 = 0;
                 state->pendingValid = false;
             }
             if (userData) {
@@ -157,6 +165,11 @@ struct DrmBackend::AkaosFbState {
     std::vector<uint8_t> rgbaBuffer;
     std::vector<uint8_t> fbBuffer;
     bool pendingValid = false;
+    bool hasFullFrame = false;
+    uint32_t dirtyY0 = 0;
+    uint32_t dirtyY1 = 0;
+    uint32_t lastCopyW = 0;
+    uint32_t lastCopyH = 0;
     uint32_t sequence = 0;
     base::Timer flipTimer;
     std::vector<DrmOutput::FlipEvent> pendingFlips;
@@ -253,6 +266,8 @@ bool DrmBackend::openAkaosFramebuffer()
     state->device = std::make_unique<AkaosFbState::Device>(state.get());
     state->rgbaBuffer.resize(size_t(info.width) * info.height * 4U);
     state->fbBuffer.resize(size_t(info.stride_pixels) * info.height * 4U);
+    state->dirtyY0 = info.height;
+    state->dirtyY1 = 0;
     state->flipTimer.setSingleShot(true);
     state->flipTimer.setInterval(std::chrono::milliseconds(16));
     AkaosFbState *rawState = state.get();
@@ -298,15 +313,39 @@ std::unique_ptr<DrmOutput::CompositedBuffer> DrmBackend::acquireAkaosFrame(DrmOu
             return nullptr;
         const uint32_t copyW = std::min<uint32_t>(width, uint32_t(cpu->width()));
         const uint32_t copyH = std::min<uint32_t>(height, uint32_t(cpu->height()));
-        for (uint32_t y = 0; y < copyH; ++y) {
+        if (!m_akaos->hasFullFrame || m_akaos->lastCopyW != copyW || m_akaos->lastCopyH != copyH) {
+            m_akaos->hasFullFrame = false;
+            m_akaos->lastCopyW = copyW;
+            m_akaos->lastCopyH = copyH;
+        }
+        uint32_t x0 = 0;
+        uint32_t y0 = 0;
+        uint32_t x1 = copyW;
+        uint32_t y1 = copyH;
+        if (m_akaos->hasFullFrame) {
+            if (const std::optional<base::Rect> damage = m_renderer->lastSoftwareDamage()) {
+                const base::Rect clipped = damage->intersected(base::Rect(0, 0, int(copyW), int(copyH)));
+                if (clipped.isEmpty()) {
+                    auto buffer = std::make_unique<DrmOutput::CompositedBuffer>();
+                    buffer->primary = {1, 1, DRM_FORMAT_XRGB8888, 0,
+                                       base::Rect(size), base::Rect(size)};
+                    return buffer;
+                }
+                x0 = uint32_t(clipped.x());
+                y0 = uint32_t(clipped.y());
+                x1 = uint32_t(clipped.right());
+                y1 = uint32_t(clipped.bottom());
+            }
+        }
+        for (uint32_t y = y0; y < y1; ++y) {
             const uint8_t *srcRow = cpu->constScanLine(int(y));
             uint32_t *dstRow = dstWords + size_t(y) * stride;
             if (!rgbx) {
                 const auto *srcWords = reinterpret_cast<const uint32_t *>(srcRow);
-                for (uint32_t x = 0; x < copyW; ++x)
+                for (uint32_t x = x0; x < x1; ++x)
                     dstRow[x] = srcWords[x] | 0xff000000U;
             } else {
-                for (uint32_t x = 0; x < copyW; ++x) {
+                for (uint32_t x = x0; x < x1; ++x) {
                     const uint8_t b = srcRow[x * 4U + 0U];
                     const uint8_t g = srcRow[x * 4U + 1U];
                     const uint8_t r = srcRow[x * 4U + 2U];
@@ -314,6 +353,9 @@ std::unique_ptr<DrmOutput::CompositedBuffer> DrmBackend::acquireAkaosFrame(DrmOu
                 }
             }
         }
+        m_akaos->hasFullFrame = true;
+        m_akaos->dirtyY0 = std::min(m_akaos->dirtyY0, y0);
+        m_akaos->dirtyY1 = std::max(m_akaos->dirtyY1, y1);
     } else {
         glFinish();
         glReadPixels(0, 0, GLsizei(width), GLsizei(height), GL_RGBA, GL_UNSIGNED_BYTE,
@@ -331,6 +373,9 @@ std::unique_ptr<DrmOutput::CompositedBuffer> DrmBackend::acquireAkaosFrame(DrmOu
                         : (0xff000000U | (uint32_t(r) << 16U) | (uint32_t(g) << 8U) | uint32_t(b));
             }
         }
+        m_akaos->hasFullFrame = false;
+        m_akaos->dirtyY0 = 0;
+        m_akaos->dirtyY1 = height;
     }
     m_akaos->pendingValid = true;
 

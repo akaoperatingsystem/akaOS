@@ -179,7 +179,7 @@ static int file_pool_locked;
 /* Returns irqsave flags for file_pool_release (0 when locking disabled). */
 static uintptr_t file_pool_acquire(void) {
     if (!file_pool_locked) return 0;
-    return xscore_spin_lock_irqsave(&file_pool_lock);
+    return xscore_spin_lock_irqsave_allow_ipi(&file_pool_lock);
 }
 
 static void file_pool_release(uintptr_t flags) {
@@ -222,7 +222,10 @@ static void file_release(struct xscore_file *file) {
                     pipe->write_pos = 0;
                 }
                 xscore_spin_unlock_irqrestore(&pipe->lock, pflags);
-                xscore_syscall_poll_wake_waiters();
+                xscore_syscall_poll_wake_filtered(
+                    XSCORE_POLL_KIND_PIPE,
+                    xscore_poll_object_bit(XSCORE_POLL_KIND_PIPE,
+                                           (uint64_t)(uintptr_t)pipe));
             }
         }
         if (file->flags & FILE_SHM) {
@@ -251,6 +254,10 @@ static void file_release(struct xscore_file *file) {
                     xscore_vfs_node_release(slave_node);
                     pty->in_use = 0;
                 }
+                xscore_syscall_poll_wake_filtered(
+                    XSCORE_POLL_KIND_PTY,
+                    xscore_poll_object_bit(XSCORE_POLL_KIND_PTY,
+                                           (uint64_t)(uintptr_t)pty));
             }
         }
         if ((file->flags & (FILE_FRAMEBUFFER | FILE_WRITABLE)) ==
@@ -284,7 +291,7 @@ static void file_release(struct xscore_file *file) {
 
 static uintptr_t fd_table_acquire(struct xscore_fd_table *table) {
     if (!table) return 0;
-    return xscore_spin_lock_irqsave(&table->lock);
+    return xscore_spin_lock_irqsave_allow_ipi(&table->lock);
 }
 
 static void fd_table_release(struct xscore_fd_table *table, uintptr_t flags) {
@@ -453,6 +460,13 @@ int64_t xscore_fd_open_generated(struct xscore_fd_table *table,
     if (!table || !data || size > GENERATED_FILE_MAX_SIZE) {
         return -AKAOS_EINVAL;
     }
+    uint8_t *generated = xscore_heap_allocate((size_t)(size ? size : 1));
+    if (!generated) {
+        return -AKAOS_ENOMEM;
+    }
+    for (uint64_t index = 0; index < size; ++index) {
+        generated[index] = data[index];
+    }
     uintptr_t pool_flags = file_pool_acquire();
     struct xscore_file *file = 0;
     for (uint32_t index = 0; index < XSCORE_FILE_POOL_SIZE; ++index) {
@@ -463,33 +477,29 @@ int64_t xscore_fd_open_generated(struct xscore_fd_table *table,
     }
     if (!file) {
         file_pool_release(pool_flags);
+        (void)xscore_heap_free(generated);
         return -AKAOS_ENFILE;
     }
-    file->generated = xscore_heap_allocate((size_t)(size ? size : 1));
-    if (!file->generated) {
-        file_pool_release(pool_flags);
-        return -AKAOS_ENOMEM;
-    }
-    for (uint64_t index = 0; index < size; ++index) {
-        file->generated[index] = data[index];
-    }
+    file->generated = generated;
     file->flags = FILE_READABLE | FILE_MEMORY | FILE_GENERATED;
     file->references = 0;
     file->offset = 0;
-    file->data = file->generated;
+    file->data = generated;
     file->size = size;
     file->node_id = 0;
     file->pipe = 0;
     file->pty = 0;
     int descriptor = fd_install(table, file);
-    file_pool_release(pool_flags);
     if (descriptor < 0) {
-        (void)xscore_heap_free(file->generated);
         file->flags = 0;
         file->data = 0;
         file->size = 0;
         file->generated = 0;
+        file_pool_release(pool_flags);
+        (void)xscore_heap_free(generated);
+        return descriptor;
     }
+    file_pool_release(pool_flags);
     return descriptor;
 }
 
@@ -1425,6 +1435,10 @@ static int64_t pty_buffer_read(struct xscore_pty *pty, struct xscore_file *file,
             }
             queue->count -= (uint32_t)count;
             xscore_spin_unlock_irqrestore(&pty->lock, pflags);
+            xscore_syscall_poll_wake_filtered(
+                XSCORE_POLL_KIND_PTY,
+                xscore_poll_object_bit(XSCORE_POLL_KIND_PTY,
+                                       (uint64_t)(uintptr_t)pty));
             return (int64_t)count;
         }
         uint32_t peer = to_master ? pty->slave_descriptions : pty->master_descriptions;
@@ -1456,6 +1470,10 @@ static int64_t pty_buffer_write(struct xscore_pty *pty, int to_slave,
                 ++queue->count;
             }
             xscore_spin_unlock_irqrestore(&pty->lock, pflags);
+            xscore_syscall_poll_wake_filtered(
+                XSCORE_POLL_KIND_PTY,
+                xscore_poll_object_bit(XSCORE_POLL_KIND_PTY,
+                                       (uint64_t)(uintptr_t)pty));
             continue;
         }
         xscore_spin_unlock_irqrestore(&pty->lock, pflags);
@@ -1798,6 +1816,10 @@ int64_t xscore_fd_read(struct xscore_fd_table *table, int descriptor,
                 }
                 pipe->count -= (uint32_t)to_read;
                 xscore_spin_unlock_irqrestore(&pipe->lock, pflags);
+                xscore_syscall_poll_wake_filtered(
+                    XSCORE_POLL_KIND_PIPE,
+                    xscore_poll_object_bit(XSCORE_POLL_KIND_PIPE,
+                                           (uint64_t)(uintptr_t)pipe));
                 file_put(file);
                 return (int64_t)to_read;
             }
@@ -1840,6 +1862,17 @@ void xscore_file_enable_lifetime_locking(void) {
 
 xscore_console_output_fn xscore_file_get_console_sink(void) {
     return g_console_sink;
+}
+
+void xscore_console_write_direct(const char *data, uint64_t length) {
+    if (!data || length == 0U) return;
+    xscore_tty_record_output(data, (size_t)length);
+    xscore_serial_write_n(data, length);
+    if (g_console_sink) {
+        for (uint64_t index = 0; index < length; ++index) {
+            g_console_sink(data[index]);
+        }
+    }
 }
 
 static int64_t fd_write_file(struct xscore_file *file, int descriptor,
@@ -1938,7 +1971,10 @@ int64_t xscore_fd_write(struct xscore_fd_table *table, int descriptor,
                 pipe->count += (uint32_t)chunk;
                 written += chunk;
                 xscore_spin_unlock_irqrestore(&pipe->lock, pflags);
-                xscore_syscall_poll_wake_waiters();
+                xscore_syscall_poll_wake_filtered(
+                    XSCORE_POLL_KIND_PIPE,
+                    xscore_poll_object_bit(XSCORE_POLL_KIND_PIPE,
+                                           (uint64_t)(uintptr_t)pipe));
                 continue;
             }
             xscore_spin_unlock_irqrestore(&pipe->lock, pflags);
@@ -2180,6 +2216,62 @@ int16_t xscore_fd_poll(struct xscore_fd_table *table, int descriptor,
     file_operation_release(file, operation_flags);
     file_put(file);
     return result;
+}
+
+static void file_poll_target_kind(const struct xscore_file *file,
+                                  uint32_t *out_kind,
+                                  uint64_t *out_tag_bits) {
+    uint32_t f = __atomic_load_n(&file->flags, __ATOMIC_RELAXED);
+    if (f & FILE_CONSOLE) {
+        *out_kind = XSCORE_POLL_KIND_CONSOLE;
+        *out_tag_bits = XSCORE_POLL_BIT_CONSOLE;
+    } else if (f & FILE_INPUT) {
+        *out_kind = XSCORE_POLL_KIND_INPUT;
+        *out_tag_bits = XSCORE_POLL_BIT_INPUT;
+    } else if (f & FILE_PIPE) {
+        *out_kind = XSCORE_POLL_KIND_PIPE;
+        *out_tag_bits = file->pipe
+            ? xscore_poll_object_bit(XSCORE_POLL_KIND_PIPE,
+                                     (uint64_t)(uintptr_t)file->pipe)
+            : XSCORE_POLL_BITS_ALL;
+    } else if (f & (FILE_PTY_MASTER | FILE_PTY_SLAVE)) {
+        *out_kind = XSCORE_POLL_KIND_PTY;
+        *out_tag_bits = file->pty
+            ? xscore_poll_object_bit(XSCORE_POLL_KIND_PTY,
+                                     (uint64_t)(uintptr_t)file->pty)
+            : XSCORE_POLL_BITS_ALL;
+    } else if (f & FILE_SOCKET) {
+        *out_kind = XSCORE_POLL_KIND_SOCKET;
+        *out_tag_bits = xscore_poll_object_bit(
+            XSCORE_POLL_KIND_SOCKET, (uint64_t)(uint32_t)file->node_id);
+    } else if (f & FILE_NET) {
+        *out_kind = XSCORE_POLL_KIND_NET;
+        *out_tag_bits = XSCORE_POLL_BIT_NET |
+                        xscore_poll_object_bit(XSCORE_POLL_KIND_SOCKET,
+                                               (uint64_t)(uint32_t)file->node_id);
+    } else if (f & FILE_SIGNALFD) {
+        *out_kind = XSCORE_POLL_KIND_SIGNALFD;
+        *out_tag_bits = XSCORE_POLL_BIT_SIGNALFD;
+    } else if (f & FILE_AUDIO) {
+        *out_kind = XSCORE_POLL_KIND_AUDIO;
+        *out_tag_bits = XSCORE_POLL_BIT_AUDIO;
+    } else {
+        *out_kind = XSCORE_POLL_KIND_OTHER;
+        *out_tag_bits = XSCORE_POLL_BIT_OTHER;
+    }
+}
+
+void xscore_fd_poll_target(struct xscore_fd_table *table, int descriptor,
+                           uint32_t *out_kind, uint64_t *out_tag_bits) {
+    if (!out_kind || !out_tag_bits) return;
+    struct xscore_file *file = fd_lookup_ref(table, descriptor);
+    if (!file) {
+        *out_kind = XSCORE_POLL_KIND_OTHER;
+        *out_tag_bits = XSCORE_POLL_BIT_OTHER;
+        return;
+    }
+    file_poll_target_kind(file, out_kind, out_tag_bits);
+    file_put(file);
 }
 
 int64_t xscore_fd_close(struct xscore_fd_table *table, int descriptor) {
@@ -2428,7 +2520,7 @@ int xscore_pipe_create(struct xscore_fd_table *table, int *out_read_fd,
     if ((flags & ~(AKAOS_O_CLOEXEC | AKAOS_O_NONBLOCK)) != 0U)
         return -AKAOS_EINVAL;
     uintptr_t lock_flags = 0;
-    if (file_pool_locked) lock_flags = xscore_spin_lock_irqsave(&file_pool_lock);
+    if (file_pool_locked) lock_flags = xscore_spin_lock_irqsave_allow_ipi(&file_pool_lock);
 
     struct xscore_pipe *pipe = 0;
     for (uint32_t i = 0; i < XSCORE_PIPE_POOL_SIZE; ++i) {

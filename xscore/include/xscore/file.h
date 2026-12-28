@@ -86,6 +86,7 @@ int64_t xscore_fd_read(struct xscore_fd_table *table, int descriptor,
                        void *buffer, uint64_t length);
 int64_t xscore_fd_write(struct xscore_fd_table *table, int descriptor,
                         const void *buffer, uint64_t length);
+void xscore_console_write_direct(const char *data, uint64_t length);
 int64_t xscore_fd_seek(struct xscore_fd_table *table, int descriptor,
                        int64_t offset, int whence);
 int64_t xscore_fd_close(struct xscore_fd_table *table, int descriptor);
@@ -99,6 +100,8 @@ int64_t xscore_fd_dup2(struct xscore_fd_table *table, int old_descriptor,
                        int new_descriptor);
 int16_t xscore_fd_poll(struct xscore_fd_table *table, int descriptor,
                        int16_t events);
+void xscore_fd_poll_target(struct xscore_fd_table *table, int descriptor,
+                           uint32_t *out_kind, uint64_t *out_tag_bits);
 int xscore_fd_table_clone(struct xscore_fd_table *dest,
                           const struct xscore_fd_table *src);
 int xscore_pipe_create(struct xscore_fd_table *table, int *out_read_fd,

@@ -235,7 +235,8 @@ def main():
     for name in OPTIONAL_LIBEXEC_BINARIES:
         binary = sysroot / "usr/libexec" / name
         if binary.is_file():
-            enqueue_elf(f"/usr/libexec/{name}", binary, "0555", require_interp=True)
+            mode = "4755" if name == "onyx-auth-helper" else "0555"
+            enqueue_elf(f"/usr/libexec/{name}", binary, mode, require_interp=True)
 
     for rel in QT_PLUGIN_SUBPATHS:
         candidate = qt_prefix / "plugins" / rel
@@ -299,6 +300,10 @@ def main():
     if not loader.is_file():
         return fail(f"akaOS dynamic loader is missing: {loader}")
     staged["/lib/ld-akaos.so"] = (Path(os.path.realpath(loader)), "0555")
+    onyx_dm = runtime / "ONYX_DM.ELF"
+    if not onyx_dm.is_file():
+        return fail(f"akaOS display manager binary is missing: {onyx_dm}")
+    staged["/usr/bin/onyx-dm"] = (Path(os.path.realpath(onyx_dm)), "0555")
 
     with tempfile.TemporaryDirectory(prefix="onyx-initramfs-") as tmp_dir:
         tmp_archive = Path(tmp_dir) / "initramfs.img"

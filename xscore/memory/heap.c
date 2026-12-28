@@ -129,7 +129,7 @@ void *xscore_heap_allocate(size_t requested_size) {
 
     for (;;) {
         uintptr_t lock_flags = 0;
-        if (heap_locked) lock_flags = xscore_spin_lock_irqsave(&heap_lock);
+        if (heap_locked) lock_flags = xscore_spin_lock_irqsave_allow_ipi(&heap_lock);
         for (struct heap_block *block = first_block; block; block = block->next) {
             if (block->magic != HEAP_MAGIC || !block->free || block->size < size) continue;
             uint64_t remaining = block->size - size;
@@ -159,7 +159,7 @@ void *xscore_heap_allocate(size_t requested_size) {
 int xscore_heap_free(void *pointer) {
     if (!pointer) return 0;
     uintptr_t lock_flags = 0;
-    if (heap_locked) lock_flags = xscore_spin_lock_irqsave(&heap_lock);
+    if (heap_locked) lock_flags = xscore_spin_lock_irqsave_allow_ipi(&heap_lock);
     uint64_t address = (uint64_t)(uintptr_t)pointer;
     if (address < HEAP_BASE + sizeof(struct heap_block) || address >= HEAP_BASE + mapped_bytes) {
         if (heap_locked) xscore_spin_unlock_irqrestore(&heap_lock, lock_flags);
@@ -191,7 +191,7 @@ int xscore_heap_free(void *pointer) {
 void xscore_heap_get_stats(struct xscore_heap_stats *stats) {
     if (!stats) return;
     uintptr_t lock_flags = 0;
-    if (heap_locked) lock_flags = xscore_spin_lock_irqsave(&heap_lock);
+    if (heap_locked) lock_flags = xscore_spin_lock_irqsave_allow_ipi(&heap_lock);
     stats->mapped_bytes = mapped_bytes;
     stats->allocated_bytes = allocated_bytes;
     stats->allocation_count = allocation_count;

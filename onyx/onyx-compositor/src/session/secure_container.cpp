@@ -199,7 +199,7 @@ public:
 protected:
     void paint(render::Renderer &renderer, const base::Rect &bounds) const override
     {
-        if (m_image.isNull())
+        if (m_image.isNull() || bounds.isEmpty() || !renderer.drawsInto(bounds))
             return;
         if (!m_texture)
             m_texture = render::labelled(renderer.createTexture(m_image.size(),
@@ -282,7 +282,7 @@ protected:
             return node && node->isLoaded();
         });
         const float alpha = wallpaper ? (backdrop >= 1 ? 1 : 0) : backdrop;
-        if (alpha > 0 && !bounds.isEmpty())
+        if (alpha > 0 && !bounds.isEmpty() && renderer.drawsInto(bounds))
             renderer.fillRect(bounds, {0, 0, 0, alpha});
     }
 

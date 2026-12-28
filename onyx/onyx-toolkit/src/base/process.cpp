@@ -337,7 +337,7 @@ bool Process::start(const std::string& program, const std::vector<std::string>& 
     if (m_input.empty() && !m_inputOpen)
         closeFd(m_stdin);
     else if (!m_input.empty())
-        watchInput();
+        writeInput();
     m_pidWatch = m_loop.watch(m_pidfd, EPOLLIN, [this](uint32_t) { finish(); });
     return true;
 }

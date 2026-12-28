@@ -14,7 +14,7 @@ extern int __akaos_pidfd_descriptor_valid(int descriptor);
 #define AKAOS_EPOLL_FD_BASE 1240
 #define AKAOS_EPOLL_CAPACITY 32U
 #define AKAOS_NATIVE_FD_LIMIT 1024
-#define AKAOS_EPOLL_WATCH_CAPACITY 64U
+#define AKAOS_EPOLL_WATCH_CAPACITY 128U
 #define AKAOS_EPOLL_MAX_DEPTH 4U
 
 struct akaos_epoll_watch {

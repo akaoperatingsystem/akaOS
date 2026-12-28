@@ -114,6 +114,15 @@ void GreetdBackend::reset()
     }
 }
 
+bool GreetdBackend::requestPowerAction(const std::string &action)
+{
+    if (m_socket < 0 || action.empty())
+        return false;
+    m_powerActionPending = true;
+    send(base::json::Value::object({{"action", action}, {"type", "power_action"}}));
+    return m_socket >= 0;
+}
+
 void GreetdBackend::send(const base::json::Value &request)
 {
     if (m_socket < 0) {
@@ -152,6 +161,7 @@ void GreetdBackend::flush()
 void GreetdBackend::readResponses()
 {
     char chunk[4096];
+    bool eof = false;
     while (m_socket >= 0) {
         const ssize_t received = recv(m_socket, chunk, sizeof(chunk), 0);
         if (received < 0 && errno == EINTR)
@@ -159,9 +169,8 @@ void GreetdBackend::readResponses()
         if (received < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
             break;
         if (received <= 0) {
-            closeSocket();
-            fail();
-            return;
+            eof = true;
+            break;
         }
         m_buffer.append(chunk, size_t(received));
     }
@@ -174,7 +183,7 @@ void GreetdBackend::readResponses()
             return;
         }
         if (m_buffer.size() < 4 + size_t(length))
-            return;
+            break;
         const std::optional<base::json::Value> document =
                 base::json::Value::parse(std::string_view(m_buffer).substr(4, length));
         m_buffer.erase(0, 4 + size_t(length));
@@ -185,11 +194,21 @@ void GreetdBackend::readResponses()
         }
         handleResponse(*document);
     }
+    if (eof) {
+        closeSocket();
+        if (m_phase != Phase::Complete)
+            fail();
+    }
 }
 
 void GreetdBackend::handleResponse(const base::json::Value &response)
 {
     const std::string type = response["type"].toString();
+    if (m_powerActionPending && (type == "success" || type == "error")) {
+        m_powerActionPending = false;
+        m_timeout.stop();
+        return;
+    }
     if (type == "error") {
         fail();
         return;
@@ -242,6 +261,7 @@ void GreetdBackend::handleResponse(const base::json::Value &response)
 
 void GreetdBackend::closeSocket()
 {
+    m_powerActionPending = false;
     if (m_watch)
         m_loop.unwatch(std::exchange(m_watch, 0));
     if (m_socket >= 0)

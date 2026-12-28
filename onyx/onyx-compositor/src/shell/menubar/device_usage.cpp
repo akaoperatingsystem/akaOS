@@ -182,8 +182,12 @@ void PipeWireCapture::connectToDaemon()
     m_failurePending = false;
     if (!m_loop) {
         m_loop = pw_loop_new(nullptr);
-        if (m_loop)
-            pw_loop_enter(m_loop);
+        if (!m_loop) {
+            // Avoid retrying every second when PipeWire SPA loop creation itself is unavailable.
+            disconnectFromDaemon();
+            return;
+        }
+        pw_loop_enter(m_loop);
     }
     if (m_loop && !m_context)
         m_context = pw_context_new(m_loop, nullptr, 0);

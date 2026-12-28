@@ -341,8 +341,11 @@ void Backend::connectToDaemon()
     // attempts, a retry while the daemon is away costs only the connect.
     if (!m_loop) {
         m_loop = pw_loop_new(nullptr);
-        if (m_loop)
-            pw_loop_enter(m_loop);
+        if (!m_loop) {
+            disconnectFromDaemon();
+            return;
+        }
+        pw_loop_enter(m_loop);
     }
     if (m_loop && !m_context)
         m_context = pw_context_new(m_loop, nullptr, 0);

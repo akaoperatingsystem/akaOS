@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 import os, subprocess
 
-ROOT_DIR = "/mnt/c/Users/iniko/Documents/Projects/akaOS"
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD_DIR = f"{ROOT_DIR}/build"
 
 raw_dirs = [
     "/bin", "/etc", "/root:0700", "/home", "/home/user:0755",
     "/mnt", "/run", "/run/dbus", "/run/user", "/run/user/0:0700",
-    "/tmp", "/lib", "/usr", "/usr/share", "/usr/share/aspell",
+    "/tmp:01777", "/lib", "/usr", "/usr/share", "/usr/share/aspell",
     "/usr/local", "/usr/local/bin", "/usr/local/lib",
     "/var", "/var/lib", "/var/lib/pkg", "/var/cache", "/var/cache/pkg",
     "/var/www", "/var/www/cgi-bin",

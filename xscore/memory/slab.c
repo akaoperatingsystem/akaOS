@@ -84,12 +84,15 @@ struct xscore_slab_cache *xscore_kmem_cache_create(const char *name,
     if (!slab_initialized) xscore_slab_initialize();
     uintptr_t flags = xscore_spin_lock_irqsave(&slab_lock);
 
-    /* Allocate cache descriptor from static pool or kmalloc */
-    struct xscore_slab_cache *cache = (struct xscore_slab_cache *)xscore_kmem_cache_alloc(&kmalloc_caches[2]); /* 128B */
-    if (!cache) {
+    /* Allocate cache descriptor without re-entering slab_lock. */
+    struct xscore_slab_cache *desc_cache = &kmalloc_caches[2]; /* 128B */
+    if (!desc_cache->free_list && !grow_cache_slab(desc_cache)) {
         xscore_spin_unlock_irqrestore(&slab_lock, flags);
         return 0;
     }
+    struct xscore_slab_cache *cache = (struct xscore_slab_cache *)desc_cache->free_list;
+    desc_cache->free_list = *(void **)cache;
+    desc_cache->active_objects++;
     memset(cache, 0, sizeof(*cache));
 
     k_strncpy(cache->name, name ? name : "custom_cache", sizeof(cache->name));

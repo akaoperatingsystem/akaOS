@@ -74,6 +74,7 @@ public:
     {
         return m_lastSoftwareTarget ? &m_lastSoftwareTarget->cpuBitmap() : nullptr;
     }
+    const std::optional<base::Rect> &lastSoftwareDamage() const { return m_lastSoftwareDamage; }
 
     bool marksDrawn() const { return !m_software && m_timer.available(); }
 
@@ -270,6 +271,7 @@ private:
     bool m_software = false;
     std::vector<std::unique_ptr<SoftwarePass>> m_swPasses;
     EglRenderTarget *m_lastSoftwareTarget = nullptr;
+    std::optional<base::Rect> m_lastSoftwareDamage;
     uint64_t m_framesEnded = 0;
     uint64_t m_framesAtRelease = 0;
 };

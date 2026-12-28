@@ -2,14 +2,16 @@
 #include <xscore/process.h>
 #include <xscore/thread.h>
 #include <xscore/tty.h>
+#include <xscore/smp.h>
 #include <akaos/errno.h>
 #include <stdint.h>
 
-#define INPUT_EVENT_CAPACITY UINT64_C(128)
+#define INPUT_EVENT_CAPACITY UINT64_C(512)
 
 static struct akaos_input_event input_events[INPUT_EVENT_CAPACITY];
 static volatile uint64_t input_next_sequence;
 static volatile uint32_t input_clients;
+static xscore_spinlock_t input_lock = XSCORE_SPINLOCK_INIT;
 
 void xscore_input_initialize(void) {
     input_next_sequence = 0;
@@ -32,12 +34,14 @@ int xscore_input_is_grabbed(void) {
 }
 
 void xscore_input_publish(uint16_t type, uint16_t code, int32_t value) {
+    uintptr_t saved = xscore_spin_lock_irqsave(&input_lock);
     uint64_t sequence = input_next_sequence;
     input_events[sequence % INPUT_EVENT_CAPACITY].type = type;
     input_events[sequence % INPUT_EVENT_CAPACITY].code = code;
     input_events[sequence % INPUT_EVENT_CAPACITY].value = value;
     __asm__ volatile("" ::: "memory");
     input_next_sequence = sequence + 1;
+    xscore_spin_unlock_irqrestore(&input_lock, saved);
 }
 
 uint64_t xscore_input_open_cursor(void) {
@@ -46,16 +50,25 @@ uint64_t xscore_input_open_cursor(void) {
 
 int xscore_input_ready(uint64_t cursor) {
     xscore_tty_poll_keyboard();
-    return cursor != input_next_sequence;
+    uintptr_t saved = xscore_spin_lock_irqsave(&input_lock);
+    uint64_t next = input_next_sequence;
+    xscore_spin_unlock_irqrestore(&input_lock, saved);
+    return cursor != next;
 }
 
 int64_t xscore_input_read_ready(uint64_t *cursor, void *buffer,
                                 uint64_t length) {
     if (!cursor || !buffer) return -AKAOS_EFAULT;
     if (length < sizeof(struct akaos_input_event)) return -AKAOS_EINVAL;
-    if (!xscore_input_ready(*cursor)) return -AKAOS_EAGAIN;
+    xscore_tty_poll_keyboard();
 
+    uintptr_t saved = xscore_spin_lock_irqsave(&input_lock);
     uint64_t next = input_next_sequence;
+    if (*cursor == next) {
+        xscore_spin_unlock_irqrestore(&input_lock, saved);
+        return -AKAOS_EAGAIN;
+    }
+
     uint64_t oldest = next > INPUT_EVENT_CAPACITY
                           ? next - INPUT_EVENT_CAPACITY
                           : 0;
@@ -70,6 +83,7 @@ int64_t xscore_input_read_ready(uint64_t *cursor, void *buffer,
             input_events[(*cursor + index) % INPUT_EVENT_CAPACITY];
     }
     *cursor += count;
+    xscore_spin_unlock_irqrestore(&input_lock, saved);
     return (int64_t)(count * sizeof(struct akaos_input_event));
 }
 

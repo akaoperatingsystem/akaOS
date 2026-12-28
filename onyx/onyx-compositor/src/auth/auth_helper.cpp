@@ -7,16 +7,22 @@
 #include <cstdlib>
 #include <cstring>
 #include <pwd.h>
+#if __has_include(<akaos/account.h>)
+#include <akaos/account.h>
+#else
 #include <security/pam_appl.h>
+#endif
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
 namespace {
+#if !__has_include(<akaos/account.h>)
 constexpr const char *kPasswordService = "onyx-auth";
 // A stack of its own, holding nothing but pam_fprintd: verifying against
 // common-auth would put the reader's waiting in front of every password.
 constexpr const char *kFingerprintService = "onyx-auth-fingerprint";
+#endif
 
 struct Credential {
     std::array<char, 4097> bytes {};
@@ -25,6 +31,7 @@ struct Credential {
     ~Credential() { explicit_bzero(bytes.data(), bytes.size()); }
 };
 
+#if !__has_include(<akaos/account.h>)
 int conversation(int count, const pam_message **messages, pam_response **responses, void *data)
 {
     if (count <= 0 || count > 32 || !messages || !responses)
@@ -61,6 +68,7 @@ int conversation(int count, const pam_message **messages, pam_response **respons
     *responses = reply;
     return PAM_SUCCESS;
 }
+#endif
 } // namespace
 
 int main(int argc, char **argv)
@@ -77,9 +85,6 @@ int main(int argc, char **argv)
     setrlimit(RLIMIT_CORE, &limit);
     prctl(PR_SET_DUMPABLE, 0);
     alarm(35);
-    const passwd *user = getpwuid(getuid());
-    if (!user)
-        return 1;
     Credential credential;
     size_t size = 0;
     if (!fingerprint) {
@@ -97,6 +102,21 @@ int main(int argc, char **argv)
         if (!size || memchr(credential.bytes.data(), 0, size))
             return 1;
     }
+#if __has_include(<akaos/account.h>)
+    if (fingerprint)
+        return 1;
+    if (size > AKAOS_PASSWORD_MAX)
+        return 1;
+    akaos_account account {};
+    if (!akaos_account_by_uid(getuid(), &account))
+        return 1;
+    const int verified = akaos_account_verify(&account, credential.bytes.data());
+    explicit_bzero(&account, sizeof(account));
+    return verified ? 0 : 1;
+#else
+    const passwd *user = getpwuid(getuid());
+    if (!user)
+        return 1;
     pam_conv conv {conversation, &credential};
     pam_handle_t *handle = nullptr;
     int result = pam_start(fingerprint ? kFingerprintService : kPasswordService, user->pw_name,
@@ -115,4 +135,5 @@ int main(int argc, char **argv)
     if (fingerprint)
         return result == PAM_SUCCESS ? 0 : result == PAM_MAXTRIES ? 2 : 1;
     return result == PAM_SUCCESS && credential.answered ? 0 : 1;
+#endif
 }

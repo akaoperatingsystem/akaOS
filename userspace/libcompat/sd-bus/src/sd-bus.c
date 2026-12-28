@@ -759,8 +759,9 @@ static int open_connection(int user, sd_bus **ret)
                 if (!connection)
                         dbus_error_free(&error);
         }
-        if (!connection)
+        if (!connection) {
                 connection = dbus_bus_get_private(user ? DBUS_BUS_SESSION : DBUS_BUS_SYSTEM, &error);
+        }
         if (!connection) {
                 sd_bus_error compat_error = SD_BUS_ERROR_NULL;
                 int r = sd_bus_compat_error_from_dbus(&error, &compat_error);

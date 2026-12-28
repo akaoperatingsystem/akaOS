@@ -3049,7 +3049,7 @@ static int execute_single_stage(struct command_stage *stage) {
 
     if (stage->output_file) {
         int flags = O_WRONLY | O_CREAT | (stage->append_output ? O_APPEND : O_TRUNC);
-        int out_fd = open(stage->output_file, flags);
+        int out_fd = open(stage->output_file, flags, 0666);
         if (out_fd < 0) {
             write_str(STDERR_FILENO, "akash: cannot open '");
             write_str(STDERR_FILENO, stage->output_file);
@@ -3227,7 +3227,7 @@ static int execute_pipeline(struct command_stage stages[], int num_stages) {
         if (i == num_stages - 1) {
             if (stages[num_stages - 1].output_file) {
                 int flags = O_WRONLY | O_CREAT | (stages[num_stages - 1].append_output ? O_APPEND : O_TRUNC);
-                int out_fd = open(stages[num_stages - 1].output_file, flags);
+                int out_fd = open(stages[num_stages - 1].output_file, flags, 0666);
                 if (out_fd >= 0) {
                     dup2(out_fd, STDOUT_FILENO);
                     close(out_fd);

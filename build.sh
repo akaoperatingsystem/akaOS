@@ -1942,6 +1942,7 @@ build_user_program chown "$ROOT_DIR/userspace/bin/chown/main.c" CHOWN.ELF
 build_user_program ted "$ROOT_DIR/userspace/bin/ted/main.c" TED.ELF
 build_user_program init "$ROOT_DIR/userspace/bin/init/main.c" INIT.ELF
 build_account_program login "$ROOT_DIR/userspace/bin/login/main.c" LOGIN.ELF
+build_account_program onyx-dm "$ROOT_DIR/userspace/bin/onyx-dm/main.c" ONYX_DM.ELF
 build_account_program su "$ROOT_DIR/userspace/bin/su/main.c" SU.ELF
 build_account_program passwd "$ROOT_DIR/userspace/bin/passwd/main.c" PASSWD.ELF
 build_account_program sudo "$ROOT_DIR/userspace/bin/sudo/main.c" SUDO.ELF
@@ -2512,7 +2513,7 @@ build_runtime_library libQt6Widgets.so 8
 printf '%s\n' "$USER_HARDENING_VERSION" > "$USER_HARDENING_STAMP"
 if [[ "$target_desktop" == "onyx" ]]; then
     echo "[BUILD] Hardened Onyx desktop and native application suite"
-    bash "$ROOT_DIR/tools/build-onyx.sh" --stage all
+    bash "$ROOT_DIR/tools/build-onyx.sh" --stage "${AKAOS_ONYX_STAGE_ARG:-all}"
 fi
 for image in HELLO.ELF HELLO_PIE.ELF CAT.ELF LS.ELF DIR.ELF DIRCOLORS.ELF DIRNAME.ELF GREP.ELF HEAD.ELF TAIL.ELF WC.ELF UNAME.ELF AKAFETCH.ELF WHOAMI.ELF TOUCH.ELF MKDIR.ELF RM.ELF CP.ELF MV.ELF PWD.ELF ECHO.ELF CLEAR.ELF SYNC.ELF CHMOD.ELF CHOWN.ELF TED.ELF INIT.ELF LOGIN.ELF SU.ELF PASSWD.ELF REBOOT.ELF POWEROFF.ELF LUMEN.ELF PALETTE.ELF TERMINAL.ELF BEEP.ELF PING.ELF NETSTAT.ELF TTY.ELF STTY.ELF PS.ELF AKASH.ELF NSLOOKUP.ELF CURL.ELF PKG.ELF WGET.ELF HTTPD.ELF AKAOS_CONFIG.ELF SYSMON.ELF IP.ELF MOUNT.ELF UMOUNT.ELF TELNETD.ELF TFTPD.ELF TFTP.ELF STARTLXQT.ELF NOTEPAD.ELF TASKMGR.ELF WEBVIEWER.ELF STATUS_CGI.ELF LESS.ELF MORE.ELF FIND.ELF SORT.ELF UNIQ.ELF XARGS.ELF TEST.ELF SSHD.ELF SSH.ELF SLEEP.ELF WHICH.ELF ENV.ELF CUT.ELF TR.ELF DF.ELF DU.ELF KILL.ELF PKILL.ELF UPTIME.ELF FREE.ELF VMSTAT.ELF WATCH.ELF SED.ELF DIFF.ELF DIFF3.ELF CMP.ELF PATCH.ELF TAR.ELF CPIO.ELF CRON.ELF CROND.ELF CRONTAB.ELF CSPLIT.ELF DATE.ELF DC.ELF DECLARE.ELF DD.ELF DDRESCUE.ELF DDRESCUELOG.ELF GZIP.ELF GUNZIP.ELF HISTORY.ELF HOSTNAME.ELF ROUTE.ELF TRACEROUTE.ELF DIG.ELF ARP.ELF LSCPU.ELF LSPCI.ELF GPUINFO.ELF SNDINFO.ELF ACPI.ELF DLTEST.ELF DISPLAY_PROTOCOLS.ELF; do
     # ET_DYN hello-pie legitimately carries relative relocations; the kernel
@@ -2645,6 +2646,17 @@ if [[ "$UPSTREAM_FONTCONFIG_ENABLED" -eq 1 ]]; then
             --file "/etc/fonts/conf.d/$config_name:$config_target:0444"
         )
     done
+    if [[ "$target_desktop" == "onyx" ]]; then
+        mono_font_source="$(akaos_find_dejavu_mono_font 2>/dev/null || true)"
+        if [[ -n "$mono_font_source" && -f "$mono_font_source" ]]; then
+            UPSTREAM_FONTCONFIG_INITRAMFS_ARGS+=(
+                --dir "/usr/share/fonts"
+                --dir "/usr/share/fonts/truetype"
+                --dir "/usr/share/fonts/truetype/dejavu"
+                --file "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf:$mono_font_source:0444"
+            )
+        fi
+    fi
 fi
 UPSTREAM_FRIBIDI_INITRAMFS_ARGS=()
 if [[ "$UPSTREAM_FRIBIDI_ENABLED" -eq 1 ]]; then
@@ -3755,7 +3767,7 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$BUILD_DIR/initramfs.img" $(get_initra
     --dir "/run/dbus" \
     --dir "/run/user" \
     --dir "/run/user/0:0700" \
-    --dir "/tmp" \
+    --dir "/tmp:01777" \
     --file "/bin/hello:$BUILD_DIR/HELLO.ELF:exec" \
     --file "/bin/cxxabi-test:$BUILD_DIR/CXXABI_TEST.ELF:exec" \
     --file "/bin/cxx-dynamic-test:$BUILD_DIR/CXX_DYNAMIC_TEST.ELF:exec" \

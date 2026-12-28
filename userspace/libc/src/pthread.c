@@ -797,6 +797,7 @@ __attribute__((noreturn)) static void pthread_start_thunk(
  * wake counter.  They are intentionally tiny and suitable for shared memory.
  */
 #define PTHREAD_LOCKED 1U
+#define PTHREAD_CONTENDED 2U
 #define PTHREAD_ONCE_RUNNING 1U
 #define PTHREAD_ONCE_DONE 2U
 
@@ -1149,15 +1150,25 @@ int pthread_mutex_trylock(pthread_mutex_t *mutex) {
 
 int pthread_mutex_lock(pthread_mutex_t *mutex) {
     if (!mutex) return EINVAL;
+    pthread_t self = pthread_self();
     for (;;) {
         if (pthread_mutex_trylock(mutex) == 0) return 0;
         uint32_t state = __atomic_load_n(&mutex->state, __ATOMIC_ACQUIRE);
-        if (state != 0U)
-            (void)akaos_futex(
-                &mutex->state,
-                akaos_futex_operation(AKAOS_FUTEX_WAIT,
-                                      mutex->pshared == PTHREAD_PROCESS_SHARED),
-                state);
+        if (state == 0U) continue;
+        if (state != PTHREAD_CONTENDED) {
+            state = __atomic_exchange_n(&mutex->state, PTHREAD_CONTENDED,
+                                        __ATOMIC_ACQUIRE);
+            if (state == 0U) {
+                mutex->owner = self;
+                mutex->recursion = 1U;
+                return 0;
+            }
+        }
+        (void)akaos_futex(
+            &mutex->state,
+            akaos_futex_operation(AKAOS_FUTEX_WAIT,
+                                  mutex->pshared == PTHREAD_PROCESS_SHARED),
+            PTHREAD_CONTENDED);
     }
 }
 
@@ -1189,11 +1200,20 @@ int pthread_mutex_timedlock(pthread_mutex_t *mutex,
         }
         uint32_t state = __atomic_load_n(&mutex->state, __ATOMIC_ACQUIRE);
         if (state == 0U) continue;
+        if (state != PTHREAD_CONTENDED) {
+            state = __atomic_exchange_n(&mutex->state, PTHREAD_CONTENDED,
+                                        __ATOMIC_ACQUIRE);
+            if (state == 0U) {
+                mutex->owner = self;
+                mutex->recursion = 1U;
+                return 0;
+            }
+        }
         long waited = akaos_futex_timed(
             &mutex->state,
             akaos_futex_operation(AKAOS_FUTEX_WAIT_TIMEOUT,
                                   mutex->pshared == PTHREAD_PROCESS_SHARED),
-            state, &remaining);
+            PTHREAD_CONTENDED, &remaining);
         if (waited < 0 && waited != -EAGAIN && waited != -ETIMEDOUT)
             return (int)-waited;
     }
@@ -1213,7 +1233,7 @@ int pthread_mutex_unlock(pthread_mutex_t *mutex) {
     mutex->recursion = 0U;
     uint32_t old_state =
         __atomic_exchange_n(&mutex->state, 0U, __ATOMIC_RELEASE);
-    if (old_state != 0U)
+    if (old_state == PTHREAD_CONTENDED)
         (void)akaos_futex(
             &mutex->state,
             akaos_futex_operation(AKAOS_FUTEX_WAKE,

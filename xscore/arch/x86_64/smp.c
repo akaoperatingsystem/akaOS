@@ -724,6 +724,16 @@ int xscore_smp_is_bsp(void) {
 
 uint32_t xscore_smp_current_cpu_index(void) {
     if (!smp_initialized) return 0;
+    uint16_t tr = 0;
+    __asm__ volatile("str %0" : "=r"(tr));
+    /* Every online core loads selector (5 + 2 * cpu_index) * 8 = 0x28 + 0x10 * cpu_index. */
+    if (tr >= 0x28U && ((tr - 0x28U) & 0x0fU) == 0U) {
+        uint32_t index = (uint32_t)((tr - 0x28U) >> 4);
+        if (index < SMP_MAX_CPUS &&
+            __atomic_load_n(&cpu_cores[index].online, __ATOMIC_ACQUIRE)) {
+            return index;
+        }
+    }
     uint32_t apic_id = xscore_apic_id();
     for (uint32_t i = 0; i < SMP_MAX_CPUS; ++i) {
         if (__atomic_load_n(&cpu_cores[i].online, __ATOMIC_ACQUIRE) &&

@@ -36,6 +36,33 @@ static int check_autostart_desktop(void) {
     return 0;
 }
 
+static void read_desktop_env(char *out, size_t capacity) {
+    if (!out || capacity == 0U) return;
+    snprintf(out, capacity, "%s", "lxde");
+    int fd = open("/etc/akaos.conf", O_RDONLY);
+    if (fd < 0) return;
+    char conf_buf[1024];
+    ssize_t n = read(fd, conf_buf, sizeof(conf_buf) - 1);
+    close(fd);
+    if (n <= 0) return;
+    conf_buf[n] = '\0';
+    const char *line = conf_buf;
+    while (*line) {
+        const char *end = strchr(line, '\n');
+        size_t len = end ? (size_t)(end - line) : strlen(line);
+        if (len > 0U && line[len - 1U] == '\r') --len;
+        if (len > 12U && strncmp(line, "DESKTOP_ENV=", 12U) == 0) {
+            size_t copy = len - 12U;
+            if (copy >= capacity) copy = capacity - 1U;
+            memcpy(out, line + 12U, copy);
+            out[copy] = '\0';
+            return;
+        }
+        if (!end) break;
+        line = end + 1;
+    }
+}
+
 static int read_line(const char *prompt, char *buffer, size_t capacity) {
 
     if (prompt) write(STDOUT_FILENO, prompt, strlen(prompt));
@@ -60,11 +87,28 @@ int main(int argc, char **argv) {
         return 1;
     }
     int fail_count = 0;
+    int dm_tried = 0;
     for (;;) {
         char name[AKAOS_ACCOUNT_NAME_MAX + 1];
         char password[AKAOS_PASSWORD_MAX + 1];
         struct akaos_account account;
-        if (check_autostart_desktop()) {
+        char env_buf[64];
+        read_desktop_env(env_buf, sizeof(env_buf));
+        int autostart = check_autostart_desktop();
+        if (autostart && !dm_tried && strcmp(env_buf, "onyx") == 0 &&
+            access("/usr/bin/onyx-dm", X_OK) == 0) {
+            dm_tried = 1;
+            char dm_path[] = "/usr/bin/onyx-dm";
+            char *dm_args[] = {dm_path, NULL};
+            int dm_pid = spawn(dm_path, dm_args);
+            if (dm_pid >= 0) {
+                int dm_status = 0;
+                waitpid(dm_pid, &dm_status, 0);
+                if (WIFEXITED(dm_status) && WEXITSTATUS(dm_status) == 0)
+                    return 0;
+            }
+            puts("login: graphical login unavailable, falling back to tty1");
+        } else if (autostart && strcmp(env_buf, "onyx") != 0) {
             if (akaos_account_by_name("root", &account)) {
                 goto perform_authenticated_session;
             }
@@ -85,6 +129,25 @@ int main(int argc, char **argv) {
         fail_count = 0;
         memset(password, 0, sizeof(password));
 perform_authenticated_session:
+        (void)mkdir("/run", 0755);
+        (void)mkdir("/run/user", 0755);
+        char runtime_dir[64];
+        char session_bus[96];
+        snprintf(runtime_dir, sizeof(runtime_dir), "/run/user/%u",
+                 (unsigned)account.uid);
+        snprintf(session_bus, sizeof(session_bus), "unix:path=%s/bus",
+                 runtime_dir);
+        struct stat dir_stat;
+        if (stat(runtime_dir, &dir_stat) != 0)
+            (void)mkdir(runtime_dir, 0700);
+        if (stat(runtime_dir, &dir_stat) == 0 && dir_stat.st_uid != account.uid)
+            (void)chown(runtime_dir, account.uid, account.gid);
+        if (account.uid != 0 && account.home[0] == '/') {
+            if (stat(account.home, &dir_stat) != 0)
+                (void)mkdir(account.home, 0755);
+            if (stat(account.home, &dir_stat) == 0 && dir_stat.st_uid == 0)
+                (void)chown(account.home, account.uid, account.gid);
+        }
         if (setgid(account.gid) != 0 || setuid(account.uid) != 0) {
             puts("login: unable to establish credentials");
             return 1;
@@ -93,9 +156,8 @@ perform_authenticated_session:
          * XDG locations from the authenticated login session. */
         (void)setenv("DBUS_SYSTEM_BUS_ADDRESS",
                      "unix:path=/run/dbus/system_bus_socket", 1);
-        (void)setenv("DBUS_SESSION_BUS_ADDRESS",
-                     "unix:path=/run/user/0/bus", 1);
-        (void)setenv("XDG_RUNTIME_DIR", "/run/user/0", 1);
+        (void)setenv("DBUS_SESSION_BUS_ADDRESS", session_bus, 1);
+        (void)setenv("XDG_RUNTIME_DIR", runtime_dir, 1);
         (void)setenv("WAYLAND_DISPLAY", "wayland-0", 1);
         (void)setenv("DISPLAY", ":0", 1);
         (void)setenv("XDG_DATA_DIRS", "/usr/local/share:/usr/share", 1);
@@ -106,77 +168,13 @@ perform_authenticated_session:
         (void)setenv("LOGNAME", account.name[0] ? account.name : "root", 1);
         (void)setenv("SHELL", account.shell[0] ? account.shell : "/bin/akash", 1);
         if (chdir(account.home) != 0) chdir("/");
-        if (check_autostart_desktop()) {
-            char env_buf[64] = "lxde";
-            int fd = open("/etc/akaos.conf", O_RDONLY);
-            if (fd >= 0) {
-                char conf_buf[512];
-                ssize_t n = read(fd, conf_buf, sizeof(conf_buf) - 1);
-                close(fd);
-                if (n > 0) {
-                    conf_buf[n] = '\0';
-                    char *p = strstr(conf_buf, "DESKTOP_ENV=");
-                    if (p) {
-                        p += 12;
-                        size_t idx = 0;
-                        while (*p && *p != '\n' && *p != '\r' && idx < sizeof(env_buf) - 1) {
-                            env_buf[idx++] = *p++;
-                        }
-                        env_buf[idx] = '\0';
-                    }
-                }
-            }
-            (void)mkdir("/run", 0755);
-            (void)mkdir("/run/user", 0755);
-            (void)mkdir("/run/user/0", 0700);
-
-            if (strcmp(env_buf, "onyx") == 0) {
-                char session_path[] = "/usr/bin/onyx-session";
-                if (access(session_path, X_OK) != 0) {
-                    puts("login: Onyx desktop is not installed");
-                    return 1;
-                }
-                (void)unsetenv("DISPLAY");
-                (void)unsetenv("XAUTHORITY");
-                (void)setenv("XDG_CURRENT_DESKTOP", "Onyx", 1);
-                (void)setenv("XDG_SESSION_DESKTOP", "onyx", 1);
-                (void)setenv("QT_QPA_PLATFORM", "wayland", 1);
-                (void)setenv("QT_QPA_PLATFORMTHEME", "onyx", 1);
-                (void)setenv("QT_PLUGIN_PATH", "/usr/local/plugins", 1);
-                (void)setenv("GSETTINGS_BACKEND", "keyfile", 1);
-                puts("login: starting Onyx desktop");
-                fflush(stdout);
-                char *session_args[] = {session_path, NULL};
-                posix_spawn_file_actions_t actions;
-                posix_spawnattr_t attr;
-                pid_t session_pid = -1;
-                int spawn_err = -1;
-                if (posix_spawn_file_actions_init(&actions) == 0 &&
-                    posix_spawnattr_init(&attr) == 0) {
-                    (void)posix_spawn_file_actions_addopen(
-                        &actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-                    (void)posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
-                    spawn_err = posix_spawn(&session_pid, session_path,
-                                            &actions, &attr, session_args,
-                                            NULL);
-                    (void)posix_spawnattr_destroy(&attr);
-                    (void)posix_spawn_file_actions_destroy(&actions);
-                } else {
-                    session_pid = spawn(session_path, session_args);
-                    spawn_err = session_pid >= 0 ? 0 : errno;
-                }
-                if (spawn_err != 0 || session_pid < 0) {
-                    puts("login: unable to start Onyx desktop");
-                    return 1;
-                }
-                (void)usleep(500000);
-            } else if (access("/bin/lumen", X_OK) == 0) {
-                /* Start native Lumen hardware display compositor */
-                char lm_path[] = "/bin/lumen";
-                char *lm_args[] = {lm_path, NULL};
-                (void)spawn(lm_path, lm_args);
-                (void)usleep(200000);
-            }
+        if (autostart && strcmp(env_buf, "onyx") != 0 &&
+            access("/bin/lumen", X_OK) == 0) {
+            /* Start native Lumen hardware display compositor */
+            char lm_path[] = "/bin/lumen";
+            char *lm_args[] = {lm_path, NULL};
+            (void)spawn(lm_path, lm_args);
+            (void)usleep(200000);
         }
         char *shell_argv[] = {account.shell, NULL};
 

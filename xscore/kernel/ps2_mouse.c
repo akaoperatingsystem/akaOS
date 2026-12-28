@@ -4,6 +4,7 @@
 #include <xscore/ps2.h>
 #include <xscore/io.h>
 #include <xscore/input.h>
+#include <xscore/smp.h>
 #include <akaos/input.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -22,6 +23,18 @@ static int ps2_mouse_write(uint8_t value) {
     return xscore_ps2_wait_output(&response) && response == 0xfa;
 }
 
+static uint8_t ps2_mouse_probe_id(uint8_t r0, uint8_t r1, uint8_t r2) {
+    const uint8_t rates[3] = { r0, r1, r2 };
+    for (size_t i = 0; i < 3; ++i) {
+        (void)ps2_mouse_write(0xf3);
+        (void)ps2_mouse_write(rates[i]);
+    }
+    uint8_t id = 0;
+    if (ps2_mouse_write(0xf2) && xscore_ps2_wait_output(&id))
+        return id;
+    return 0;
+}
+
 void ps2_mouse_input_byte(uint8_t value) {
     if (ps2_mouse_packet_index == 0 && (value & 0x08) == 0) return;
     ps2_mouse_packet[ps2_mouse_packet_index++] = value;
@@ -32,8 +45,9 @@ void ps2_mouse_input_byte(uint8_t value) {
 
     uint8_t flags = ps2_mouse_packet[0];
     if ((flags & 0xc0) != 0) return;
-    int32_t relative_x = (int32_t)(int8_t)ps2_mouse_packet[1];
-    int32_t relative_y = -(int32_t)(int8_t)ps2_mouse_packet[2];
+    int32_t relative_x = (int32_t)ps2_mouse_packet[1] - ((flags & 0x10U) ? 256 : 0);
+    int32_t raw_y = (int32_t)ps2_mouse_packet[2] - ((flags & 0x20U) ? 256 : 0);
+    int32_t relative_y = -raw_y;
     uint8_t buttons = flags & 7;
 
     if (relative_x != 0) xscore_input_publish(AKAOS_EV_REL, AKAOS_REL_X, relative_x);
@@ -65,53 +79,55 @@ static int ps2_mouse_initialize(void) {
     ps2_mouse_packet_index = 0;
     ps2_mouse_buttons = 0;
     ps2_mouse_device_id = 0;
+#if !defined(__x86_64__) && !defined(__i386__)
+    return 0;
+#else
+    /* Serialize with IRQ1/IRQ12 and polling so ACK/ID bytes aren't stolen. */
+    uintptr_t lock_flags = xscore_ps2_lock();
+    int kbd_disabled = 0;
+    int ok = 0;
+
+    if (xscore_ps2_wait_input_clear()) {
+        port_out8(0x64, 0xad);
+        kbd_disabled = 1;
+    }
     xscore_ps2_flush_output();
-    if (!xscore_ps2_wait_input_clear()) return 0;
+
+    if (!xscore_ps2_wait_input_clear()) goto done;
     port_out8(0x64, 0xa8);
-    if (!xscore_ps2_wait_input_clear()) return 0;
+    if (!xscore_ps2_wait_input_clear()) goto done;
     port_out8(0x64, 0x20);
     uint8_t config = 0;
-    if (!xscore_ps2_wait_output(&config)) return 0;
+    if (!xscore_ps2_wait_output(&config)) goto done;
     config = (uint8_t)((config | 0x03U) & (uint8_t)~0x30U);
-    if (!xscore_ps2_wait_input_clear()) return 0;
+    if (!xscore_ps2_wait_input_clear()) goto done;
     port_out8(0x64, 0x60);
-    if (!xscore_ps2_wait_input_clear()) return 0;
+    if (!xscore_ps2_wait_input_clear()) goto done;
     port_out8(0x60, config);
     xscore_ps2_flush_output();
-    
-    if (!ps2_mouse_write(0xf6)) return 0;
-    
-    /* IntelliMouse detection sequence: sample rates 200 -> 100 -> 80 */
-    ps2_mouse_write(0xf3); ps2_mouse_write(200);
-    ps2_mouse_write(0xf3); ps2_mouse_write(100);
-    ps2_mouse_write(0xf3); ps2_mouse_write(80);
-    
-    /* Read Device ID */
-    if (ps2_mouse_write(0xf2)) {
-        uint8_t id = 0;
-        if (xscore_ps2_wait_output(&id)) {
-            ps2_mouse_device_id = id;
-            if (id == 3) {
-                /* Try 5-button IntelliMouse detection: 200 -> 200 -> 80 */
-                ps2_mouse_write(0xf3); ps2_mouse_write(200);
-                ps2_mouse_write(0xf3); ps2_mouse_write(200);
-                ps2_mouse_write(0xf3); ps2_mouse_write(80);
-                if (ps2_mouse_write(0xf2)) {
-                    uint8_t id5 = 0;
-                    if (xscore_ps2_wait_output(&id5) && id5 == 4) {
-                        ps2_mouse_device_id = 4;
-                    }
-                }
-            }
-        }
+
+    if (!ps2_mouse_write(0xf6)) goto done;
+
+    /* IntelliMouse / 5-button wheel detection sequences. */
+    ps2_mouse_device_id = ps2_mouse_probe_id(200, 100, 80);
+    if (ps2_mouse_device_id == 3) {
+        if (ps2_mouse_probe_id(200, 200, 80) == 4)
+            ps2_mouse_device_id = 4;
     }
-    
-    int ok = ps2_mouse_write(0xf4);
+
+    ok = ps2_mouse_write(0xf4);
+
+done:
+    xscore_ps2_flush_output();
+    if (kbd_disabled && xscore_ps2_wait_input_clear())
+        port_out8(0x64, 0xae);
+    xscore_ps2_unlock(lock_flags);
     if (ok)
         xscore_serial_write("[INFO] PS/2 mouse streaming enabled\n");
     else
         xscore_serial_write("[WARN] PS/2 mouse initialization failed\n");
     return ok;
+#endif
 }
 
 static int ps2_mouse_read_event(int *dx, int *dy, int *buttons) {
