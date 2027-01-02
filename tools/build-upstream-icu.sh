@@ -126,6 +126,7 @@ if [[ ! -f "$HOST_BUILD/config/icucross.mk" || ! -f "$HOST_BUILD/config/icucross
     # The pinned release already contains ICU's data archive. The target only
     # needs these native generators, not the host's tools, tests, or data DSOs.
     : >"$WORKROOT/host-build.log"
+    mkdir -p "$HOST_BUILD/lib" "$HOST_BUILD/bin"
     for component in stubdata common i18n tools/toolutil tools/icupkg tools/pkgdata; do
         make -C "$HOST_BUILD/$component" -j "$JOBS" >>"$WORKROOT/host-build.log" 2>&1 || \
             fail_log "$WORKROOT/host-build.log"
@@ -213,7 +214,7 @@ if [[ ! -f "$TARGET_BUILD/Makefile" || ! -f "$TARGET_STAMP" ]]; then
                 --disable-icu-config --disable-plugins --disable-dyload \
                 --disable-rpath --with-data-packaging=static
     ) >"$WORKROOT/target-configure.log" 2>&1 || fail_log "$WORKROOT/target-configure.log"
-    mkdir -p "$TARGET_BUILD/data/out/tmp"
+    mkdir -p "$TARGET_BUILD/data/out/tmp" "$TARGET_BUILD/lib"
     touch "$TARGET_STAMP"
 fi
 
