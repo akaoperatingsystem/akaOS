@@ -72,7 +72,7 @@ cflags=(
     -isystem "$GRAPHICS_SYSROOT/usr/local/include"
 )
 ldflags=(
-    -nostdlib -fuse-ld=lld -Wl,--gc-sections -Wl,--no-undefined
+    -nostdlib -fuse-ld=lld -Wl,--gc-sections -Wl,--no-undefined -Wl,--undefined-version
     -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,-s -Wl,--strip-all
     -Wl,-z,max-page-size=0x1000
     -L"$GRAPHICS_SYSROOT/usr/local/lib" -L"$BUILD_DIR"
