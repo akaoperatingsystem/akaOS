@@ -37,6 +37,14 @@ typedef struct {
 #define CPU_SET(cpu, set) do {     size_t __cpu = (size_t)(cpu);     if (__cpu < (size_t)CPU_SETSIZE) {         (set)->__bits[__cpu / (8U * sizeof(unsigned long))] |=             (1UL << (__cpu % (8U * sizeof(unsigned long))));     } } while (0)
 #define CPU_CLR(cpu, set) do {     size_t __cpu = (size_t)(cpu);     if (__cpu < (size_t)CPU_SETSIZE) {         (set)->__bits[__cpu / (8U * sizeof(unsigned long))] &=             ~(1UL << (__cpu % (8U * sizeof(unsigned long))));     } } while (0)
 #define CPU_ISSET(cpu, set)     (((size_t)(cpu) < (size_t)CPU_SETSIZE) &&      (((set)->__bits[(size_t)(cpu) / (8U * sizeof(unsigned long))] &        (1UL << ((size_t)(cpu) % (8U * sizeof(unsigned long))))) != 0UL))
+static inline int __akaos_cpu_count(const cpu_set_t *__set) {
+    int __count = 0;
+    for (size_t __i = 0; __i < CPU_SETSIZE / (8U * sizeof(unsigned long)); ++__i) {
+        __count += __builtin_popcountl(__set->__bits[__i]);
+    }
+    return __count;
+}
+#define CPU_COUNT(set) __akaos_cpu_count(set)
 #endif
 
 #ifdef __cplusplus
