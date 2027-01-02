@@ -49,6 +49,8 @@ grep -q "akaos_mount_fields" "$SOURCE_TREE/gio/gunixmounts.c" || {
 grep -q "G_CREDENTIALS_USE_LINUX_UCRED" "$SOURCE_TREE/gio/gcredentialsprivate.h" || {
     echo "Missing akaOS SO_PEERCRED credential port hunk" >&2; exit 1;
 }
+# akaOS does not expose Linux rtnetlink, NetworkManager, or systemd network monitors.
+sed -i "s/glib_conf.set('HAVE_NETLINK', 1)/# disabled on akaOS: no rtnetlink/" "$SOURCE_TREE/meson.build"
 export PKG_CONFIG_LIBDIR="$PCRE2_SYSROOT/usr/lib/pkgconfig"
 export PKG_CONFIG_SYSROOT_DIR="$PCRE2_SYSROOT"
 export CFLAGS="-Os -ffunction-sections -fdata-sections -nostdinc -idirafter /usr/lib/llvm-21/lib/clang/21/include -ffreestanding -fno-builtin -fno-stack-protector -fPIC -I$ROOT_DIR/sdk/include -I$ROOT_DIR/userspace/libc/include"
