@@ -27,7 +27,9 @@ int bcmp(const void *s1, const void *s2, size_t n);
 int ffs(int i);
 int ffsl(long i);
 int ffsll(long long i);
+#undef index
 char *index(const char *text, int character);
+#undef rindex
 char *rindex(const char *text, int character);
 int strcoll(const char *left, const char *right);
 size_t strxfrm(char *destination, const char *source, size_t count);
