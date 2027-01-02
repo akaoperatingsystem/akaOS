@@ -315,11 +315,12 @@ fi
 ICU_CFLAGS="$(pkg-config --cflags icu-i18n)"
 ICU_LIBS="$(pkg-config --libs icu-i18n)"
 ICU_STATIC_LIBS="$(pkg-config --libs --static icu-i18n)"
+ICU_STATIC_LIBS_NO_SYSROOT="${ICU_STATIC_LIBS//"$GRAPHICS_SYSROOT"/}"
 if [[ "$ICU_CFLAGS" != *"$GRAPHICS_SYSROOT/usr/local/include"* ||
       "$ICU_LIBS" != *"-licui18n"* ||
       "$ICU_STATIC_LIBS" != *"-licuuc"* ||
       "$ICU_STATIC_LIBS" != *"-licudata"* ||
-      "$ICU_STATIC_LIBS" == *"$BUILD_DIR"* ||
+      "$ICU_STATIC_LIBS_NO_SYSROOT" == *"$BUILD_DIR"* ||
       "$ICU_STATIC_LIBS" == *"libstdc++"* ]]; then
     echo "ICU pkg-config metadata is not self-contained: $ICU_CFLAGS $ICU_LIBS $ICU_STATIC_LIBS" >&2
     exit 1
