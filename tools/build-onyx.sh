@@ -186,7 +186,10 @@ build_deps() {
     fi
     ensure_dep_module harfbuzz build-upstream-harfbuzz.sh
     ensure_dep_module fontconfig build-upstream-fontconfig.sh
-    ensure_dep_module x11 build-upstream-x11.sh
+    if [[ "${AKAOS_ONYX_REBUILD_DEPS:-0}" == "1" ]] || ! pkg-config --exists x11 xft 2>/dev/null; then
+        AKAOS_X11_PACKAGES="xorg-macros,xtrans,xorgproto,libpthread-stubs,libXau,libXdmcp,xcb-proto,libxcb,libX11,libXext,libXrender,libXft" \
+            bash "$ROOT_DIR/tools/build-upstream-x11.sh"
+    fi
     ensure_dep_module cairo-xlib build-upstream-cairo-freetype.sh
     ensure_dep_module fribidi build-upstream-fribidi.sh
     ensure_dep_module pango build-upstream-pango.sh

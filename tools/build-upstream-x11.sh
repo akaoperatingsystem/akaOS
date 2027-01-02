@@ -98,7 +98,7 @@ PACKAGES=(
     "libICE|1.1.1|libICE-1.1.1.tar.xz|$LIB_URL/libICE-1.1.1.tar.xz|03e77afaf72942c7ac02ccebb19034e6e20f456dcf8dddadfeb572aa5ad3e451||libICE.so.6"
     "libSM|1.2.4|libSM-1.2.4.tar.xz|$LIB_URL/libSM-1.2.4.tar.xz|fdcbe51e4d1276b1183da77a8a4e74a137ca203e0bcfb20972dd5f3347e97b84||libSM.so.6"
     "libxkbfile|1.1.2|libxkbfile-1.1.2.tar.xz|$LIB_URL/libxkbfile-1.1.2.tar.xz|b8a3784fac420b201718047cfb6c2d5ee7e8b9481564c2667b4215f6616644b1||libxkbfile.so.1"
-    "startup-notification|0.12|startup-notification-0.12.tar.gz|https://www.freedesktop.org/software/startup-notification/releases/startup-notification-0.12.tar.gz|3c391f7e930c583095045cd2d10eb73a64f085c7fde9d260f2652c7cb3cfbe4a||libstartup-notification-1.so.0"
+    "startup-notification|0.12|startup-notification-0.12.tar.gz|https://www.freedesktop.org/software/startup-notification/releases/startup-notification-0.12.tar.gz|3c391f7e930c583095045cd2d10eb73a64f085c7fde9d260f2652c7cb3cfbe4a|--x-includes=$STAGE_PREFIX/include --x-libraries=$STAGE_PREFIX/lib|libstartup-notification-1.so.0"
     "xcb-util|0.4.1|xcb-util-0.4.1.tar.xz|$XCB_URL/xcb-util-0.4.1.tar.xz|5abe3bbbd8e54f0fa3ec945291b7e8fa8cfd3cccc43718f8758430f94126e512||libxcb-util.so.1"
     "xcb-util-keysyms|0.4.1|xcb-util-keysyms-0.4.1.tar.xz|$XCB_URL/xcb-util-keysyms-0.4.1.tar.xz|7c260a5294412aed429df1da2f8afd3bd07b7cba3fec772fba15a613a6d5c638||libxcb-keysyms.so.1"
     "xcb-util-wm|0.4.2|xcb-util-wm-0.4.2.tar.xz|$XCB_URL/xcb-util-wm-0.4.2.tar.xz|62c34e21d06264687faea7edbf63632c9f04d55e72114aa4a57bb95e4f888a0b||libxcb-ewmh.so.2"
