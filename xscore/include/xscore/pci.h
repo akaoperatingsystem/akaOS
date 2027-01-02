@@ -36,7 +36,9 @@ const struct xscore_pci_device *xscore_pci_find(uint16_t vendor_id,
 const struct xscore_pci_device *xscore_pci_find_class(uint8_t class_code,
                                                       uint8_t subclass);
 int xscore_pci_enable_bus_master(const struct xscore_pci_device *device);
+int xscore_pci_enable_msi(const struct xscore_pci_device *device, uint8_t vector);
 int xscore_pci_enable_msix(const struct xscore_pci_device *device, uint8_t vector);
+void *xscore_pci_map_mmio(uint64_t phys, uint64_t size);
 uint32_t xscore_pci_read32(uint8_t bus, uint8_t slot, uint8_t function, uint8_t offset);
 void xscore_pci_write32(uint8_t bus, uint8_t slot, uint8_t function, uint8_t offset, uint32_t value);
 const char *xscore_pci_vendor_name(uint16_t vendor_id);

@@ -61,6 +61,120 @@ void xscore_pci_write32(uint8_t bus, uint8_t slot, uint8_t function, uint8_t off
     pci_config_write32(bus, slot, function, offset, value);
 }
 
+int xscore_pci_enable_msi(const struct xscore_pci_device *dev, uint8_t vector) {
+#if defined(__x86_64__)
+    if (!dev || !dev->msi_cap_offset || vector < 32 || vector >= 48) return 0;
+    uint8_t cap = dev->msi_cap_offset;
+    uint32_t hdr = xscore_pci_read32(dev->bus, dev->slot, dev->function, cap);
+    uint16_t ctrl = (uint16_t)(hdr >> 16);
+    int is_64 = (ctrl & (1U << 7)) != 0;
+    uint32_t msg_addr = 0xfee00000U | (xscore_apic_id() << 12);
+    uintptr_t saved = xscore_irq_save();
+    /* Clear INTx disable? Set bit 10 (INTx disable) when enabling MSI. */
+    uint32_t cmd = xscore_pci_read32(dev->bus, dev->slot, dev->function, 0x04);
+    xscore_pci_write32(dev->bus, dev->slot, dev->function, 0x04, cmd | (1U << 10));
+    xscore_pci_write32(dev->bus, dev->slot, dev->function, cap + 0x04, msg_addr);
+    if (is_64) {
+        xscore_pci_write32(dev->bus, dev->slot, dev->function, cap + 0x08, 0);
+        xscore_pci_write32(dev->bus, dev->slot, dev->function, cap + 0x0c, vector);
+    } else {
+        xscore_pci_write32(dev->bus, dev->slot, dev->function, cap + 0x08, vector);
+    }
+    /* Enable 1 message (MME = 0) and MSI Enable (bit 0). */
+    ctrl = (uint16_t)((ctrl & ~(7U << 4)) | 1U);
+    xscore_pci_write32(dev->bus, dev->slot, dev->function, cap,
+                       (hdr & 0xffffU) | ((uint32_t)ctrl << 16));
+    xscore_irq_restore(saved);
+    return 1;
+#else
+    (void)dev;
+    (void)vector;
+    return 0;
+#endif
+}
+
+void *xscore_pci_map_mmio(uint64_t phys, uint64_t size) {
+#if defined(__x86_64__)
+    if (size == 0) return 0;
+    uint64_t start = phys & ~UINT64_C(4095);
+    uint64_t off = phys - start;
+    if (size > UINT64_MAX - off - 4095U) return 0;
+    uint64_t end = (phys + size + 4095U) & ~UINT64_C(4095);
+    uint64_t len = end - start;
+    uint64_t flags = XSCORE_PAGE_WRITABLE | XSCORE_PAGE_NO_EXECUTE | UINT64_C(0x18);
+
+    /* Keep 32-bit BARs identity-mapped inside pml4[0]. Map 64-bit BARs
+     * (>= 4 GiB, e.g. OVMF placing VirtIO-Sound at 0x8000000000) into a
+     * dedicated kernel-only window in pml4[511] so they never collide with
+     * USER_CODE_ADDRESS in pml4[1]. */
+    if (end <= UINT64_C(0x100000000)) {
+        for (uint64_t addr = start; addr < end; addr += 4096U) {
+            if (xscore_vmm_is_mapped(addr, NULL)) {
+                (void)xscore_vmm_split_large_page(addr & ~UINT64_C(0x1fffff));
+                if (!xscore_vmm_update_page_flags(addr, flags)) return 0;
+            } else {
+                if (!xscore_vmm_map_page(addr, addr, flags)) return 0;
+            }
+        }
+        return (void *)(uintptr_t)phys;
+    }
+
+    struct pci_mmio_region {
+        uint64_t phys_start;
+        uint64_t phys_end;
+        uint64_t virt_base;
+    };
+    static struct pci_mmio_region regions[32];
+    static uint32_t region_count;
+    static uint64_t mmio_cursor = UINT64_C(0xffffff8000000000);
+    static const uint64_t mmio_limit = UINT64_C(0xffffff8040000000);
+    static xscore_spinlock_t mmio_lock = XSCORE_SPINLOCK_INIT;
+
+    uintptr_t saved = xscore_spin_lock_irqsave(&mmio_lock);
+    for (uint32_t i = 0; i < region_count; ++i) {
+        if (start >= regions[i].phys_start && end <= regions[i].phys_end) {
+            uint64_t virt = regions[i].virt_base + (phys - regions[i].phys_start);
+            xscore_spin_unlock_irqrestore(&mmio_lock, saved);
+            return (void *)(uintptr_t)virt;
+        }
+    }
+    if (region_count >= 32U || len > mmio_limit - mmio_cursor) {
+        xscore_spin_unlock_irqrestore(&mmio_lock, saved);
+        return 0;
+    }
+    uint64_t virt_base = mmio_cursor;
+    mmio_cursor += len;
+    regions[region_count].phys_start = start;
+    regions[region_count].phys_end = end;
+    regions[region_count].virt_base = virt_base;
+    ++region_count;
+    xscore_spin_unlock_irqrestore(&mmio_lock, saved);
+
+    for (uint64_t delta = 0; delta < len; delta += 4096U) {
+        if (!xscore_vmm_map_page(virt_base + delta, start + delta, flags)) {
+            return 0;
+        }
+    }
+    return (void *)(uintptr_t)(virt_base + off);
+#elif defined(__i386__)
+    if (size == 0 || phys >= UINT64_C(0x100000000)) return 0;
+    uint64_t start = phys & ~UINT64_C(4095);
+    uint64_t end = (phys + size + 4095U) & ~UINT64_C(4095);
+    if (end > UINT64_C(0x100000000)) return 0;
+    uint64_t flags = XSCORE_PAGE_WRITABLE | XSCORE_PAGE_NO_EXECUTE | UINT64_C(0x18);
+    for (uint64_t addr = start; addr < end; addr += 4096U) {
+        if (!xscore_vmm_is_mapped(addr, NULL)) {
+            if (!xscore_vmm_map_page(addr, addr, flags)) return 0;
+        }
+    }
+    return (void *)(uintptr_t)phys;
+#else
+    (void)phys;
+    (void)size;
+    return 0;
+#endif
+}
+
 int xscore_pci_enable_msix(const struct xscore_pci_device *dev, uint8_t vector) {
 #if defined(__x86_64__)
     if (!dev || !dev->msix_cap_offset || vector < 32 || vector >= 48) return 0;
@@ -71,16 +185,12 @@ int xscore_pci_enable_msix(const struct xscore_pci_device *dev, uint8_t vector) 
     if (bar >= 6 || dev->bar_is_io[bar] || !dev->bars[bar] ||
         dev->bar_sizes[bar] < 16 || offset > dev->bar_sizes[bar] - 16) return 0;
     uint64_t address = dev->bars[bar] + offset;
-    uint64_t page = address & ~UINT64_C(4095);
-    uint64_t flags = XSCORE_PAGE_WRITABLE | XSCORE_PAGE_NO_EXECUTE | UINT64_C(0x18);
-    if (xscore_vmm_is_mapped(page, NULL)) {
-        if (!xscore_vmm_split_large_page(page & ~UINT64_C(0x1fffff)) ||
-            !xscore_vmm_update_page_flags(page, flags)) return 0;
-    } else if (!xscore_vmm_map_page(page, page, flags)) return 0;
+    void *mapped = xscore_pci_map_mmio(address, 16);
+    if (!mapped) return 0;
     uintptr_t saved = xscore_irq_save();
     /* Function mask protects the table until entry zero is fully published. */
     xscore_pci_write32(dev->bus, dev->slot, dev->function, cap, control | (3U << 30));
-    volatile uint32_t *entry = (volatile uint32_t *)(uintptr_t)address;
+    volatile uint32_t *entry = (volatile uint32_t *)mapped;
     entry[3] = 1;
     entry[0] = 0xfee00000U | (xscore_apic_id() << 12);
     entry[1] = 0;

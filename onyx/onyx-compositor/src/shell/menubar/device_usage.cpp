@@ -17,35 +17,11 @@
 #include <sys/inotify.h>
 #include <unistd.h>
 
-#include <pipewire/pipewire.h>
-
 #include "base/event_loop.h"
 #include "core/main_loop.h"
 #include "shell/common/task_manager.h"
 
 namespace onyx::shell {
-
-using Properties = std::map<std::string, std::string>;
-
-static Properties toMap(const spa_dict *dict)
-{
-    Properties map;
-    if (!dict)
-        return map;
-    const spa_dict_item *item;
-    spa_dict_for_each(item, dict)
-    {
-        if (item->key && item->value)
-            map[item->key] = item->value;
-    }
-    return map;
-}
-
-static std::string valueOf(const Properties &properties, const char *key)
-{
-    const auto it = properties.find(key);
-    return it != properties.end() ? it->second : std::string();
-}
 
 static uint32_t toId(const std::string &text)
 {
@@ -60,321 +36,36 @@ static uint32_t toId(const std::string &text)
     return value <= UINT32_MAX ? uint32_t(value) : 0;
 }
 
-static bool isWatchedClass(const char *mediaClass)
-{
-    static const char *const classes[] = {"Audio/Source", "Audio/Source/Virtual", "Audio/Sink",
-                                          "Video/Source", "Stream/Input/Audio", "Stream/Input/Video"};
-    for (const char *watched : classes) {
-        if (std::strcmp(mediaClass, watched) == 0)
-            return true;
-    }
-    return false;
-}
-
-static bool isCamera(const Properties &properties)
-{
-    const std::string api = valueOf(properties, PW_KEY_DEVICE_API);
-    return valueOf(properties, PW_KEY_MEDIA_ROLE) == "Camera" || api == "v4l2" || api == "libcamera";
-}
-
-struct PipeWireCapture::Proxy {
-    PipeWireCapture *owner = nullptr;
-    uint32_t id = 0;
-    bool client = false;
-    pw_proxy *proxy = nullptr;
-    spa_hook listener {};
-    Properties properties;
-    bool running = false;
-};
-
-struct PipeWireCapture::Hooks {
-    spa_hook core {};
-    spa_hook registry {};
-};
-
-static const pw_core_events kCoreEvents = [] {
-    pw_core_events events {};
-    events.version = PW_VERSION_CORE_EVENTS;
-    events.error = [](void *data, uint32_t id, int, int result, const char *) {
-        if (id == PW_ID_CORE && (result == -EPIPE || result == -ECONNRESET))
-            static_cast<PipeWireCapture *>(data)->failSoon();
-    };
-    return events;
-}();
-
-static const pw_registry_events kRegistryEvents = [] {
-    pw_registry_events events {};
-    events.version = PW_VERSION_REGISTRY_EVENTS;
-    events.global = [](void *data, uint32_t id, uint32_t, const char *type, uint32_t version,
-                       const spa_dict *properties) {
-        static_cast<PipeWireCapture *>(data)->addGlobal(id, type, version, properties);
-    };
-    events.global_remove = [](void *data, uint32_t id) { static_cast<PipeWireCapture *>(data)->removeGlobal(id); };
-    return events;
-}();
-
-static const pw_node_events kNodeEvents = [] {
-    pw_node_events events {};
-    events.version = PW_VERSION_NODE_EVENTS;
-    events.info = [](void *data, const pw_node_info *info) {
-        auto *proxy = static_cast<PipeWireCapture::Proxy *>(data);
-        if (info->change_mask & PW_NODE_CHANGE_MASK_PROPS)
-            proxy->properties = toMap(info->props);
-        if (info->change_mask & PW_NODE_CHANGE_MASK_STATE)
-            proxy->running = info->state == PW_NODE_STATE_RUNNING;
-        proxy->owner->scheduleUpdate();
-    };
-    return events;
-}();
-
-static const pw_client_events kClientEvents = [] {
-    pw_client_events events {};
-    events.version = PW_VERSION_CLIENT_EVENTS;
-    events.info = [](void *data, const pw_client_info *info) {
-        auto *proxy = static_cast<PipeWireCapture::Proxy *>(data);
-        if (info->change_mask & PW_CLIENT_CHANGE_MASK_PROPS) {
-            proxy->properties = toMap(info->props);
-            proxy->owner->scheduleUpdate();
-        }
-    };
-    return events;
-}();
+/* akaOS gates microphone capture off by default and omits PipeWire/WirePlumber.
+ * Keep the capture-monitor interface intact with zero active audio captures. */
+struct PipeWireCapture::Proxy {};
+struct PipeWireCapture::Hooks {};
 
 PipeWireCapture::PipeWireCapture()
     : m_hooks(std::make_unique<Hooks>())
     , m_retry(core::mainLoop())
 {
-    pw_init(nullptr, nullptr);
-    m_retry.setSingleShot(true);
-    m_retry.onTimeout = [this] { connectToDaemon(); };
-    connectToDaemon();
 }
 
 PipeWireCapture::~PipeWireCapture()
 {
     *m_alive = false;
     m_retry.stop();
-    disconnectFromDaemon();
-    if (m_context)
-        pw_context_destroy(m_context);
-    if (m_loop) {
-        pw_loop_leave(m_loop);
-        pw_loop_destroy(m_loop);
-    }
-    pw_deinit();
 }
 
-void PipeWireCapture::failSoon()
-{
-    if (m_failurePending)
-        return;
-    m_failurePending = true;
-    core::mainLoop()->post([this, alive = m_alive] {
-        if (*alive)
-            fail();
-    });
-}
-
-void PipeWireCapture::connectToDaemon()
-{
-    if (m_core)
-        return;
-    m_failurePending = false;
-    if (!m_loop) {
-        m_loop = pw_loop_new(nullptr);
-        if (!m_loop) {
-            // Avoid retrying every second when PipeWire SPA loop creation itself is unavailable.
-            disconnectFromDaemon();
-            return;
-        }
-        pw_loop_enter(m_loop);
-    }
-    if (m_loop && !m_context)
-        m_context = pw_context_new(m_loop, nullptr, 0);
-    if (m_context) {
-        m_core = pw_context_connect(m_context,
-                                    pw_properties_new(PW_KEY_APP_NAME, "Onyx Privacy", PW_KEY_APP_ID,
-                                                      "org.onyx.Privacy", nullptr),
-                                    0);
-    }
-    if (!m_core) {
-        fail();
-        return;
-    }
-    pw_core_add_listener(m_core, &m_hooks->core, &kCoreEvents, this);
-    m_registry = pw_core_get_registry(m_core, PW_VERSION_REGISTRY, 0);
-    if (!m_registry) {
-        fail();
-        return;
-    }
-    pw_registry_add_listener(m_registry, &m_hooks->registry, &kRegistryEvents, this);
-    m_watch = core::mainLoop()->watch(pw_loop_get_fd(m_loop), EPOLLIN, [this](uint32_t) { iterate(); });
-}
-
-void PipeWireCapture::disconnectFromDaemon()
-{
-    if (m_watch) {
-        core::mainLoop()->unwatch(m_watch);
-        m_watch = 0;
-    }
-    std::vector<uint32_t> ids;
-    for (const auto &[id, proxy] : m_proxies)
-        ids.push_back(id);
-    for (uint32_t id : ids)
-        removeGlobal(id);
-    m_links.clear();
-    if (m_registry) {
-        spa_hook_remove(&m_hooks->registry);
-        pw_proxy_destroy(reinterpret_cast<pw_proxy *>(m_registry));
-        m_registry = nullptr;
-    }
-    if (m_core) {
-        spa_hook_remove(&m_hooks->core);
-        pw_core_disconnect(m_core);
-        m_core = nullptr;
-    }
-    update();
-}
-
-void PipeWireCapture::iterate()
-{
-    if (!m_loop || m_iterating)
-        return;
-    m_iterating = true;
-    const int result = pw_loop_iterate(m_loop, 0);
-    m_iterating = false;
-    if (result < 0 && result != -EINTR)
-        failSoon();
-}
-
-void PipeWireCapture::fail()
-{
-    disconnectFromDaemon();
-    m_retry.start(std::chrono::seconds(1));
-}
-
-void PipeWireCapture::addGlobal(uint32_t id, const char *type, uint32_t version, const void *dict)
-{
-    const auto *properties = static_cast<const spa_dict *>(dict);
-    if (!properties)
-        return;
-    if (std::strcmp(type, PW_TYPE_INTERFACE_Link) == 0) {
-        const char *output = spa_dict_lookup(properties, PW_KEY_LINK_OUTPUT_NODE);
-        const char *input = spa_dict_lookup(properties, PW_KEY_LINK_INPUT_NODE);
-        if (output && input && toId(output) && toId(input)) {
-            m_links[id] = {toId(output), toId(input)};
-            scheduleUpdate();
-        }
-        return;
-    }
-    const bool client = std::strcmp(type, PW_TYPE_INTERFACE_Client) == 0;
-    if (!client) {
-        const char *mediaClass = spa_dict_lookup(properties, PW_KEY_MEDIA_CLASS);
-        if (std::strcmp(type, PW_TYPE_INTERFACE_Node) != 0 || !mediaClass || !isWatchedClass(mediaClass))
-            return;
-    }
-    if (m_proxies.count(id))
-        return;
-    auto *bound = static_cast<pw_proxy *>(pw_registry_bind(
-            m_registry, id, type, std::min(version, uint32_t(client ? PW_VERSION_CLIENT : PW_VERSION_NODE)), 0));
-    if (!bound)
-        return;
-    auto proxy = std::make_unique<Proxy>();
-    proxy->owner = this;
-    proxy->id = id;
-    proxy->client = client;
-    proxy->proxy = bound;
-    proxy->properties = toMap(properties);
-    Proxy *raw = proxy.get();
-    m_proxies[id] = std::move(proxy);
-    if (client)
-        pw_client_add_listener(reinterpret_cast<pw_client *>(bound), &raw->listener, &kClientEvents, raw);
-    else
-        pw_node_add_listener(reinterpret_cast<pw_node *>(bound), &raw->listener, &kNodeEvents, raw);
-}
-
-void PipeWireCapture::removeGlobal(uint32_t id)
-{
-    if (const auto it = m_proxies.find(id); it != m_proxies.end()) {
-        spa_hook_remove(&it->second->listener);
-        pw_proxy_destroy(it->second->proxy);
-        m_proxies.erase(it);
-        scheduleUpdate();
-    }
-    if (m_links.erase(id))
-        scheduleUpdate();
-}
-
-void PipeWireCapture::scheduleUpdate()
-{
-    if (m_updatePending)
-        return;
-    m_updatePending = true;
-    core::mainLoop()->post([this, alive = m_alive] {
-        if (*alive)
-            update();
-    });
-}
-
-void PipeWireCapture::update()
-{
-    m_updatePending = false;
-    DeviceUses uses;
-    for (const auto &[id, stream] : m_proxies) {
-        if (stream->client || !stream->running)
-            continue;
-        const Properties &properties = stream->properties;
-        if (!valueOf(properties, PW_KEY_MEDIA_CLASS).starts_with("Stream/Input/"))
-            continue;
-        if (valueOf(properties, PW_KEY_NODE_NAME).starts_with("onyx.internal.")
-            || valueOf(properties, PW_KEY_STREAM_MONITOR) == "true" || properties.count(PW_KEY_NODE_LINK_GROUP))
-            continue;
-        for (const auto &[linkId, link] : m_links) {
-            if (link.second != stream->id)
-                continue;
-            const auto source = m_proxies.find(link.first);
-            if (source == m_proxies.end() || source->second->client)
-                continue;
-            const std::string mediaClass = valueOf(source->second->properties, PW_KEY_MEDIA_CLASS);
-            std::optional<DeviceUse::Kind> kind;
-            if (mediaClass == "Video/Source" && isCamera(source->second->properties))
-                kind = DeviceUse::Camera;
-            else if (mediaClass.starts_with("Audio/Source"))
-                kind = DeviceUse::Microphone;
-            else if (mediaClass == "Audio/Sink")
-                kind = DeviceUse::SystemAudio;
-            if (!kind)
-                continue;
-            const DeviceUse use = useOf(stream.get(), *kind);
-            if (std::find(uses.begin(), uses.end(), use) == uses.end())
-                uses.push_back(use);
-        }
-    }
-    std::sort(uses.begin(), uses.end(), [](const DeviceUse &a, const DeviceUse &b) {
-        return std::tie(a.kind, a.pid, a.appId, a.name) < std::tie(b.kind, b.pid, b.appId, b.name);
-    });
-    if (uses != m_uses) {
-        m_uses = std::move(uses);
-        usesChanged();
-    }
-}
-
-DeviceUse PipeWireCapture::useOf(const Proxy *stream, DeviceUse::Kind kind) const
+void PipeWireCapture::failSoon() {}
+void PipeWireCapture::connectToDaemon() {}
+void PipeWireCapture::disconnectFromDaemon() {}
+void PipeWireCapture::iterate() {}
+void PipeWireCapture::fail() {}
+void PipeWireCapture::addGlobal(uint32_t, const char *, uint32_t, const void *) {}
+void PipeWireCapture::removeGlobal(uint32_t) {}
+void PipeWireCapture::scheduleUpdate() {}
+void PipeWireCapture::update() {}
+DeviceUse PipeWireCapture::useOf(const Proxy *, DeviceUse::Kind kind) const
 {
     DeviceUse use;
     use.kind = kind;
-    const auto client = m_proxies.find(toId(valueOf(stream->properties, PW_KEY_CLIENT_ID)));
-    const Properties clientProperties =
-            client != m_proxies.end() && client->second->client ? client->second->properties : Properties();
-    // A PulseAudio application's connection is pipewire-pulse's, so its own
-    // process id is only the one it reports. Any other reported id may be a
-    // sandbox's own, so the socket's peer is trusted instead.
-    const bool pulse = valueOf(clientProperties, PW_KEY_CLIENT_API) == "pipewire-pulse";
-    use.pid = toId(valueOf(clientProperties, pulse ? PW_KEY_APP_PROCESS_ID : PW_KEY_SEC_PID));
-    use.appId = valueOf(clientProperties, "pipewire.access.portal.app_id");
-    use.name = valueOf(stream->properties, PW_KEY_APP_NAME);
-    if (use.name.empty())
-        use.name = valueOf(clientProperties, PW_KEY_APP_NAME);
     return use;
 }
 

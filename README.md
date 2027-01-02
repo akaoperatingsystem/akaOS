@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/akaOS-v0.9.31-blue.svg" alt="akaOS Version">
-  <img src="https://img.shields.io/badge/XSCore-v0.8.31-green.svg" alt="XSCore Version">
+  <img src="https://img.shields.io/badge/akaOS-v0.9.32-blue.svg" alt="akaOS Version">
+  <img src="https://img.shields.io/badge/XSCore-v0.8.32-green.svg" alt="XSCore Version">
   <img src="https://img.shields.io/badge/License-BSD--3--Clause-blue.svg" alt="License">
   <img src="https://img.shields.io/github/stars/akaoperatingsystem/akaOS?style=social" alt="GitHub Stars">
 </p>
@@ -38,6 +38,7 @@ akaOS runs entirely on its own microkernel, freestanding C runtime library (libc
 | **Security** | Boot-time KASLR, Seccomp-BPF syscall filtering, fine-grained POSIX Capabilities. |
 | **Storage** | Native drivers for NVMe, AHCI/SATA, ATA, FDC; persistent akaFS overlay. |
 | **Graphics** | DRM/KMS engine, VirtIO-GPU acceleration, hardened Onyx Wayland desktop (Skia/Qt6) and Lumen compositor. |
+| **Audio** | Kernel PCM HAL (`audio_device_t`), VirtIO-Sound / Intel HDA / AC97 DMA drivers, `aka-audiod` mixer daemon, `libaka_audio`, CLI tools (`akavol`, `akaplay`, `audio-test`), and Onyx Sound UI. |
 | **Network** | VirtIO-Net driver, TCP/UDP BSD sockets, ARP/IPv4 packet routing. |
 | **Self-Hosting** | Native `make`, GNU Binutils, and native C compiler drivers (`cc`, `gcc`). |
 
@@ -66,9 +67,14 @@ akaOS runs entirely on its own microkernel, freestanding C runtime library (libc
 # 2. Build akaOS with the Onyx Desktop (or --desktop none for headless console)
 ./build.sh --arch x86_64 --desktop onyx
 
-# 3. Boot akaOS in QEMU
-./run.sh --arch x86_64 --desktop onyx
+# 3. Boot akaOS in QEMU (select audio with --audio auto|virtio|hda|ac97|none)
+./run.sh --arch x86_64 --desktop onyx --audio auto
+
+# Record QEMU audio output to a WAV file (48 kHz stereo S16LE) for automated verification
+AKAOS_AUDIO_WAV=build/out.wav ./run.sh --arch x86_64 --desktop none --audio virtio --display-mode headless
 ```
+
+`--audio` supports `auto` (default: `virtio` on `x86_64`), `virtio` (`virtio-sound-pci`), `hda` (`ich9-intel-hda` + `hda-duplex`), `ac97` (`AC97`), and `none` (silent no-device mode). Capture/microphone remains muted and gated by default. VirtIO-Sound, Intel HDA, AC97, and no-device mode are verified via headless QEMU WAV capture and Onyx UI checks; physical bare-metal PCs/laptops, VirtualBox, and VMware remain unverified on real hardware, and non-x86 targets currently build in no-device mode.
 
 The public forked Onyx Desktop source tree is published at **[akaoperatingsystem/onyx](https://github.com/akaoperatingsystem/onyx)** and tracked under [`onyx/`](onyx). See **[docs/BUILDING.md](docs/BUILDING.md)** for complete firmware, boot mode, and architecture flags.
 

@@ -1,4 +1,5 @@
 #include <xscore/acpi.h>
+#include <xscore/audio.h>
 #include <xscore/serial.h>
 
 void *memset(void *destination, int value, size_t count);
@@ -353,6 +354,7 @@ int xscore_acpi_sleep(int state) {
     }
     if (state == 4) {
         if (g_acpi.fadt_present && g_acpi.pm1a_cnt_blk != 0) {
+            xscore_audio_suspend_all();
             uint16_t val_a = (uint16_t)(((uint16_t)g_acpi.slp_typa_s4 << 10) | (1U << 13));
             acpi_out16(g_acpi.pm1a_cnt_blk, val_a);
             return 1;
@@ -362,6 +364,7 @@ int xscore_acpi_sleep(int state) {
 }
 
 void xscore_acpi_shutdown(void) {
+    xscore_audio_shutdown_all();
     if (g_acpi.fadt_present && g_acpi.pm1a_cnt_blk != 0) {
         /* If system requires ACPI enable command, issue it */
         if (g_acpi.smi_cmd && g_acpi.acpi_enable) {
@@ -385,6 +388,7 @@ void xscore_acpi_shutdown(void) {
 }
 
 void xscore_acpi_reboot(void) {
+    xscore_audio_shutdown_all();
     if (g_acpi.reset_supported && g_acpi.reset_address != 0) {
         if (g_acpi.reset_space_id == 1) {
             /* System I/O */

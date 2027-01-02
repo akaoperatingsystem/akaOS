@@ -1208,7 +1208,10 @@ int xscore_vfs_install_devfs(void) {
         !xscore_vfs_add_character_device("/dev/input/event0", 0600) ||
         !xscore_vfs_add_character_device("/dev/ptmx", 0666) ||
         !xscore_vfs_add_character_device("/dev/audio", 0666) ||
+        !xscore_vfs_add_character_device("/dev/audio0", 0666) ||
         !xscore_vfs_add_character_device("/dev/dsp", 0666) ||
+        !xscore_vfs_add_character_device("/dev/dsp0", 0666) ||
+        !xscore_vfs_add_character_device("/dev/audioctl", 0666) ||
         !xscore_vfs_add_character_device("/dev/gpu0", 0666) ||
         !xscore_vfs_add_character_device("/dev/dri/card0", 0600) ||
         !xscore_vfs_add_character_device("/dev/net", 0666))
@@ -1394,7 +1397,10 @@ enum xscore_device_kind xscore_vfs_device_kind_at(uint32_t cwd_node,
         {"/dev/input/event0", XSCORE_DEVICE_INPUT_EVENT0},
         {"/dev/ptmx", XSCORE_DEVICE_PTMX},
         {"/dev/audio", XSCORE_DEVICE_AUDIO},
+        {"/dev/audio0", XSCORE_DEVICE_AUDIO},
         {"/dev/dsp", XSCORE_DEVICE_AUDIO},
+        {"/dev/dsp0", XSCORE_DEVICE_AUDIO},
+        {"/dev/audioctl", XSCORE_DEVICE_AUDIO},
         {"/dev/gpu0", XSCORE_DEVICE_GPU0},
         {"/dev/dri/card0", XSCORE_DEVICE_GPU0},
         {"/dev/nvme0n1", XSCORE_DEVICE_NVME0N1},

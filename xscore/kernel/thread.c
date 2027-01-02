@@ -843,6 +843,17 @@ int xscore_thread_wake(uint64_t thread_id) {
     return 1;
 }
 
+static int thread_is_running_on_any_cpu_locked(uint32_t index) {
+    uint32_t cpus = xscore_smp_cpu_count();
+    if (cpus == 0 || cpus > SMP_MAX_CPUS) cpus = SMP_MAX_CPUS;
+    for (uint32_t cpu = 0; cpu < cpus; ++cpu) {
+        if (__atomic_load_n(&per_core_current_thread[cpu], __ATOMIC_ACQUIRE) == index) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int xscore_thread_reap(uint64_t thread_id) {
     if (!threads_initialized || thread_id == 0) return 0;
     /* Reserve the TCB before releasing its stacks.  Reaping can be initiated
@@ -856,7 +867,7 @@ int xscore_thread_reap(uint64_t thread_id) {
         struct xscore_thread *candidate = &threads[index];
         if (candidate->id != thread_id ||
             candidate->state != XSCORE_THREAD_EXITED ||
-            index == current_thread_index) continue;
+            thread_is_running_on_any_cpu_locked(index)) continue;
         candidate->state = XSCORE_THREAD_REAPING;
         thread = candidate;
         break;
@@ -975,7 +986,7 @@ static void reap_detached_threads(void) {
         for (uint32_t index = 1; index < XSCORE_MAX_THREADS; ++index) {
             struct xscore_thread *thread = &threads[index];
             if (thread->state == XSCORE_THREAD_EXITED && thread->detached &&
-                index != current_thread_index) {
+                !thread_is_running_on_any_cpu_locked(index)) {
                 thread_id = thread->id;
                 break;
             }

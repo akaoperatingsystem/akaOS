@@ -1953,6 +1953,45 @@ build_user_program palette "$ROOT_DIR/userspace/bin/palette/main.c" PALETTE.ELF
 build_user_program terminal "$ROOT_DIR/userspace/bin/terminal/main.c" TERMINAL.ELF
 build_user_program notify "$ROOT_DIR/userspace/bin/notify/main.c" NOTIFY.ELF
 build_user_program beep "$ROOT_DIR/userspace/bin/beep/main.c" BEEP.ELF
+
+# Build lightweight hardened audio client library (libaka_audio.a + libaka_audio.so)
+clang --target=x86_64-unknown-none-elf \
+    -std=c17 -O2 -Wall -Wextra -Werror -Wformat -Wformat-security \
+    -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
+    -ffunction-sections -fdata-sections -mno-red-zone -mcmodel=small \
+    -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
+    -c "$ROOT_DIR/userspace/libaka_audio/aka_audio.c" -o "$BUILD_DIR/libaka_audio.o"
+rm -f "$BUILD_DIR/libaka_audio.a"
+llvm-ar rcs "$BUILD_DIR/libaka_audio.a" "$BUILD_DIR/libaka_audio.o"
+ld.lld -m elf_x86_64 -nostdlib -shared -s -soname libaka_audio.so --hash-style=gnu \
+    --gc-sections -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
+    "$BUILD_DIR/libaka_audio.o" "$BUILD_DIR/libc.so.6" -o "$BUILD_DIR/libaka_audio.so"
+
+build_audio_program() {
+    local name="$1"
+    local source="$2"
+    local output="$3"
+    local opt_flag="${4:--O2}"
+    local main_object="$BUILD_DIR/user-$name-main.o"
+    clang --target=x86_64-unknown-none-elf \
+        -std=c17 "$opt_flag" -Wall -Wextra -Werror -Wformat -Wformat-security \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
+        -ffunction-sections -fdata-sections -mno-red-zone -mcmodel=small \
+        -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
+        -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
+        -c "$source" -o "$main_object"
+    ld.lld -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack \
+        -z max-page-size=0x1000 --strip-all \
+        -T "$ROOT_DIR/userspace/linker/user.ld" \
+        "$BUILD_DIR/user-crt0.o" "$main_object" \
+        --whole-archive "$BUILD_DIR/user-libc-crt_init.o" --no-whole-archive \
+        "$BUILD_DIR/libaka_audio.a" "$BUILD_DIR/libc.a" \
+        -o "$BUILD_DIR/$output"
+}
+build_audio_program aka-audiod "$ROOT_DIR/userspace/bin/aka-audiod/main.c" AKA_AUDIOD.ELF -O3
+build_audio_program akavol "$ROOT_DIR/userspace/bin/akavol/main.c" AKAVOL.ELF -O2
+build_audio_program akaplay "$ROOT_DIR/userspace/bin/akaplay/main.c" AKAPLAY.ELF -O2
+build_audio_program audio-test "$ROOT_DIR/userspace/bin/audio-test/main.c" AUDIO_TEST.ELF -O2
 build_user_program ping "$ROOT_DIR/userspace/bin/ping/main.c" PING.ELF
 build_user_program netstat "$ROOT_DIR/userspace/bin/netstat/main.c" NETSTAT.ELF
 build_user_program tty "$ROOT_DIR/userspace/bin/tty/main.c" TTY.ELF
@@ -2515,7 +2554,7 @@ if [[ "$target_desktop" == "onyx" ]]; then
     echo "[BUILD] Hardened Onyx desktop and native application suite"
     bash "$ROOT_DIR/tools/build-onyx.sh" --stage "${AKAOS_ONYX_STAGE_ARG:-all}"
 fi
-for image in HELLO.ELF HELLO_PIE.ELF CAT.ELF LS.ELF DIR.ELF DIRCOLORS.ELF DIRNAME.ELF GREP.ELF HEAD.ELF TAIL.ELF WC.ELF UNAME.ELF AKAFETCH.ELF WHOAMI.ELF TOUCH.ELF MKDIR.ELF RM.ELF CP.ELF MV.ELF PWD.ELF ECHO.ELF CLEAR.ELF SYNC.ELF CHMOD.ELF CHOWN.ELF TED.ELF INIT.ELF LOGIN.ELF SU.ELF PASSWD.ELF REBOOT.ELF POWEROFF.ELF LUMEN.ELF PALETTE.ELF TERMINAL.ELF BEEP.ELF PING.ELF NETSTAT.ELF TTY.ELF STTY.ELF PS.ELF AKASH.ELF NSLOOKUP.ELF CURL.ELF PKG.ELF WGET.ELF HTTPD.ELF AKAOS_CONFIG.ELF SYSMON.ELF IP.ELF MOUNT.ELF UMOUNT.ELF TELNETD.ELF TFTPD.ELF TFTP.ELF STARTLXQT.ELF NOTEPAD.ELF TASKMGR.ELF WEBVIEWER.ELF STATUS_CGI.ELF LESS.ELF MORE.ELF FIND.ELF SORT.ELF UNIQ.ELF XARGS.ELF TEST.ELF SSHD.ELF SSH.ELF SLEEP.ELF WHICH.ELF ENV.ELF CUT.ELF TR.ELF DF.ELF DU.ELF KILL.ELF PKILL.ELF UPTIME.ELF FREE.ELF VMSTAT.ELF WATCH.ELF SED.ELF DIFF.ELF DIFF3.ELF CMP.ELF PATCH.ELF TAR.ELF CPIO.ELF CRON.ELF CROND.ELF CRONTAB.ELF CSPLIT.ELF DATE.ELF DC.ELF DECLARE.ELF DD.ELF DDRESCUE.ELF DDRESCUELOG.ELF GZIP.ELF GUNZIP.ELF HISTORY.ELF HOSTNAME.ELF ROUTE.ELF TRACEROUTE.ELF DIG.ELF ARP.ELF LSCPU.ELF LSPCI.ELF GPUINFO.ELF SNDINFO.ELF ACPI.ELF DLTEST.ELF DISPLAY_PROTOCOLS.ELF; do
+for image in HELLO.ELF HELLO_PIE.ELF CAT.ELF LS.ELF DIR.ELF DIRCOLORS.ELF DIRNAME.ELF GREP.ELF HEAD.ELF TAIL.ELF WC.ELF UNAME.ELF AKAFETCH.ELF WHOAMI.ELF TOUCH.ELF MKDIR.ELF RM.ELF CP.ELF MV.ELF PWD.ELF ECHO.ELF CLEAR.ELF SYNC.ELF CHMOD.ELF CHOWN.ELF TED.ELF INIT.ELF LOGIN.ELF SU.ELF PASSWD.ELF REBOOT.ELF POWEROFF.ELF LUMEN.ELF PALETTE.ELF TERMINAL.ELF BEEP.ELF AKA_AUDIOD.ELF AKAVOL.ELF AKAPLAY.ELF AUDIO_TEST.ELF PING.ELF NETSTAT.ELF TTY.ELF STTY.ELF PS.ELF AKASH.ELF NSLOOKUP.ELF CURL.ELF PKG.ELF WGET.ELF HTTPD.ELF AKAOS_CONFIG.ELF SYSMON.ELF IP.ELF MOUNT.ELF UMOUNT.ELF TELNETD.ELF TFTPD.ELF TFTP.ELF STARTLXQT.ELF NOTEPAD.ELF TASKMGR.ELF WEBVIEWER.ELF STATUS_CGI.ELF LESS.ELF MORE.ELF FIND.ELF SORT.ELF UNIQ.ELF XARGS.ELF TEST.ELF SSHD.ELF SSH.ELF SLEEP.ELF WHICH.ELF ENV.ELF CUT.ELF TR.ELF DF.ELF DU.ELF KILL.ELF PKILL.ELF UPTIME.ELF FREE.ELF VMSTAT.ELF WATCH.ELF SED.ELF DIFF.ELF DIFF3.ELF CMP.ELF PATCH.ELF TAR.ELF CPIO.ELF CRON.ELF CROND.ELF CRONTAB.ELF CSPLIT.ELF DATE.ELF DC.ELF DECLARE.ELF DD.ELF DDRESCUE.ELF DDRESCUELOG.ELF GZIP.ELF GUNZIP.ELF HISTORY.ELF HOSTNAME.ELF ROUTE.ELF TRACEROUTE.ELF DIG.ELF ARP.ELF LSCPU.ELF LSPCI.ELF GPUINFO.ELF SNDINFO.ELF ACPI.ELF DLTEST.ELF DISPLAY_PROTOCOLS.ELF; do
     # ET_DYN hello-pie legitimately carries relative relocations; the kernel
     # applies those at its fixed native load base. Reject only relocation
     # kinds outside that bounded ABI instead of rejecting the section itself.
@@ -3806,6 +3845,11 @@ python3 "$ROOT_DIR/tools/mkinitramfs.py" "$BUILD_DIR/initramfs.img" $(get_initra
     --file "/bin/poweroff:$BUILD_DIR/POWEROFF.ELF:exec" \
     --file "/bin/notify:$BUILD_DIR/NOTIFY.ELF:exec" \
     --file "/bin/beep:$BUILD_DIR/BEEP.ELF:exec" \
+    --file "/bin/aka-audiod:$BUILD_DIR/AKA_AUDIOD.ELF:exec" \
+    --file "/bin/akavol:$BUILD_DIR/AKAVOL.ELF:exec" \
+    --file "/bin/akaplay:$BUILD_DIR/AKAPLAY.ELF:exec" \
+    --file "/bin/audio-test:$BUILD_DIR/AUDIO_TEST.ELF:exec" \
+    --file "/lib/libaka_audio.so:$BUILD_DIR/libaka_audio.so:0444" \
     --file "/bin/ping:$BUILD_DIR/PING.ELF:exec" \
     --file "/bin/netstat:$BUILD_DIR/NETSTAT.ELF:exec" \
     --file "/bin/tty:$BUILD_DIR/TTY.ELF:exec" \
@@ -4074,6 +4118,9 @@ XSCORE_C_SOURCES=(
     "$ROOT_DIR/xscore/kernel/page_cache.c"
     "$ROOT_DIR/xscore/kernel/audio.c"
     "$ROOT_DIR/xscore/kernel/audio_linux.c"
+    "$ROOT_DIR/xscore/drivers/audio/virtio_snd.c"
+    "$ROOT_DIR/xscore/drivers/audio/intel_hda.c"
+    "$ROOT_DIR/xscore/drivers/audio/ac97.c"
     "$ROOT_DIR/xscore/kernel/net.c"
     "$ROOT_DIR/xscore/kernel/net_core.c"
     "$ROOT_DIR/xscore/kernel/net_virtio_bridge.c"

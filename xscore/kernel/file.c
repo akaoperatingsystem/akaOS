@@ -1161,6 +1161,12 @@ int64_t xscore_fd_ioctl(struct xscore_fd_table *table, int descriptor,
         file_put(file);
         return 0;
     }
+    if (file->flags & FILE_AUDIO) {
+        int64_t res = xscore_audio_ioctl(request, argument);
+        file_operation_release(file, operation_flags);
+        file_put(file);
+        return res;
+    }
     if (file->flags & FILE_NET) {
         if (request == AKAOS_SIOCGIFSTATS) {
             xscore_net_get_stats((struct akaos_net_stats *)argument);
@@ -2143,7 +2149,9 @@ static int16_t fd_poll_file(struct xscore_file *file, int16_t events) {
         if (file->flags & FILE_READABLE) ready |= AKAOS_POLLIN;
         if (file->flags & FILE_WRITABLE) ready |= AKAOS_POLLOUT;
     } else if (file->flags & FILE_AUDIO) {
-        if (file->flags & FILE_READABLE) ready |= AKAOS_POLLIN;
+        if ((file->flags & FILE_READABLE) && xscore_audio_poll_read_ready()) {
+            ready |= AKAOS_POLLIN;
+        }
         if ((file->flags & FILE_WRITABLE) && xscore_audio_poll_write_ready()) {
             ready |= AKAOS_POLLOUT;
         }

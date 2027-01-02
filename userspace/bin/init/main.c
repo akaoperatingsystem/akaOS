@@ -65,6 +65,12 @@ int main(int argc, char **argv) {
         if (spawn(system_bus_path, session_bus_argv) < 0) {
             write_str(STDERR_FILENO, "init: unable to start session D-Bus bus\n");
         }
+
+        if (access("/bin/aka-audiod", X_OK) == 0) {
+            char audio_path[20] = "/bin/aka-audiod";
+            char *audio_argv[2] = {audio_path, NULL};
+            (void)spawn(audio_path, audio_argv);
+        }
     } else {
         write_str(STDOUT_FILENO, "init: low-RAM mode active (<= 32MB detected): deferring background daemons\n");
     }

@@ -16,6 +16,7 @@
 #include <xscore/virtio_blk.h>
 #include <xscore/vmm.h>
 #include <xscore/vfs.h>
+#include <akaos/audio.h>
 #include <akaos/errno.h>
 #include <akaos/fs.h>
 #include <akaos/mman.h>
@@ -2084,10 +2085,36 @@ if (number == AKAOS_SYSCALL_FCHMOD || number == AKAOS_SYSCALL_FCHOWN) {
             size = sizeof(struct akaos_net_stats);
         } else if (argument1 == AKAOS_FIONREAD) {
             size = sizeof(int);
+        } else if (argument1 == AKAOS_AUDIO_GET_CAPS) {
+            size = sizeof(struct akaos_audio_device_info);
+        } else if (argument1 == AKAOS_AUDIO_LIST_DEVICES) {
+            size = sizeof(struct akaos_audio_device_list);
+        } else if (argument1 == AKAOS_AUDIO_GET_ACTIVE ||
+                   argument1 == AKAOS_AUDIO_GET_VOLUME ||
+                   argument1 == AKAOS_AUDIO_GET_MUTE) {
+            size = sizeof(uint32_t);
+        } else if (argument1 == AKAOS_AUDIO_SET_ACTIVE ||
+                   argument1 == AKAOS_AUDIO_SET_VOLUME ||
+                   argument1 == AKAOS_AUDIO_SET_MUTE ||
+                   argument1 == AKAOS_AUDIO_STOP ||
+                   argument1 == AKAOS_AUDIO_DRAIN) {
+            size = sizeof(uint32_t);
+            input = 1;
+        } else if (argument1 == SND_SET_PARAMS ||
+                   argument1 == AKAOS_AUDIO_SET_PARAMS) {
+            size = sizeof(audio_params_t);
+            input = 1;
+        } else if (argument1 == SND_GET_PARAMS ||
+                   argument1 == AKAOS_AUDIO_GET_PARAMS) {
+            size = sizeof(audio_params_t);
+        } else if (argument1 == AKAOS_AUDIO_GET_POS) {
+            size = sizeof(struct akaos_audio_pos);
         } else {
             return (uint64_t)-AKAOS_EINVAL;
         }
-        uint8_t value[64];
+        uint8_t value[1024];
+        if (size > sizeof(value)) return (uint64_t)-AKAOS_EINVAL;
+        for (size_t zi = 0; zi < size; ++zi) value[zi] = 0;
         if (input && !xscore_copy_from_user(value, argument2, size)) {
             return (uint64_t)-AKAOS_EFAULT;
         }

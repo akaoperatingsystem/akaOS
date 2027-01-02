@@ -1,12 +1,9 @@
-// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
 // SPDX-License-Identifier: BSD-3-Clause
 
 #pragma once
 
 #include <memory>
 #include <vector>
-
-#include <pipewire/pipewire.h>
 
 #include "base/signal.h"
 #include "onyx/audio/audio_object.h"
@@ -15,8 +12,7 @@ namespace onyx::audio {
 
 class Backend;
 
-// The peak level of a sink or source, read through a capture stream of its
-// own while a target is set.
+// Reads live peak level published by aka-audiod (no silent capture stream opened).
 class VolumeMonitor
 {
 public:
@@ -28,7 +24,6 @@ public:
 
     std::shared_ptr<AudioObject> target() const { return m_target.lock(); }
     void setTarget(const std::shared_ptr<AudioObject>& target);
-    // 0 to 1, falling at 30 dB/s.
     double volume() const { return m_volume; }
     bool isAvailable() const { return m_available; }
 
@@ -37,16 +32,8 @@ public:
     base::Signal<> availableChanged;
 
 private:
-    static const pw_stream_events streamEvents;
-    void stop();
-    void process();
-    void updateVolume(double volume);
-    void updateAvailable(bool available);
-
     std::shared_ptr<Backend> m_backend;
     std::weak_ptr<AudioObject> m_target;
-    pw_stream* m_stream = nullptr;
-    spa_hook m_listener{};
     double m_volume = 0.0;
     bool m_available = false;
     std::vector<base::Subscription> m_subscriptions;

@@ -1,4 +1,5 @@
 #include <akaos/account.h>
+#include <akaos/audio_ipc.h>
 #include <akaos/dbus.h>
 #include <akaos/display.h>
 #include <errno.h>
@@ -143,6 +144,25 @@ static void ensure_dir_owned(const char *path, mode_t mode, uid_t uid, gid_t gid
         (void)mkdir(path, mode);
     (void)chmod(path, mode);
     (void)chown(path, uid, gid);
+}
+
+static void trigger_startup_chime(void) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return;
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    strcpy(addr.sun_path, AKA_AUDIOD_SOCKET_PATH);
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
+        struct aka_audio_ipc_hdr hdr;
+        hdr.magic = AKA_AUDIOD_IPC_MAGIC;
+        hdr.version = AKA_AUDIOD_IPC_VERSION;
+        hdr.type = AKA_AUDIO_MSG_PLAY_CHIME;
+        hdr.stream_id = 0;
+        hdr.payload_len = 0;
+        (void)send(fd, &hdr, sizeof(hdr), 0);
+    }
+    close(fd);
 }
 
 static void transfer_seat_devices(uid_t uid, gid_t gid) {
@@ -1270,6 +1290,7 @@ static void run_user_session(const struct akaos_account *acct) {
     }
 
     if (session_pid > 0) {
+        trigger_startup_chime();
         printf("onyx-dm: session started for %s (uid=%u)\n",
                acct->name, (unsigned)acct->uid);
         fflush(stdout);

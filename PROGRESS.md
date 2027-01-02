@@ -1,7 +1,7 @@
 # akaOS Development Progress & Hardware Roadmap
 
-[![akaOS Version](https://img.shields.io/badge/akaOS-v0.9.31-blue.svg)](sdk/include/akaos/version.h)
-[![XSCore Version](https://img.shields.io/badge/XSCore-v0.8.31-green.svg)](sdk/include/akaos/version.h)
+[![akaOS Version](https://img.shields.io/badge/akaOS-v0.9.32-blue.svg)](sdk/include/akaos/version.h)
+[![XSCore Version](https://img.shields.io/badge/XSCore-v0.8.32-green.svg)](sdk/include/akaos/version.h)
 [![Architecture Parity](https://img.shields.io/badge/Architectures-6%2F6%20Passed-brightgreen.svg)](tools/build-arch-smoke.sh)
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD--3--Clause-blue.svg)](LICENSE)
 
@@ -168,3 +168,18 @@ The following table provides verified **Before vs. After** metrics demonstrating
 | **XFIXES** | QueryVersion, SelectCursorInput, GetCursorImage, ExpandMacros, SetCursorName, GetCursorName | (Completed) [██████████] 100% |
 | **X-DAMAGE** | QueryVersion, Create, Destroy, Subtract, Add, and the DamageNotify event when a watched window is drawn into | (Completed) [██████████] 100% |
 | **MIT-SHM** | Needs System V shared memory in the kernel, which is still a stub in the C library | (Open) [░░░░░░░░░░] 0% |
+
+---
+
+## 14. Audio Stack & Mixing Subsystem Matrix
+
+| Audio Component | Implementation Details | Verified Status |
+| :--- | :--- | :--- |
+| **Kernel Audio HAL** | `audio_device_t` PCM passthrough registry (`VirtIO-Sound` > `Intel HDA` > `AC97`), `/dev/audio0`, `/dev/dsp0`, `/dev/audioctl`, `/proc/asound/cards`, `poll()` wakeup, 48 kHz / 44.1 kHz S16LE, silent no-device fallback | (QEMU Verified) |
+| **VirtIO-Sound (`virtio_snd`)** | VirtIO 1.2 PCI (`0x1AF4:0x1059`), `controlq`/`eventq`/`txq`/`rxq`, interrupt-driven PCM ring recycling; verified under `-smp 4` via `AKAOS_AUDIO_WAV` | (QEMU Verified) |
+| **Intel HDA (`intel_hda`)** | CORB/RIRB rings, AFG widget graph discovery, EAPD/amp gain inheritance, BDL DMA stream descriptors with bounded reset timeouts | (QEMU Verified) |
+| **AC97 (`ac97`)** | NAM/NABM BAR I/O, codec reset, VRA sample rate setup, 32-entry BDL DMA ring with wrap-safe `CIV`/`PICB` tracking | (QEMU Verified) |
+| **Mixing Daemon (`aka-audiod`)** | `AF_UNIX` IPC (`/run/aka-audiod.sock`), zero network listeners, saturating `int32 -> int16` multi-stream mixing, linear resampling, master volume/mute, auto-suspend, capture muted/gated by default | (QEMU Verified) |
+| **Client SDK & CLI Tools** | `libaka_audio` (`sdk/include/akaos/aka_audio.h`), `akavol`, hardened RIFF/WAVE `akaplay` (`--direct`), `audio-test` (`--sweep`, `--direct`) | (QEMU Verified) |
+| **Onyx Audio UI & Chime** | PipeWire-free `libonyx-audio-client` (`libaka_audio`), status bar icon/popup, `onyx-settings` Sound page (`Mute output`, `Play startup chime`, `Test sound`), non-blocking startup chime; zero speaker UI in `--desktop none` | (QEMU Verified) |
+| **Bare-Metal & Other VMs** | Physical PCs/laptops (Realtek/Intel/Conexant HDA), VirtualBox, and VMware audio paths; non-x86 targets currently compile in no-device mode | (Pending Hardware) |

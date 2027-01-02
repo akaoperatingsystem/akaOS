@@ -11,6 +11,9 @@
  */
 #define XSCORE_IRQ_BASE        32
 #define XSCORE_IRQ_TIMER       32
+#define XSCORE_IRQ_VIRTIO_SND  45
+#define XSCORE_IRQ_INTEL_HDA   46
+#define XSCORE_IRQ_AC97        47
 #define XSCORE_IRQ_SPURIOUS    255
 #define XSCORE_IRQ_RESCHEDULE  254
 #define XSCORE_IRQ_TLB_SHOOTDOWN 253
@@ -34,5 +37,8 @@ void xscore_apic_eoi(void);
 uint32_t xscore_apic_id(void);
 /* Route a legacy ISA source to the BSP, respecting MADT overrides. */
 int xscore_irq_route_isa(uint8_t irq);
+/* Route an arbitrary GSI (e.g. PCI INTx) to a fixed vector on the BSP. */
+int xscore_irq_route_gsi(uint32_t gsi, uint8_t vector, int active_low,
+                         int level_triggered);
 
 #endif

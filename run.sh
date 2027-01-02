@@ -64,6 +64,12 @@ Hardware Device & Emulation Flags:
                                  e1000   : Intel 82540EM Gigabit Ethernet adapter
                                  rtl8139 : Realtek RTL8139 Fast Ethernet adapter
                                  none    : Disable network emulation
+  --audio NAME                 Audio hardware backend:
+                                 auto    : Auto-select best backend (default: virtio on x86_64)
+                                 virtio  : VirtIO-Sound PCI device (primary QEMU target)
+                                 hda     : Intel High Definition Audio (ich9 + hda-duplex)
+                                 ac97    : Intel 82801AA AC97 audio controller
+                                 none    : Disable audio hardware (silent fallback test)
   --smp CORES                  Number of virtual CPU cores (default: 1 or 2)
   --mem, --memory SIZE         Guest memory limit (e.g. 256M, 512M, 1G, 2G)
   --kvm, --accel               Enable host hardware virtualization acceleration (KVM/WHPX)
@@ -98,6 +104,7 @@ configure_run_interactively() {
     local menu_boot_mode=splash
     local menu_display=auto
     local menu_vga=virtio
+    local menu_audio=auto
     local menu_smp="${AKAOS_SMP_CORES:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
     local menu_mem=512M
     local menu_mem_custom=0
@@ -118,6 +125,7 @@ configure_run_interactively() {
             "software" "Software Suite  : [$menu_software]" \
             "display" "Display Window  : [$menu_display]" \
             "vga" "Graphics Device : [$menu_vga]" \
+            "audio" "Audio Backend   : [$menu_audio]" \
             "smp" "CPU Cores       : [$menu_smp vCPUs]" \
             "mem" "RAM Memory      : [$menu_mem]" \
             "deps" "Check Host Dependencies" \
@@ -337,6 +345,17 @@ configure_run_interactively() {
                     menu_vga="$selection"
                 fi
                 ;;
+            audio)
+                if selection="$(akaos_ui_menu \
+                    "Audio Backend" "Select emulated audio controller." "$menu_audio" \
+                    "auto" "Auto-select best backend (VirtIO-Sound on x86_64)" \
+                    "virtio" "VirtIO-Sound PCI (primary QEMU backend)" \
+                    "hda" "Intel HDA (ich9-intel-hda + hda-duplex)" \
+                    "ac97" "AC97 (Intel 82801AA / VirtualBox compatible)" \
+                    "none" "No audio device (silent fallback mode)")"; then
+                    menu_audio="$selection"
+                fi
+                ;;
             smp)
                 if selection="$(akaos_ui_menu \
                     "CPU Cores (SMP)" "Select virtual CPU core count." "$menu_smp" \
@@ -385,6 +404,7 @@ Boot Display Mode   : $menu_boot_mode
 Software Suite      : $menu_software
 Display Window      : $menu_display
 Graphics Device     : $menu_vga
+Audio Backend       : $menu_audio
 Virtual CPU Cores   : $menu_smp vCPUs
 Virtual RAM Memory  : $menu_mem"
                 if akaos_ui_confirm "Confirm QEMU Run" "$summary" "Start akaOS" "Back"; then
@@ -398,6 +418,7 @@ Virtual RAM Memory  : $menu_mem"
                         --software "$menu_software"
                         --display-mode "$menu_display"
                         --device "$menu_vga"
+                        --audio "$menu_audio"
                         --smp "$menu_smp"
                         --memory "$menu_mem"
                     )
@@ -441,6 +462,7 @@ menu_custom_packages=""
 display_mode=auto
 gpu_device=virtio
 net_device=virtio
+audio_backend=auto
 smp_cores="${AKAOS_SMP_CORES:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 custom_memory=""
 enable_kvm=0
@@ -573,6 +595,21 @@ while [[ $# -gt 0 ]]; do
                 exit 2
             fi
             net_device="$2"
+            shift 2
+            ;;
+        --audio|--sound)
+            if [[ $# -lt 2 ]]; then
+                echo "$1 requires auto, virtio, hda, ac97, or none" >&2
+                exit 2
+            fi
+            audio_backend="$2"
+            case "$audio_backend" in
+                auto|virtio|hda|ac97|none) ;;
+                *)
+                    echo "Unsupported audio backend '$audio_backend' (expected auto, virtio, hda, ac97, or none)" >&2
+                    exit 2
+                    ;;
+            esac
             shift 2
             ;;
         --smp|--cores|--cpus)
@@ -1025,6 +1062,45 @@ QEMU_COMMON_ARGS+=(
     -device virtio-mouse-pci
     -device virtio-keyboard-pci
 )
+
+# Strict audio backend separation: auto|virtio|hda|ac97|none
+effective_audio="$audio_backend"
+if [[ "$effective_audio" == "auto" ]]; then
+    effective_audio="virtio"
+fi
+if [[ "$effective_audio" != "none" ]]; then
+    if [[ -n "${AKAOS_AUDIO_WAV:-}" ]]; then
+        audio_dev_arg="wav,id=snd0,path=$AKAOS_AUDIO_WAV,out.frequency=48000,out.channels=2,out.format=s16"
+    else
+        qemu_audiodevs="$(qemu-system-x86_64 -audiodev help 2>/dev/null || true)"
+        if [[ "$display_mode" == "headless" ]]; then
+            audio_dev_arg="none,id=snd0"
+        elif printf '%s\n' "$qemu_audiodevs" | grep -qx 'pa' && [[ -n "${PULSE_SERVER:-}" || -e "${XDG_RUNTIME_DIR:-/nonexistent}/pulse/native" ]]; then
+            audio_dev_arg="pa,id=snd0"
+        elif printf '%s\n' "$qemu_audiodevs" | grep -qx 'pipewire' && [[ -e "${XDG_RUNTIME_DIR:-/nonexistent}/pipewire-0" ]]; then
+            audio_dev_arg="pipewire,id=snd0"
+        elif printf '%s\n' "$qemu_audiodevs" | grep -qx 'alsa' && [[ -d /dev/snd ]]; then
+            audio_dev_arg="alsa,id=snd0"
+        elif printf '%s\n' "$qemu_audiodevs" | grep -qx 'dsound'; then
+            audio_dev_arg="dsound,id=snd0"
+        elif printf '%s\n' "$qemu_audiodevs" | grep -qx 'sdl'; then
+            audio_dev_arg="sdl,id=snd0"
+        else
+            audio_dev_arg="none,id=snd0"
+        fi
+    fi
+    case "$effective_audio" in
+        virtio)
+            QEMU_COMMON_ARGS+=(-audiodev "$audio_dev_arg" -device virtio-sound-pci,audiodev=snd0)
+            ;;
+        hda)
+            QEMU_COMMON_ARGS+=(-audiodev "$audio_dev_arg" -device ich9-intel-hda -device hda-duplex,audiodev=snd0)
+            ;;
+        ac97)
+            QEMU_COMMON_ARGS+=(-audiodev "$audio_dev_arg" -device AC97,audiodev=snd0)
+            ;;
+    esac
+fi
 
 run_headless() {
     echo "[INFO] Booting akaOS $boot_firmware/$boot_disk_type headless (QEMU $qemu_machine, $qemu_memory). Ctrl+C to exit." >&2

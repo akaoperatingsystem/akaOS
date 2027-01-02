@@ -27,6 +27,16 @@ int xscore_irq_route_isa(uint8_t irq) {
     return 1;
 }
 
+int xscore_irq_route_gsi(uint32_t gsi, uint8_t vector, int active_low,
+                         int level_triggered) {
+    (void)active_low;
+    (void)level_triggered;
+    if (gsi < 16 && vector == (uint8_t)(XSCORE_IRQ_BASE + gsi)) {
+        return xscore_irq_route_isa((uint8_t)gsi);
+    }
+    return 0;
+}
+
 uint32_t xscore_apic_id(void) {
     return 0;
 }

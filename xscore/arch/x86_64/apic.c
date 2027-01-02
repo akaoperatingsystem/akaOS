@@ -116,17 +116,12 @@ uint32_t xscore_apic_id(void) {
     return apic_read(APIC_REG_ID) >> 24;
 }
 
-int xscore_irq_route_isa(uint8_t irq) {
+int xscore_irq_route_gsi(uint32_t gsi, uint8_t vector, int active_low,
+                         int level_triggered) {
     const struct xscore_acpi_info *info = xscore_acpi_get_info();
-    if (!info || !info->madt_present || irq >= 16 || irq == 0) return 0;
-    uint32_t gsi = irq, flags = 0;
-    for (uint32_t i = 0; i < info->iso_count; ++i) {
-        if (info->iso_source[i] == irq) {
-            gsi = info->iso_gsi[i];
-            flags = info->iso_flags[i];
-        }
+    if (!info || !info->madt_present || vector < XSCORE_IRQ_BASE || vector >= 48) {
+        return 0;
     }
-    if ((flags & 3) == 2 || ((flags >> 2) & 3) == 2) return 0;
     for (uint32_t i = 0; i < info->ioapic_count; ++i) {
         uint64_t base = info->ioapic_addresses[i];
         if (!base || (base & 4095)) continue;
@@ -144,9 +139,9 @@ int xscore_irq_route_isa(uint8_t irq) {
             continue;
         }
         uint32_t reg = 0x10 + 2 * (gsi - first);
-        uint32_t low = XSCORE_IRQ_BASE + irq;
-        if ((flags & 3) == 3) low |= 1U << 13;
-        if (((flags >> 2) & 3) == 3) low |= 1U << 15;
+        uint32_t low = vector;
+        if (active_low) low |= 1U << 13;
+        if (level_triggered) low |= 1U << 15;
         *select = reg;
         *window = low | (1U << 16);
         *select = reg + 1;
@@ -157,4 +152,19 @@ int xscore_irq_route_isa(uint8_t irq) {
         return 1;
     }
     return 0;
+}
+
+int xscore_irq_route_isa(uint8_t irq) {
+    const struct xscore_acpi_info *info = xscore_acpi_get_info();
+    if (!info || !info->madt_present || irq >= 16 || irq == 0) return 0;
+    uint32_t gsi = irq, flags = 0;
+    for (uint32_t i = 0; i < info->iso_count; ++i) {
+        if (info->iso_source[i] == irq) {
+            gsi = info->iso_gsi[i];
+            flags = info->iso_flags[i];
+        }
+    }
+    if ((flags & 3) == 2 || ((flags >> 2) & 3) == 2) return 0;
+    return xscore_irq_route_gsi(gsi, (uint8_t)(XSCORE_IRQ_BASE + irq),
+                                (flags & 3) == 3, ((flags >> 2) & 3) == 3);
 }

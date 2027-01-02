@@ -24,6 +24,7 @@
 #include <xscore/gpu.h>
 #include <xscore/drm_kms.h>
 #include <xscore/sound.h>
+#include <xscore/audio.h>
 #include <xscore/mouse.h>
 #include <xscore/usb.h>
 #include <xscore/nvme.h>
@@ -316,6 +317,7 @@ void xscore_irq_dispatch(uint64_t vector, uint64_t *frame) {
              * a foreground process even when it is CPU-bound, and no missed
              * edge-triggered IRQ leaves buffered PS/2 or UART input stranded. */
             xscore_tty_poll_keyboard();
+            xscore_audio_timer_tick();
         }
         /*
          * Interrupt-return preemption: if the timer fired while in Ring 3
@@ -355,6 +357,21 @@ void xscore_irq_dispatch(uint64_t vector, uint64_t *frame) {
         }
         /* MSI-X completion: drivers consume used rings in thread context. */
         if (vector == 43) xscore_virtio_net_interrupt();
+        xscore_apic_eoi();
+        return;
+    }
+    if (vector == XSCORE_IRQ_VIRTIO_SND) {
+        xscore_virtio_snd_interrupt();
+        xscore_apic_eoi();
+        return;
+    }
+    if (vector == XSCORE_IRQ_INTEL_HDA) {
+        xscore_intel_hda_interrupt();
+        xscore_apic_eoi();
+        return;
+    }
+    if (vector == XSCORE_IRQ_AC97) {
+        xscore_ac97_interrupt();
         xscore_apic_eoi();
         return;
     }
@@ -1125,6 +1142,14 @@ __attribute__((noreturn)) static void xscore_boot_on_kernel_stack(uint64_t boot_
     xscore_cpu_initialize();
     xscore_gpu_initialize();
     xscore_sound_initialize();
+    if (boot_info->flags & AKAOS_BOOT_FLAG_VERBOSE) {
+        struct xscore_audio_device *adev = xscore_audio_active_device();
+        if (adev) {
+            boot_status("Audio ready");
+        } else {
+            boot_status("Audio: no device");
+        }
+    }
     xscore_usb_initialize();
     /* Universal storage subsystem initialization (AHCI SATA, NVMe, VirtIO, IDE) */
     xscore_storage_initialize();

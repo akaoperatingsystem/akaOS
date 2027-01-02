@@ -251,7 +251,29 @@ build_framework() {
     ensure_dep_module libopenjp2 build-upstream-openjpeg.sh
     ensure_dep_lib "$SYSROOT/usr/local/lib/libhwy.so.1" build-upstream-highway.sh
     ensure_dep_module absl_flat_hash_set build-upstream-abseil.sh
-    ensure_dep_module libpipewire-0.3 build-upstream-pipewire.sh
+    # Install native libaka_audio + pkg-config metadata (zero PipeWire/WirePlumber bloat).
+    mkdir -p "$SYSROOT/usr/local/lib/pkgconfig" "$SYSROOT/usr/local/include/akaos"
+    if [[ -f "$ROOT_DIR/build/libaka_audio.so" ]]; then
+        cp -f "$ROOT_DIR/build/libaka_audio.so" "$SYSROOT/usr/local/lib/libaka_audio.so"
+    else
+        echo "Missing build/libaka_audio.so; run build.sh first" >&2
+        return 1
+    fi
+    for hdr in audio.h audio_ipc.h aka_audio.h; do
+        cp -f "$ROOT_DIR/sdk/include/akaos/$hdr" "$SYSROOT/usr/local/include/akaos/$hdr"
+        cp -f "$ROOT_DIR/sdk/include/akaos/$hdr" "$EXT4_ROOT/sdk/include/akaos/$hdr"
+    done
+    cat >"$SYSROOT/usr/local/lib/pkgconfig/aka-audio.pc" <<'PC'
+prefix=/usr/local
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: aka-audio
+Description: akaOS lightweight audio daemon client library
+Version: 1.0.0
+Libs: -L${libdir} -laka_audio
+Cflags: -I${includedir}
+PC
     build_project onyx-framework
 }
 

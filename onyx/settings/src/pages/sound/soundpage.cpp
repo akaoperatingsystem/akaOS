@@ -212,6 +212,22 @@ public:
         m_inputLevel = m_sliders->addChild<SliderRow>(tr("Input level"));
         m_inputLevel->setMeterLevel(0);
 
+        m_options = content()->addChild<Card>(Card::Style::List);
+        m_muteSwitch = m_options->addChild<SwitchRow>(tr("Mute output"));
+        m_muteSwitch->onToggled = [this](bool checked) {
+            if (const auto device = m_outputs.defaultNode())
+                device->setMuted(checked);
+        };
+        m_chimeSwitch = m_options->addChild<SwitchRow>(tr("Play startup chime"));
+        m_chimeSwitch->setChecked(m_backend->chimeEnabled());
+        m_chimeSwitch->onToggled = [this](bool checked) {
+            m_backend->setChimeEnabled(checked);
+        };
+        ListRow* testRow = m_options->addChild<ListRow>(tr("Test sound"));
+        testRow->setInteractive(false);
+        m_testSound = testRow->addContent<Button>(tr("Play"));
+        m_testSound->onClicked = [this] { m_backend->playTestSound(); };
+
         m_subscriptions.push_back(m_backend->connectedChanged.connect([this] {
             setOperationError({});
             update();
@@ -294,6 +310,12 @@ private:
         m_inputVolume->setSliderEnabled(input && input->volumeWritable());
 
         m_inputLevel->setVisible(inputs && input);
+        m_options->setVisible(!inputs);
+        m_muteSwitch->setChecked(output && output->muted());
+        m_muteSwitch->setEnabled(output != nullptr);
+        m_chimeSwitch->setChecked(m_backend->chimeEnabled());
+        m_chimeSwitch->setEnabled(connected);
+        m_testSound->setEnabled(output != nullptr);
         m_monitor.setTarget(inputs ? input : nullptr);
         updateMeter();
     }
@@ -322,6 +344,10 @@ private:
     SliderRow* m_balance;
     SliderRow* m_inputVolume;
     SliderRow* m_inputLevel;
+    Card* m_options;
+    SwitchRow* m_muteSwitch;
+    SwitchRow* m_chimeSwitch;
+    Button* m_testSound;
     std::vector<base::Subscription> m_subscriptions;
 };
 
