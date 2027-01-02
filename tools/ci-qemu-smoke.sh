@@ -213,7 +213,7 @@ if backend != "none":
     if backend == "virtio":
         cmd += ["-device", "virtio-sound-pci,audiodev=snd0"]
     elif backend == "hda":
-        cmd += ["-device", "ich9-intel-hda", "-device", "hda-duplex,audiodev=snd0"]
+        cmd += ["-device", "ich9-intel-hda,debug=1", "-device", "hda-duplex,audiodev=snd0"]
     elif backend == "ac97":
         cmd += ["-device", "AC97,audiodev=snd0"]
     else:
@@ -259,18 +259,21 @@ try:
             raise SystemExit("[FAIL] audio-none: missing no-device fallback message")
         report = "backend=none\nstatus=PASS\nresult=silent-fallback-verified\n"
     else:
-        send_line("akavol 100; audio-test --duration 1200 --sweep; sleep 2; echo __AUDIO_DO''NE__")
+        send_line("akavol; akavol 100; audio-test --duration 1200 --sweep; sleep 2; echo __AUDIO_DO''NE__")
         if not wait_for("__AUDIO_DONE__", deadline):
-            raise SystemExit(f"[FAIL] audio-{backend}: playback command timed out")
-        time.sleep(1.0)
+            raise SystemExit(f"[FAIL] audio-{backend}: command timed out")
+        time.sleep(3.5)
         send_line("poweroff")
         try:
             proc.wait(timeout=15)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
-        if not os.path.isfile(wav_path) or os.path.getsize(wav_path) <= 44:
-            raise SystemExit(f"[FAIL] audio-{backend}: WAV output missing or empty")
+        wav_exists = os.path.isfile(wav_path)
+        wav_size = os.path.getsize(wav_path) if wav_exists else -1
+        if not wav_exists or wav_size <= 44:
+            print(read_serial()[-1500:], file=sys.stderr)
+            raise SystemExit(f"[FAIL] audio-{backend}: WAV output missing or empty (exists={wav_exists}, size={wav_size})")
         with wave.open(wav_path, "rb") as wf:
             ch = wf.getnchannels()
             sw = wf.getsampwidth()

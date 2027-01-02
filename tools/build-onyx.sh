@@ -86,11 +86,14 @@ sync_ext4_headers() {
     rsync -a --delete "$ROOT_DIR/sdk/include/" "$EXT4_ROOT/sdk/include/"
     rsync -a --delete "$ROOT_DIR/userspace/libc/include/" "$EXT4_ROOT/libc/include/"
     rsync -a --delete "$ROOT_DIR/xscore/include/shim/" "$EXT4_ROOT/shim/"
+    mkdir -p "$SYSROOT/usr/include" "$SYSROOT/usr/local/include"
     if [[ ! -f "$EXT4_ROOT/.sys-headers-synced" ]]; then
         rsync -a --delete "$ROOT_DIR/build/cxx-runtime/llvm-21.1.8/x86_64/include/" "$EXT4_ROOT/cxx/include/"
         rsync -a --delete "$SYSROOT/usr/include/" "$EXT4_ROOT/sys/usr/include/"
         rsync -a --delete "$SYSROOT/usr/local/include/" "$EXT4_ROOT/sys/usr/local/include/"
-        : > "$EXT4_ROOT/.sys-headers-synced"
+        if [[ -n "$(find "$SYSROOT/usr/include" "$SYSROOT/usr/local/include" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
+            : > "$EXT4_ROOT/.sys-headers-synced"
+        fi
     fi
 }
 sync_ext4_onyx_headers() {
@@ -225,6 +228,7 @@ build_project() {
 
 build_toolkit() {
     build_deps
+    sync_ext4_headers
     if [[ ! -f "$SOURCE_ROOT/onyx-toolkit/third_party/skia/BUILD.gn" ]]; then
         bash "$ROOT_DIR/tools/fetch-onyx-dependencies.sh"
     fi

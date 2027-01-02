@@ -213,9 +213,13 @@ jobs:
           bash tools/ci-qemu-smoke.sh --mode iso-boot --iso isos/console-hybrid-both.iso --firmware both --out-dir smoke-logs
           bash tools/ci-qemu-smoke.sh --mode console-iso --iso isos/console-hybrid-both.iso --out-dir smoke-logs
           bash tools/ci-qemu-smoke.sh --mode smp4 --iso isos/console-hybrid-both.iso --out-dir smoke-logs
+          audio_rc=0
           for backend in virtio hda ac97 none; do
-            bash tools/ci-qemu-smoke.sh --mode audio --iso isos/console-hybrid-both.iso --backend "$backend" --out-dir smoke-logs
+            if ! bash tools/ci-qemu-smoke.sh --mode audio --iso isos/console-hybrid-both.iso --backend "$backend" --out-dir smoke-logs; then
+              audio_rc=1
+            fi
           done
+          exit "$audio_rc"
 
       - name: Upload QEMU smoke logs and audio summaries
         if: always()
