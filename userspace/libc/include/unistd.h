@@ -92,6 +92,7 @@ int faccessat(int dirfd, const char *path, int mode, int flags);
 int getdtablesize(void);
 int gethostname(char *name, size_t length);
 int sethostname(const char *name, size_t length);
+int getentropy(void *buffer, size_t length);
 long sysconf(int name);
 int getpagesize(void);
 long pathconf(const char *path, int name);
