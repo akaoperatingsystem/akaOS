@@ -226,7 +226,7 @@ pkg-config --exists libheif
 if pkg-config --libs --static libheif | grep -Eq -- '(^| )-l(stdc\+\+|c\+\+)( |$)'; then
     echo "libheif.pc selects a host C++ runtime" >&2; exit 1
 fi
-llvm-nm -D --defined-only "$library" | grep ' heif_get_version$' >/dev/null
+llvm-nm -D --defined-only "$library" | grep -E '[[:space:]]heif_get_version(@|$)' >/dev/null
 [[ ! -e "$GRAPHICS_SYSROOT/usr/local/bin/heif-enc" && ! -e "$GRAPHICS_SYSROOT/usr/local/bin/heif-dec" ]]
 
 echo "[DONE] Upstream libheif $VERSION for akaOS"

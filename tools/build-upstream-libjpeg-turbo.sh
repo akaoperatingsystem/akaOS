@@ -126,6 +126,6 @@ llvm-readelf -W -d "$path" | grep -E 'BIND_NOW|FLAGS_1.*NOW' >/dev/null
 export PKG_CONFIG_LIBDIR="$GRAPHICS_SYSROOT/usr/local/lib/pkgconfig:$GRAPHICS_SYSROOT/usr/lib/pkgconfig"
 export PKG_CONFIG_SYSROOT_DIR="$GRAPHICS_SYSROOT"
 pkg-config --exists libjpeg libturbojpeg
-llvm-nm -D --defined-only "$path" | grep ' jpeg_CreateDecompress$' >/dev/null
+llvm-nm -D --defined-only "$path" | grep -E '[[:space:]]jpeg_CreateDecompress(@|$)' >/dev/null || { echo "libjpeg.so does not export jpeg_CreateDecompress" >&2; exit 1; }
 
 echo "[DONE] Upstream libjpeg-turbo $VERSION for akaOS"

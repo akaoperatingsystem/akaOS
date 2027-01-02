@@ -136,6 +136,6 @@ llvm-readelf -W -l "$path" | grep 'GNU_RELRO' >/dev/null
 llvm-readelf -W -l "$path" | grep 'GNU_STACK.* RW ' >/dev/null
 llvm-readelf -W -d "$path" | grep -E 'BIND_NOW|FLAGS_1.*NOW' >/dev/null
 pkg-config --exists libpng libpng16
-llvm-nm -D --defined-only "$path" | grep ' png_create_read_struct$' >/dev/null
+llvm-nm -D --defined-only "$path" | grep -E '[[:space:]]png_create_read_struct(@|$)' >/dev/null
 
 echo "[DONE] Upstream libpng $VERSION for akaOS"

@@ -131,6 +131,6 @@ llvm-readelf -W -d "$path" | grep -E 'BIND_NOW|FLAGS_1.*NOW' >/dev/null
 export PKG_CONFIG_LIBDIR="$GRAPHICS_SYSROOT/usr/local/lib/pkgconfig:$GRAPHICS_SYSROOT/usr/lib/pkgconfig"
 export PKG_CONFIG_SYSROOT_DIR="$GRAPHICS_SYSROOT"
 pkg-config --exists zlib
-llvm-nm -D --defined-only "$path" | grep ' deflate$' >/dev/null
+llvm-nm -D --defined-only "$path" | grep -E '[[:space:]]deflate(@|$)' >/dev/null
 
 echo "[DONE] Upstream zlib $VERSION for akaOS"

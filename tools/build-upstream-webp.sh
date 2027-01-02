@@ -171,8 +171,8 @@ for header in "$GRAPHICS_SYSROOT/usr/local/include/webp/decode.h" \
 done
 pkg-config --exists libwebp libwebpdemux
 [[ "$(pkg-config --modversion libwebp)" == "$VERSION" ]]
-llvm-nm -D --defined-only "$GRAPHICS_SYSROOT/usr/local/lib/libwebp.so.9.0.2" | grep ' WebPGetDecoderVersion$' >/dev/null
-llvm-nm -D --defined-only "$GRAPHICS_SYSROOT/usr/local/lib/libwebpdemux.so.2.17.0" | grep ' WebPGetDemuxVersion$' >/dev/null
+llvm-nm -D --defined-only "$GRAPHICS_SYSROOT/usr/local/lib/libwebp.so.9.0.2" | grep -E '[[:space:]]WebPGetDecoderVersion(@|$)' >/dev/null
+llvm-nm -D --defined-only "$GRAPHICS_SYSROOT/usr/local/lib/libwebpdemux.so.2.17.0" | grep -E '[[:space:]]WebPGetDemuxVersion(@|$)' >/dev/null
 for tool in cwebp dwebp gif2webp img2webp vwebp webpinfo webpmux; do
     [[ ! -e "$GRAPHICS_SYSROOT/usr/local/bin/$tool" ]] || {
         echo "WebP tools must not be installed, found $tool" >&2; exit 1;
