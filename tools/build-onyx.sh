@@ -200,6 +200,9 @@ build_deps() {
     ensure_dep_module egl build-upstream-mesa.sh
     ensure_dep_module dbus-1 build-upstream-libdbus.sh
     ensure_dep_module libsystemd build-sd-bus-compat.sh
+    if [[ ! -x "$ROOT_DIR/build/onyx-dependencies/ghostty-vt/zig-x86_64-linux-0.17.1/zig" || ! -d "$ROOT_DIR/build/onyx-dependencies/ghostty-vt/libghostty-vt-1.0.1" ]]; then
+        bash "$ROOT_DIR/tools/fetch-onyx-dependencies.sh"
+    fi
     ensure_dep_module onyx-ghostty-vt build-ghostty-vt.sh
     ensure_dep_module libwebp build-upstream-webp.sh
     ensure_dep_module libheif build-upstream-heif.sh
