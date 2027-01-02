@@ -18,6 +18,15 @@ extern "C" {
 #define SEEK_SET 0
 #define SEEK_CUR 1
 #define SEEK_END 2
+#ifndef P_tmpdir
+#define P_tmpdir "/tmp"
+#endif
+#ifndef L_tmpnam
+#define L_tmpnam 20
+#endif
+#ifndef TMP_MAX
+#define TMP_MAX 238328
+#endif
 
 typedef struct __akaos_FILE FILE;
 typedef off_t fpos_t;

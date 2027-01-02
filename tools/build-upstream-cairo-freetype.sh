@@ -95,7 +95,7 @@ if [[ -f "$BUILD_TREE/meson-private/coredata.dat" ]]; then
     # created and does not re-read it on a reconfigure.  A change to the
     # linker flags would therefore keep linking the previous way, so the build
     # tree is recreated when the recorded environment no longer matches.
-    if [[ -f "$LDFLAGS_STAMP" ]] && [[ "$(cat "$LDFLAGS_STAMP")" != "$LDFLAGS" ]]; then
+    if [[ ! -f "$LDFLAGS_STAMP" ]] || [[ "$(cat "$LDFLAGS_STAMP")" != "$LDFLAGS" ]]; then
         echo "[BUILD] Cairo linker environment changed, recreating the build tree"
         rm -rf "$BUILD_TREE"
     fi
