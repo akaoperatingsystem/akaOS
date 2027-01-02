@@ -269,7 +269,7 @@ jobs:
           if bash tools/ci-qemu-smoke.sh --mode arch --arch "$TARGET_ARCH" --out-dir smoke-logs; then
             boot_status="boot-tested"
           fi
-          printf '| `%s` | Console only | %s |\n' "$TARGET_ARCH" "$boot_status" >> "$GITHUB_STEP_SUMMARY"
+          printf '| %s | Console only | %s |\n' "$TARGET_ARCH" "$boot_status" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload target boot log
         if: always()
