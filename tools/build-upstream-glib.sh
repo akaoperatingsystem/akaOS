@@ -52,7 +52,7 @@ grep -q "G_CREDENTIALS_USE_LINUX_UCRED" "$SOURCE_TREE/gio/gcredentialsprivate.h"
 export PKG_CONFIG_LIBDIR="$PCRE2_SYSROOT/usr/lib/pkgconfig"
 export PKG_CONFIG_SYSROOT_DIR="$PCRE2_SYSROOT"
 export CFLAGS="-Os -ffunction-sections -fdata-sections -nostdinc -idirafter /usr/lib/llvm-21/lib/clang/21/include -ffreestanding -fno-builtin -fno-stack-protector -fPIC -I$ROOT_DIR/sdk/include -I$ROOT_DIR/userspace/libc/include"
-export LDFLAGS="-Wl,--gc-sections -s -nostdlib -fuse-ld=lld -Wl,--allow-shlib-undefined -Wl,--as-needed -L$PCRE2_SYSROOT/usr/lib -L$BUILD_DIR $BUILD_DIR/libm.so.6 $BUILD_DIR/libc.so.6"
+export LDFLAGS="-s -nostdlib -fuse-ld=lld -Wl,--allow-shlib-undefined -Wl,--as-needed -L$PCRE2_SYSROOT/usr/lib -L$BUILD_DIR $BUILD_DIR/libm.so.6 $BUILD_DIR/libc.so.6"
 meson_args=(--cross-file "$CROSS_FILE" --prefix=/usr --libdir=lib --includedir=include \
     --libexecdir=/usr/libexec -Ddefault_library=shared -Dbuildtype=release -Doptimization=2 \
     -Ddocumentation=false -Dman-pages=disabled -Dintrospection=disabled \
