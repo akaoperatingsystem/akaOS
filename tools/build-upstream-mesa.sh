@@ -88,6 +88,14 @@ for command_name in bison flex; do
         exit 2
     fi
 done
+WAYLAND_HOST_PREFIX="$BUILD_DIR/host-tools/wayland-1.26.0"
+if [[ -d "$WAYLAND_HOST_PREFIX/bin" ]]; then
+    BUILD_PATH="$WAYLAND_HOST_PREFIX/bin:$BUILD_PATH"
+fi
+export PATH="$BUILD_PATH"
+export PKG_CONFIG_PATH_FOR_BUILD="$WAYLAND_HOST_PREFIX/lib/pkgconfig"
+export PKG_CONFIG_PATH="$WAYLAND_HOST_PREFIX/lib/pkgconfig"
+export PKG_CONFIG_SYSROOT_DIR_FOR_BUILD=""
 
 for required_file in \
     "$BUILD_DIR/libc.so.6" "$BUILD_DIR/libm.so.6" \
