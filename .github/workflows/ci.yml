@@ -315,7 +315,8 @@ jobs:
             grub-efi-ia32-bin xorriso curl pkg-config coreutils tar make \
             patch gettext g++ build-essential dpkg-dev xz-utils ccache \
             rsync python3-pip python3-jinja2 python3-mako python3-yaml \
-            bison flex m4 gperf libparse-yapp-perl nasm
+            bison flex m4 gperf libparse-yapp-perl nasm \
+            libglib2.0-dev-bin libexpat1-dev
 
       - name: Restore Onyx dependency cache
         if: env.SKIP_CACHE != 'true'
@@ -333,6 +334,9 @@ jobs:
             onyx-deps-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Check Onyx dependencies and build hybrid ISO
+        env:
+          AKAOS_GLIB_BUILD_JOBS: "4"
+          AKAOS_GDK_PIXBUF_BUILD_JOBS: "4"
         run: |
           set -euo pipefail
           ./build.sh --arch x86_64 --desktop onyx --firmware both --disk-type iso --check-deps

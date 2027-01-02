@@ -49,6 +49,7 @@ jobs:
             patch gettext g++ build-essential dpkg-dev xz-utils ccache \
             rsync python3-pip python3-jinja2 python3-mako python3-yaml \
             bison flex m4 gperf libparse-yapp-perl nasm \
+            libglib2.0-dev-bin libexpat1-dev \
             qemu-system-x86 ovmf
 
       - name: Restore Onyx dependency cache (only when skip_cache=false)
@@ -75,6 +76,8 @@ jobs:
       - name: Build clean-room Onyx & Console hybrid ISOs
         env:
           CI_RUN_ID: ${{ github.run_id }}
+          AKAOS_GLIB_BUILD_JOBS: "4"
+          AKAOS_GDK_PIXBUF_BUILD_JOBS: "4"
         run: |
           set -euo pipefail
           mkdir -p nightly-out smoke-logs
