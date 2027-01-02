@@ -83,7 +83,7 @@ run_iso_once() {
         "${accel_args[@]}"
         -cdrom "$iso" -boot d
         -drive "if=none,format=raw,file=$tmp_storage,id=akaos-storage"
-        -device virtio-blk-pci,drive=akaos-storage
+        -device "virtio-blk-pci,drive=akaos-storage"
         -display none -serial "file:$serial" -monitor none -no-reboot
     )
     if [[ "$fw" == "uefi" ]]; then
@@ -353,28 +353,28 @@ run_arch_boot() {
             cmd=(timeout "${TIMEOUT_SECS}s" qemu-system-aarch64 -M virt -cpu cortex-a57 -m 128M
                 -kernel "$ROOT_DIR/build/XSCORE_AARCH64.ELF"
                 -drive "if=none,format=raw,file=$storage,id=akaos-storage"
-                -device virtio-blk-device,drive=akaos-storage
+                -device "virtio-blk-device,drive=akaos-storage"
                 -display none -serial "file:$serial" -monitor none)
             ;;
         arm32)
-            cmd=(timeout "${TIMEOUT_SECS}s" qemu-system-arm -M virt,highmem=off -cpu cortex-a7 -m 128M
+            cmd=(timeout "${TIMEOUT_SECS}s" qemu-system-arm -M "virt,highmem=off" -cpu cortex-a7 -m 128M
                 -kernel "$ROOT_DIR/build/XSCORE_ARM32.ELF"
                 -drive "if=none,format=raw,file=$storage,id=akaos-storage"
-                -device virtio-blk-device,drive=akaos-storage
+                -device "virtio-blk-device,drive=akaos-storage"
                 -display none -serial "file:$serial" -monitor none)
             ;;
         riscv64)
             cmd=(timeout "${TIMEOUT_SECS}s" qemu-system-riscv64 -M virt -m 128M
                 -kernel "$ROOT_DIR/build/XSCORE_RISCV64.ELF"
                 -drive "if=none,format=raw,file=$storage,id=akaos-storage"
-                -device virtio-blk-device,drive=akaos-storage
+                -device "virtio-blk-device,drive=akaos-storage"
                 -display none -serial "file:$serial" -monitor none)
             ;;
         riscv32)
             cmd=(timeout "${TIMEOUT_SECS}s" qemu-system-riscv32 -M virt -m 128M
                 -kernel "$ROOT_DIR/build/XSCORE_RISCV32.ELF"
                 -drive "if=none,format=raw,file=$storage,id=akaos-storage"
-                -device virtio-blk-device,drive=akaos-storage
+                -device "virtio-blk-device,drive=akaos-storage"
                 -display none -serial "file:$serial" -monitor none)
             ;;
         *) echo "Unsupported --arch for QEMU boot: $a" >&2; exit 2 ;;
