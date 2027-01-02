@@ -65,7 +65,7 @@ fi
 
 export PKG_CONFIG_LIBDIR="$GRAPHICS_SYSROOT/usr/local/lib/pkgconfig:$GRAPHICS_SYSROOT/usr/lib/pkgconfig"
 export PKG_CONFIG_SYSROOT_DIR="$GRAPHICS_SYSROOT"
-pkg-config --exists glib-2.0 gobject-2.0 gio-2.0 zlib libpng libjpeg
+pkg-config --print-errors --exists glib-2.0 gobject-2.0 gio-2.0 zlib libpng libjpeg
 
 export CFLAGS="-O2 -g0 -ffunction-sections -fdata-sections -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIC -ffreestanding -fno-builtin -nostdinc -idirafter $LLVM_RESOURCE_DIR -D__AKAOS__ -I$ROOT_DIR/sdk/include -I$ROOT_DIR/userspace/libc/include -I$GRAPHICS_SYSROOT/usr/local/include -I$GRAPHICS_SYSROOT/usr/local/include/libpng16 -I$GRAPHICS_SYSROOT/usr/include"
 export LDFLAGS="-nostdlib -fuse-ld=lld -Wl,--gc-sections -Wl,--allow-shlib-undefined -Wl,--as-needed -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,-s -L$GRAPHICS_SYSROOT/usr/local/lib -L$GRAPHICS_SYSROOT/usr/lib -L$BUILD_DIR $BUILD_DIR/libm.so.6 $BUILD_DIR/libc.so.6"

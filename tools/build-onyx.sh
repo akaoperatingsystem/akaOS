@@ -180,10 +180,14 @@ build_deps() {
     ensure_dep_module libtiff-4 build-upstream-libtiff.sh
     ensure_dep_module glib-2.0 build-upstream-glib.sh
     ensure_dep_module gdk-pixbuf-2.0 build-upstream-gdk-pixbuf.sh
-    ensure_dep_module cairo build-upstream-cairo.sh
-    ensure_dep_module freetype2 build-upstream-freetype.sh
+    if [[ "${AKAOS_ONYX_REBUILD_DEPS:-0}" == "1" ]] || ! pkg-config --exists freetype2 2>/dev/null; then
+        bash "$ROOT_DIR/tools/build-upstream-cairo.sh" --prep-only
+        bash "$ROOT_DIR/tools/build-upstream-freetype.sh"
+    fi
     ensure_dep_module harfbuzz build-upstream-harfbuzz.sh
     ensure_dep_module fontconfig build-upstream-fontconfig.sh
+    ensure_dep_module x11 build-upstream-x11.sh
+    ensure_dep_module cairo-xlib build-upstream-cairo-freetype.sh
     ensure_dep_module fribidi build-upstream-fribidi.sh
     ensure_dep_module pango build-upstream-pango.sh
     ensure_dep_module wayland-client build-upstream-wayland.sh
@@ -282,6 +286,7 @@ PC
 }
 
 build_qt_plugins() {
+    ensure_dep_module libxml-2.0 build-upstream-libxml2.sh
     ensure_dep_module librsvg-2.0 build-upstream-librsvg.sh
     local qt_root="${AKAOS_QT_ROOT:-$HOME/.cache/akaos/qt6.12.0}"
     local qt_target="$qt_root/build-target-x86_64-akaos"

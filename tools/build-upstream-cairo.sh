@@ -112,6 +112,10 @@ if [[ ! -f "$PIXMAN_BUILD/meson-private/coredata.dat" ]]; then
 fi
 meson compile -C "$PIXMAN_BUILD" --jobs 2
 DESTDIR="$PIXMAN_SYSROOT" meson install -C "$PIXMAN_BUILD"
+if [[ "${1:-}" == "--prep-only" ]]; then
+    echo "[DONE] Prepared Pixman 0.46.4 and unpacked Cairo 1.18.6 source"
+    exit 0
+fi
 
 export PKG_CONFIG_LIBDIR="$PIXMAN_SYSROOT/usr/local/lib/pkgconfig:$GRAPHICS_SYSROOT/usr/local/lib/pkgconfig:$GRAPHICS_SYSROOT/usr/local/share/pkgconfig"
 export PKG_CONFIG_SYSROOT_DIR="$PIXMAN_SYSROOT"

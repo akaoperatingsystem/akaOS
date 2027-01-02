@@ -205,7 +205,7 @@ build_package() {
             PKG_CONFIG_SYSROOT_DIR="" \
             xorg_cv_malloc0_returns_null=no \
             lf_cv_sane_realloc=yes \
-            PYTHONPATH="$STAGE/usr/local/local/lib/python3.14/dist-packages:$STAGE/usr/local/lib/python3.14/dist-packages${PYTHONPATH:+:$PYTHONPATH}" \
+            PYTHONPATH="$(echo "$STAGE"/usr/local/local/lib/python*/dist-packages "$STAGE"/usr/local/lib/python*/dist-packages "$STAGE"/usr/local/lib/python*/site-packages | tr ' ' ':')${PYTHONPATH:+:$PYTHONPATH}" \
             "$source_dir/configure" "${configure_args[@]}"
     ) >"$LOG_DIR/$name-configure.log" 2>&1 || {
         echo "[x11] configure failed for $name; see $LOG_DIR/$name-configure.log" >&2

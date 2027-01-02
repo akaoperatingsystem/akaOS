@@ -72,6 +72,17 @@ mkdir -p "$PCRE2_SYSROOT/usr/lib"
 ln -sfn libpcre2-8.so.0.16.1 "$PCRE2_SYSROOT/usr/lib/libpcre2-8.so.0"
 ln -sfn libpcre2-8.so.0 "$PCRE2_SYSROOT/usr/lib/libpcre2-8.so"
 DESTDIR="$GRAPHICS_SYSROOT" meson install -C "$BUILD_TREE"
+# GLib's glib-2.0.pc lists libpcre2-8 in Requires.private; expose PCRE2 in the
+# shared graphics sysroot so downstream pkg-config checks resolve it cleanly.
+mkdir -p "$GRAPHICS_SYSROOT/usr/lib/pkgconfig" "$GRAPHICS_SYSROOT/usr/include"
+install -m 0644 "$PCRE2_SYSROOT/usr/lib/pkgconfig/libpcre2-8.pc" \
+    "$GRAPHICS_SYSROOT/usr/lib/pkgconfig/libpcre2-8.pc"
+install -m 0644 "$PCRE2_SYSROOT/usr/include/pcre2.h" \
+    "$GRAPHICS_SYSROOT/usr/include/pcre2.h"
+install -m 0644 "$PCRE2_SYSROOT/usr/lib/libpcre2-8.so.0.16.1" \
+    "$GRAPHICS_SYSROOT/usr/lib/libpcre2-8.so.0.16.1"
+ln -sfn libpcre2-8.so.0.16.1 "$GRAPHICS_SYSROOT/usr/lib/libpcre2-8.so.0"
+ln -sfn libpcre2-8.so.0 "$GRAPHICS_SYSROOT/usr/lib/libpcre2-8.so"
 for required in     "$GRAPHICS_SYSROOT/usr/lib/libglib-2.0.so.0.9000.0"     "$GRAPHICS_SYSROOT/usr/lib/libgobject-2.0.so.0.9000.0"     "$GRAPHICS_SYSROOT/usr/lib/libgio-2.0.so.0.9000.0"     "$GRAPHICS_SYSROOT/usr/lib/pkgconfig/glib-2.0.pc"; do
     [[ -f "$required" ]] || { echo "Official GLib install is incomplete: $required" >&2; exit 1; }
 done
