@@ -74,7 +74,8 @@ int getentropy(void *buffer, size_t length) {
  * atomic lock so targets without 64-bit hardware atomics (such as RV32) stay
  * lock-free in the lock word itself. */
 static volatile uint32_t akaos_random_lock = 0U;
-static volatile uint64_t akaos_random_state = UINT64_C(0x2545F4914F6CDD1D);
+static uint64_t akaos_random_default_state = UINT64_C(0x2545F4914F6CDD1D);
+static char *akaos_random_state_ptr = (char *)&akaos_random_default_state;
 
 static inline void akaos_random_acquire(void) {
     uint32_t expected = 0U;
@@ -88,24 +89,56 @@ static inline void akaos_random_release(void) {
     __atomic_store_n(&akaos_random_lock, 0U, __ATOMIC_RELEASE);
 }
 
+static uint64_t akaos_random_seed_value(unsigned int seed) {
+    uint64_t state = ((uint64_t)seed << 32U) ^ UINT64_C(0x9E3779B97F4A7C15);
+    return state == 0U ? UINT64_C(0x2545F4914F6CDD1D) : state;
+}
+
 long random(void) {
     akaos_random_acquire();
-    uint64_t mixed = akaos_random_state;
+    uint64_t mixed = 0U;
+    memcpy(&mixed, akaos_random_state_ptr, sizeof(mixed));
+    if (mixed == 0U) mixed = UINT64_C(0x2545F4914F6CDD1D);
     mixed ^= mixed >> 12;
     mixed ^= mixed << 25;
     mixed ^= mixed >> 27;
     uint64_t next = mixed * UINT64_C(2685821657736338717);
-    akaos_random_state = next;
+    memcpy(akaos_random_state_ptr, &next, sizeof(next));
     akaos_random_release();
     return (long)((next >> 32U) & 0x7FFFFFFFU);
 }
 
 void srandom(unsigned int seed) {
-    uint64_t state = ((uint64_t)seed << 32U) ^ UINT64_C(0x9E3779B97F4A7C15);
-    if (state == 0U) state = UINT64_C(0x2545F4914F6CDD1D);
+    uint64_t state = akaos_random_seed_value(seed);
     akaos_random_acquire();
-    akaos_random_state = state;
+    memcpy(akaos_random_state_ptr, &state, sizeof(state));
     akaos_random_release();
+}
+
+char *initstate(unsigned int seed, char *state, size_t size) {
+    if (!state || size < sizeof(uint64_t)) {
+        errno = EINVAL;
+        return NULL;
+    }
+    uint64_t value = akaos_random_seed_value(seed);
+    akaos_random_acquire();
+    char *previous = akaos_random_state_ptr;
+    memcpy(state, &value, sizeof(value));
+    akaos_random_state_ptr = state;
+    akaos_random_release();
+    return previous;
+}
+
+char *setstate(char *state) {
+    if (!state) {
+        errno = EINVAL;
+        return NULL;
+    }
+    akaos_random_acquire();
+    char *previous = akaos_random_state_ptr;
+    akaos_random_state_ptr = state;
+    akaos_random_release();
+    return previous;
 }
 
 int mkostemp(char *template_path, int flags) {

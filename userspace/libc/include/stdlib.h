@@ -63,6 +63,8 @@ void srand(unsigned int seed);
 int rand_r(unsigned int *seed);
 long random(void);
 void srandom(unsigned int seed);
+char *initstate(unsigned int seed, char *state, size_t size);
+char *setstate(char *state);
 long atol(const char *nptr);
 long long atoll(const char *nptr);
 long strtol(const char *nptr, char **endptr, int base);
