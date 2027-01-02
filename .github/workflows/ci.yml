@@ -1,0 +1,339 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      skip_cache:
+        description: Skip dependency/compiler caches for a clean-room build check
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ACTIONLINT_VERSION: "1.7.12"
+  ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+  SKIP_CACHE: ${{ inputs.skip_cache || false }}
+
+jobs:
+  hygiene:
+    name: Hygiene, Leak Scan & Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install lint tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends shellcheck python3-yaml
+
+      - name: Run repository hygiene and leak scan
+        run: |
+          set -euo pipefail
+          bash tools/verify-repo-hygiene.sh
+
+      - name: Verify Onyx source lock
+        run: |
+          set -euo pipefail
+          bash tools/test-onyx-sources.sh
+
+      - name: Lint CI and release shell scripts (shellcheck)
+        run: |
+          set -euo pipefail
+          shellcheck -S warning \
+            tools/verify-repo-hygiene.sh \
+            tools/build-release-isos.sh \
+            tools/ci-qemu-smoke.sh \
+            tools/fetch-onyx-dependencies.sh \
+            tools/build-bios.sh
+
+      - name: Download SHA-256 verified actionlint and lint workflows
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          url="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL "$url" -o "$tmp/actionlint.tar.gz"
+          printf '%s  %s\n' "$ACTIONLINT_SHA256" "$tmp/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/actionlint.tar.gz" -C "$tmp" actionlint
+          "$tmp/actionlint" -shellcheck=shellcheck .github/workflows/*.yml
+
+      - name: Validate workflow YAML syntax
+        run: |
+          set -euo pipefail
+          python3 -c '
+          import glob, yaml
+          for path in sorted(glob.glob(".github/workflows/*.yml")):
+              with open(path, "r", encoding="utf-8") as fp:
+                  data = yaml.safe_load(fp)
+              assert isinstance(data, dict) and "jobs" in data, f"Invalid workflow: {path}"
+              print(f"YAML OK: {path}")
+          '
+
+  arch-smoke:
+    name: Arch Smoke (${{ matrix.arch }})
+    needs: hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, x86_32, aarch64, arm32, riscv64, riscv32]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install toolchain packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            clang lld llvm binutils cmake ninja-build meson git \
+            python3 python3-pil fonts-dejavu-core dosfstools mtools \
+            grub-pc-bin grub-common grub2-common grub-efi-amd64-bin \
+            grub-efi-ia32-bin xorriso
+
+      - name: Check dependencies and run arch smoke build
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET_ARCH" == "x86_64" ]]; then
+            ./build.sh --arch "$TARGET_ARCH" --desktop none --firmware both --disk-type iso --check-deps
+          else
+            ./build.sh --arch "$TARGET_ARCH" --desktop none --check-deps
+          fi
+          ./tools/build-arch-smoke.sh --arch "$TARGET_ARCH"
+          if [[ "$TARGET_ARCH" != "x86_64" && "$TARGET_ARCH" != "x86_32" ]]; then
+            if ./build.sh --arch "$TARGET_ARCH" --firmware bios >/tmp/bios-reject.log 2>&1; then
+              echo "ERROR: non-x86 arch $TARGET_ARCH unexpectedly accepted --firmware bios" >&2
+              exit 1
+            fi
+            cat /tmp/bios-reject.log
+          fi
+
+  x86_64-console:
+    name: x86_64 Console Matrix (Firmware & Boot Modes)
+    needs: hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            clang lld llvm binutils cmake ninja-build meson git \
+            python3 python3-pil fonts-dejavu-core dosfstools mtools parted \
+            grub-pc-bin grub-common grub2-common grub-efi-amd64-bin \
+            grub-efi-ia32-bin xorriso
+
+      - name: Check dependencies
+        run: |
+          set -euo pipefail
+          ./build.sh --arch x86_64 --desktop none --firmware both --disk-type iso --check-deps
+
+      - name: Build console firmware & boot-mode variants
+        run: |
+          set -euo pipefail
+          mkdir -p out-console
+          ./build.sh --arch x86_64 --desktop none --session-mode console --firmware uefi --disk-type iso --boot-mode splash
+          cp -f build/akaos.iso out-console/console-uefi-splash.iso
+          bash tools/verify-repo-hygiene.sh --rootfs out-console/console-uefi-splash.iso --firmware uefi --boot-mode splash --desktop none --initramfs build/initramfs.img
+
+          AKAOS_SKIP_UPSTREAM_REFRESH=1 ./build.sh --arch x86_64 --desktop none --session-mode console --firmware bios --disk-type iso --boot-mode text
+          cp -f build/akaos.iso out-console/console-bios-text.iso
+          bash tools/verify-repo-hygiene.sh --rootfs out-console/console-bios-text.iso --firmware bios --boot-mode text --desktop none --initramfs build/initramfs.img
+
+          AKAOS_SKIP_UPSTREAM_REFRESH=1 ./build.sh --arch x86_64 --desktop none --session-mode console --firmware both --disk-type iso --boot-mode both
+          cp -f build/akaos.iso out-console/console-hybrid-both.iso
+          bash tools/verify-repo-hygiene.sh --rootfs out-console/console-hybrid-both.iso --firmware both --boot-mode both --desktop none --initramfs build/initramfs.img
+
+          bash tools/test-console-isolation.sh build/initramfs.img
+          bash tools/test-userspace-hardening.sh
+
+      - name: Upload console ISOs (expiring)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: x86_64-console-isos
+          path: out-console/*.iso
+          retention-days: 7
+          if-no-files-found: error
+
+  x86_64-qemu-smoke:
+    name: x86_64 QEMU Smoke (Firmware, Audio & SMP)
+    needs: x86_64-console
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download console ISOs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: x86_64-console-isos
+          path: isos
+
+      - name: Install QEMU & OVMF
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf python3
+
+      - name: Run firmware, SMP-4, and audio backend smoke checks
+        run: |
+          set -euo pipefail
+          mkdir -p smoke-logs
+          bash tools/ci-qemu-smoke.sh --mode iso-boot --iso isos/console-uefi-splash.iso --firmware uefi --out-dir smoke-logs
+          bash tools/ci-qemu-smoke.sh --mode iso-boot --iso isos/console-bios-text.iso --firmware bios --out-dir smoke-logs
+          bash tools/ci-qemu-smoke.sh --mode iso-boot --iso isos/console-hybrid-both.iso --firmware both --out-dir smoke-logs
+          bash tools/ci-qemu-smoke.sh --mode console-iso --iso isos/console-hybrid-both.iso --out-dir smoke-logs
+          bash tools/ci-qemu-smoke.sh --mode smp4 --iso isos/console-hybrid-both.iso --out-dir smoke-logs
+          for backend in virtio hda ac97 none; do
+            bash tools/ci-qemu-smoke.sh --mode audio --iso isos/console-hybrid-both.iso --backend "$backend" --out-dir smoke-logs
+          done
+
+      - name: Upload QEMU smoke logs and audio summaries
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: x86_64-qemu-smoke-logs
+          path: |
+            smoke-logs/*.log
+            smoke-logs/*.txt
+          retention-days: 7
+          if-no-files-found: warn
+
+  non-x86-build:
+    name: Non-x86 Target (${{ matrix.arch }})
+    needs: hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_32, aarch64, arm32, riscv64, riscv32]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build & QEMU packages
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            clang lld llvm binutils cmake ninja-build meson git \
+            python3 python3-pil fonts-dejavu-core dosfstools mtools \
+            grub-pc-bin grub-common grub2-common grub-efi-amd64-bin \
+            grub-efi-ia32-bin xorriso ovmf \
+            qemu-system-x86 qemu-system-arm qemu-system-misc
+
+      - name: Build target and run bounded QEMU boot check
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          mkdir -p smoke-logs
+          if [[ "$TARGET_ARCH" == "x86_32" ]]; then
+            ./build.sh --arch x86_32 --desktop none --firmware both --disk-type iso --boot-mode both
+          else
+            ./build.sh --arch "$TARGET_ARCH" --desktop none
+          fi
+          boot_status="build-checked"
+          if bash tools/ci-qemu-smoke.sh --mode arch --arch "$TARGET_ARCH" --out-dir smoke-logs; then
+            boot_status="boot-tested"
+          fi
+          printf '| `%s` | Console only | %s |\n' "$TARGET_ARCH" "$boot_status" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload target boot log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: non-x86-${{ matrix.arch }}-logs
+          path: smoke-logs/*.log
+          retention-days: 7
+          if-no-files-found: warn
+
+  onyx-desktop:
+    name: x86_64 Onyx Desktop (Clean-Room Build)
+    needs: hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free unused runner SDK disk space
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Install Onyx & akaOS build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            clang lld llvm binutils cmake ninja-build meson git \
+            python3 python3-pil fonts-dejavu-core dosfstools mtools parted \
+            grub-pc-bin grub-common grub2-common grub-efi-amd64-bin \
+            grub-efi-ia32-bin xorriso curl pkg-config coreutils tar make \
+            patch gettext g++ build-essential dpkg-dev xz-utils ccache
+
+      - name: Restore Onyx dependency cache
+        if: env.SKIP_CACHE != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/cxx-runtime
+            build/onyx-dependencies
+            build/upstream-sysroot
+            build/host-tools
+            ~/.cache/akaos/qt6.12.0
+            ~/.cache/ccache
+          key: onyx-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('config/onyx-sources.lock', 'tools/fetch-onyx-dependencies.sh', 'tools/build-upstream-qt6.sh', 'tools/build-onyx.sh') }}
+          restore-keys: |
+            onyx-deps-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Check Onyx dependencies and build hybrid ISO
+        run: |
+          set -euo pipefail
+          ./build.sh --arch x86_64 --desktop onyx --firmware both --disk-type iso --check-deps
+          ./build.sh --arch x86_64 --desktop onyx --session-mode desktop --firmware both --disk-type iso --boot-mode both
+          bash tools/verify-repo-hygiene.sh --rootfs build/akaos.iso --firmware both --boot-mode both --desktop onyx
+
+      - name: Upload expiring Onyx ISO artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: x86_64-onyx-hybrid-ci
+          path: build/akaos.iso
+          retention-days: 7
+          if-no-files-found: error

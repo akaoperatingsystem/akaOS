@@ -77,9 +77,13 @@ for file in libghostty-vt-1.0.1.tar.gz libghostty-vt-1.0.1-deps.tar.gz; do
 done
 
 if [[ "$(cat "$GHOSTTY/.publisher-verified" 2>/dev/null || true)" != verified ]]; then
-    verifier_wsl=$(MSYS2_ARG_CONV_EXCL='*' wsl.exe -d Ubuntu --exec wslpath -u "$(cygpath -w "$ROOT_DIR/tools/verify-onyx-downloads.sh")")
-    deps_wsl=$(MSYS2_ARG_CONV_EXCL='*' wsl.exe -d Ubuntu --exec wslpath -u "$(cygpath -w "$GHOSTTY")")
-    MSYS2_ARG_CONV_EXCL='*' wsl.exe -d Ubuntu --exec bash "${verifier_wsl//$'\r'/}" "${deps_wsl//$'\r'/}"
+    if [[ "$(uname -s)" == Linux ]]; then
+        bash "$ROOT_DIR/tools/verify-onyx-downloads.sh" "$GHOSTTY"
+    else
+        verifier_wsl=$(MSYS2_ARG_CONV_EXCL='*' wsl.exe -d Ubuntu --exec wslpath -u "$(cygpath -w "$ROOT_DIR/tools/verify-onyx-downloads.sh")")
+        deps_wsl=$(MSYS2_ARG_CONV_EXCL='*' wsl.exe -d Ubuntu --exec wslpath -u "$(cygpath -w "$GHOSTTY")")
+        MSYS2_ARG_CONV_EXCL='*' wsl.exe -d Ubuntu --exec bash "${verifier_wsl//$'\r'/}" "${deps_wsl//$'\r'/}"
+    fi
 fi
 
 if [[ ! -x "$GHOSTTY/zig-x86_64-linux-0.17.1/zig" ]]; then

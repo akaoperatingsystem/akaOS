@@ -673,6 +673,10 @@ case "$firmware" in
         exit 2
         ;;
 esac
+if [[ "$firmware" == "bios" && "$arch" != "x86_64" && "$arch" != "x86_32" ]]; then
+    echo "[ERROR] --firmware bios is not supported on architecture '$arch' (no Legacy PC BIOS on $arch); omit --firmware or use --firmware uefi." >&2
+    exit 2
+fi
 
 case "$disk_type" in
     auto|fat32|iso) ;;

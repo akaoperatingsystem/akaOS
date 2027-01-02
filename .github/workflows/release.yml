@@ -1,0 +1,360 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: Mark GitHub Release as prerelease
+        type: boolean
+        default: false
+      dry_run:
+        description: Build, scan, and verify ISOs without publishing a GitHub Release
+        type: boolean
+        default: false
+      skip_cache:
+        description: Skip dependency caches for a clean-room release build
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  ACTIONLINT_VERSION: "1.7.12"
+  ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+  SKIP_CACHE: ${{ inputs.skip_cache || false }}
+
+jobs:
+  hygiene:
+    name: Hygiene & Tag Sync Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install lint tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends shellcheck
+
+      - name: Run hygiene scanner (with tag verification on tagged releases)
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$REF_TYPE" == "tag" ]]; then
+            bash tools/verify-repo-hygiene.sh --expect-tag "$REF_NAME"
+          else
+            bash tools/verify-repo-hygiene.sh
+          fi
+          bash tools/test-onyx-sources.sh
+
+      - name: Lint workflows with SHA-verified actionlint
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          url="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL "$url" -o "$tmp/actionlint.tar.gz"
+          printf '%s  %s\n' "$ACTIONLINT_SHA256" "$tmp/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/actionlint.tar.gz" -C "$tmp" actionlint
+          "$tmp/actionlint" -shellcheck=shellcheck .github/workflows/*.yml
+
+  build-matrix:
+    name: Multi-Arch Smoke & Non-x86 Release Images
+    needs: hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            clang lld llvm binutils cmake ninja-build meson git \
+            python3 python3-pil fonts-dejavu-core dosfstools mtools \
+            grub-pc-bin grub-common grub2-common grub-efi-amd64-bin \
+            grub-efi-ia32-bin xorriso xz-utils
+
+      - name: Run 6-arch smoke builds & build non-x86 release images
+        env:
+          CI_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          ./tools/build-arch-smoke.sh --all
+          for arch in aarch64 arm32 riscv64 riscv32; do
+            if ./build.sh --arch "$arch" --firmware bios >/tmp/bios-reject.log 2>&1; then
+              echo "ERROR: $arch accepted --firmware bios" >&2
+              exit 1
+            fi
+          done
+          bash tools/build-release-isos.sh --variant non-x86 --out-dir release-out --ci-run-id "$CI_RUN_ID"
+
+      - name: Upload non-x86 release images
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-non-x86
+          path: |
+            release-out/*.iso
+            release-out/*.xz
+            release-out/.artifact-flags.tsv
+          retention-days: 14
+          if-no-files-found: error
+
+  desktop-build:
+    name: Build x86_64 Onyx & Console Release ISOs
+    needs: hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free unused runner SDK disk space
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            clang lld llvm binutils cmake ninja-build meson git \
+            python3 python3-pil fonts-dejavu-core dosfstools mtools parted \
+            grub-pc-bin grub-common grub2-common grub-efi-amd64-bin \
+            grub-efi-ia32-bin xorriso curl pkg-config coreutils tar make \
+            patch gettext g++ build-essential dpkg-dev xz-utils ccache
+
+      - name: Restore Onyx dependency cache
+        if: env.SKIP_CACHE != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/cxx-runtime
+            build/onyx-dependencies
+            build/upstream-sysroot
+            build/host-tools
+            ~/.cache/akaos/qt6.12.0
+            ~/.cache/ccache
+          key: onyx-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('config/onyx-sources.lock', 'tools/fetch-onyx-dependencies.sh', 'tools/build-upstream-qt6.sh', 'tools/build-onyx.sh') }}
+          restore-keys: |
+            onyx-deps-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build x86_64 release ISOs
+        env:
+          CI_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          bash tools/build-release-isos.sh --variant onyx-hybrid --out-dir release-out --ci-run-id "$CI_RUN_ID"
+          bash tools/build-release-isos.sh --variant onyx-uefi --skip-upstream-refresh --out-dir release-out --ci-run-id "$CI_RUN_ID"
+          bash tools/build-release-isos.sh --variant onyx-bios --skip-upstream-refresh --out-dir release-out --ci-run-id "$CI_RUN_ID"
+          bash tools/build-release-isos.sh --variant console-hybrid --skip-upstream-refresh --out-dir release-out --ci-run-id "$CI_RUN_ID"
+          bash tools/test-userspace-hardening.sh
+
+      - name: Upload x86_64 release ISOs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-x86_64
+          path: |
+            release-out/*.iso
+            release-out/.artifact-flags.tsv
+          retention-days: 14
+          if-no-files-found: error
+
+  post-stage-scan:
+    name: Post-Stage ISO Scan & Manifest Generation
+    needs: [build-matrix, desktop-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install ISO inspection tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xorriso clang lld qemu-system-x86
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-x86_64
+          path: release-final
+
+      - name: Download non-x86 artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-non-x86
+          path: release-non-x86
+
+      - name: Merge artifacts, verify strict isolation, and generate metadata
+        env:
+          CI_RUN_ID: ${{ github.run_id }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cp -f release-non-x86/*.iso release-non-x86/*.xz release-final/
+          cat release-non-x86/.artifact-flags.tsv >> release-final/.artifact-flags.tsv
+          AKAOS_VER="$(sed -n 's/^#define AKAOS_VERSION_STRING "\([^"]*\)"/\1/p' sdk/include/akaos/version.h)"
+          bash tools/verify-repo-hygiene.sh --rootfs "release-final/akaOS-${AKAOS_VER}-x86_64-onyx-hybrid.iso" --firmware both --boot-mode both --desktop onyx
+          bash tools/verify-repo-hygiene.sh --rootfs "release-final/akaOS-${AKAOS_VER}-x86_64-onyx-uefi.iso" --firmware uefi --boot-mode both --desktop onyx
+          bash tools/verify-repo-hygiene.sh --rootfs "release-final/akaOS-${AKAOS_VER}-x86_64-onyx-bios.iso" --firmware bios --boot-mode both --desktop onyx
+          bash tools/verify-repo-hygiene.sh --rootfs "release-final/akaOS-${AKAOS_VER}-x86_64-console-hybrid.iso" --firmware both --boot-mode both --desktop none
+          bash tools/build-release-isos.sh --manifests-only --out-dir release-final --ci-run-id "$CI_RUN_ID"
+          tag_name="v${AKAOS_VER}"
+          if [[ "$REF_TYPE" == "tag" ]]; then
+            tag_name="$REF_NAME"
+          fi
+          python3 tools/generate-release-notes.py --tag "$tag_name" --out release-final/RELEASE_NOTES.md
+          (cd release-final && sha256sum -c SHA256SUMS.txt)
+
+      - name: Upload verified release bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundle
+          path: |
+            release-final/*.iso
+            release-final/*.xz
+            release-final/SHA256SUMS.txt
+            release-final/build-manifest.json
+            release-final/RELEASE_NOTES.md
+          retention-days: 14
+          if-no-files-found: error
+
+  qemu-smoke:
+    name: Release ISO QEMU Boot & Audio Verification
+    needs: post-stage-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download verified release bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundle
+          path: release-final
+
+      - name: Install QEMU & OVMF
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf python3
+
+      - name: Boot-verify release ISOs, SMP-4, and audio backends
+        run: |
+          set -euo pipefail
+          mkdir -p smoke-logs
+          AKAOS_VER="$(sed -n 's/^#define AKAOS_VERSION_STRING "\([^"]*\)"/\1/p' sdk/include/akaos/version.h)"
+          bash tools/ci-qemu-smoke.sh --mode iso-boot --iso "release-final/akaOS-${AKAOS_VER}-x86_64-onyx-uefi.iso" --firmware uefi --out-dir smoke-logs
+          bash tools/ci-qemu-smoke.sh --mode iso-boot --iso "release-final/akaOS-${AKAOS_VER}-x86_64-onyx-bios.iso" --firmware bios --out-dir smoke-logs
+          bash tools/ci-qemu-smoke.sh --mode iso-boot --iso "release-final/akaOS-${AKAOS_VER}-x86_64-onyx-hybrid.iso" --firmware both --out-dir smoke-logs
+          bash tools/ci-qemu-smoke.sh --mode console-iso --iso "release-final/akaOS-${AKAOS_VER}-x86_64-console-hybrid.iso" --out-dir smoke-logs
+          bash tools/ci-qemu-smoke.sh --mode smp4 --iso "release-final/akaOS-${AKAOS_VER}-x86_64-console-hybrid.iso" --out-dir smoke-logs
+          for backend in virtio hda ac97 none; do
+            bash tools/ci-qemu-smoke.sh --mode audio --iso "release-final/akaOS-${AKAOS_VER}-x86_64-console-hybrid.iso" --backend "$backend" --out-dir smoke-logs
+          done
+
+      - name: Upload release smoke logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-qemu-smoke-logs
+          path: |
+            smoke-logs/*.log
+            smoke-logs/*.txt
+          retention-days: 14
+          if-no-files-found: warn
+
+  publish:
+    name: Publish GitHub Release
+    needs: [hygiene, build-matrix, desktop-build, post-stage-scan, qemu-smoke]
+    if: ${{ inputs.dry_run != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download verified release bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundle
+          path: release-final
+
+      - name: Verify checksums before publishing
+        run: |
+          set -euo pipefail
+          cd release-final
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Attest build provenance (public repository)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release-final/*.iso
+            release-final/*.xz
+            release-final/SHA256SUMS.txt
+            release-final/build-manifest.json
+
+      - name: Determine release tag
+        id: meta
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          AKAOS_VER="$(sed -n 's/^#define AKAOS_VERSION_STRING "\([^"]*\)"/\1/p' sdk/include/akaos/version.h)"
+          if [[ "$REF_TYPE" == "tag" ]]; then
+            echo "tag=$REF_NAME" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=v${AKAOS_VER}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: akaOS ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ inputs.prerelease || false }}
+          body_path: release-final/RELEASE_NOTES.md
+          files: |
+            release-final/*.iso
+            release-final/*.xz
+            release-final/SHA256SUMS.txt
+            release-final/build-manifest.json

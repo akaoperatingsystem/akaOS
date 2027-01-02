@@ -667,6 +667,10 @@ if [[ "$target_desktop" != "none" && "$arch" != "x86_64" ]]; then
     echo "Desktop '$target_desktop' is currently supported only for x86_64; rejecting $arch rather than packaging incompatible binaries." >&2
     exit 2
 fi
+if [[ "$firmware" == "bios" && "$arch" != "x86_64" && "$arch" != "x86_32" ]]; then
+    echo "[ERROR] --firmware bios is not supported on architecture '$arch' (no Legacy PC BIOS on $arch); omit --firmware or use --firmware uefi." >&2
+    exit 2
+fi
 if [[ "$target_desktop" == "none" || "$target_desktop" == "onyx" ]]; then
     :
 else

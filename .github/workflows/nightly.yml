@@ -1,0 +1,100 @@
+name: Nightly Clean-Room Sweep
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      skip_cache:
+        description: Bypass caches for a full clean-room rebuild
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SKIP_CACHE: ${{ inputs.skip_cache != false }}
+
+jobs:
+  nightly-sweep:
+    name: Clean-Cache Desktop, Audio & SMP-4 Sweep
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free unused runner SDK disk space
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Install build & QEMU dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            clang lld llvm binutils cmake ninja-build meson git \
+            python3 python3-pil fonts-dejavu-core dosfstools mtools parted \
+            grub-pc-bin grub-common grub2-common grub-efi-amd64-bin \
+            grub-efi-ia32-bin xorriso curl pkg-config coreutils tar make \
+            patch gettext g++ build-essential dpkg-dev xz-utils ccache \
+            qemu-system-x86 ovmf
+
+      - name: Restore Onyx dependency cache (only when skip_cache=false)
+        if: env.SKIP_CACHE != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/cxx-runtime
+            build/onyx-dependencies
+            build/upstream-sysroot
+            build/host-tools
+            ~/.cache/akaos/qt6.12.0
+            ~/.cache/ccache
+          key: onyx-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('config/onyx-sources.lock', 'tools/fetch-onyx-dependencies.sh', 'tools/build-upstream-qt6.sh', 'tools/build-onyx.sh') }}
+          restore-keys: |
+            onyx-deps-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Run repo hygiene and 6-arch smoke
+        run: |
+          set -euo pipefail
+          bash tools/verify-repo-hygiene.sh
+          ./tools/build-arch-smoke.sh --all
+
+      - name: Build clean-room Onyx & Console hybrid ISOs
+        env:
+          CI_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p nightly-out smoke-logs
+          AKAOS_VER="$(sed -n 's/^#define AKAOS_VERSION_STRING "\([^"]*\)"/\1/p' sdk/include/akaos/version.h)"
+          bash tools/build-release-isos.sh --variant onyx-hybrid --out-dir nightly-out --ci-run-id "$CI_RUN_ID"
+          bash tools/build-release-isos.sh --variant console-hybrid --skip-upstream-refresh --out-dir nightly-out --ci-run-id "$CI_RUN_ID"
+          bash tools/ci-qemu-smoke.sh --mode iso-boot --iso "nightly-out/akaOS-${AKAOS_VER}-x86_64-onyx-hybrid.iso" --firmware both --out-dir smoke-logs
+          bash tools/ci-qemu-smoke.sh --mode smp4 --iso "nightly-out/akaOS-${AKAOS_VER}-x86_64-console-hybrid.iso" --out-dir smoke-logs
+          for backend in virtio hda ac97 none; do
+            bash tools/ci-qemu-smoke.sh --mode audio --iso "nightly-out/akaOS-${AKAOS_VER}-x86_64-console-hybrid.iso" --backend "$backend" --out-dir smoke-logs
+          done
+
+      - name: Upload short-retention nightly ISOs & logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-akaos-isos
+          path: |
+            nightly-out/*.iso
+            nightly-out/SHA256SUMS.txt
+            nightly-out/build-manifest.json
+            smoke-logs/*.log
+            smoke-logs/*.txt
+          retention-days: 7
+          if-no-files-found: warn

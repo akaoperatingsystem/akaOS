@@ -1,7 +1,7 @@
 # akaOS Development Progress & Hardware Roadmap
 
-[![akaOS Version](https://img.shields.io/badge/akaOS-v0.9.32-blue.svg)](sdk/include/akaos/version.h)
-[![XSCore Version](https://img.shields.io/badge/XSCore-v0.8.32-green.svg)](sdk/include/akaos/version.h)
+[![akaOS Version](https://img.shields.io/badge/akaOS-v0.9.33-blue.svg)](sdk/include/akaos/version.h)
+[![XSCore Version](https://img.shields.io/badge/XSCore-v0.8.33-green.svg)](sdk/include/akaos/version.h)
 [![Architecture Parity](https://img.shields.io/badge/Architectures-6%2F6%20Passed-brightgreen.svg)](tools/build-arch-smoke.sh)
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD--3--Clause-blue.svg)](LICENSE)
 
@@ -183,3 +183,15 @@ The following table provides verified **Before vs. After** metrics demonstrating
 | **Client SDK & CLI Tools** | `libaka_audio` (`sdk/include/akaos/aka_audio.h`), `akavol`, hardened RIFF/WAVE `akaplay` (`--direct`), `audio-test` (`--sweep`, `--direct`) | (QEMU Verified) |
 | **Onyx Audio UI & Chime** | PipeWire-free `libonyx-audio-client` (`libaka_audio`), status bar icon/popup, `onyx-settings` Sound page (`Mute output`, `Play startup chime`, `Test sound`), non-blocking startup chime; zero speaker UI in `--desktop none` | (QEMU Verified) |
 | **Bare-Metal & Other VMs** | Physical PCs/laptops (Realtek/Intel/Conexant HDA), VirtualBox, and VMware audio paths; non-x86 targets currently compile in no-device mode | (Pending Hardware) |
+
+---
+
+## 15. CI/CD, Supply-Chain Hardening & Prebuilt Release ISOs Matrix
+
+| Pipeline Component | Implementation Details | Verified Status |
+| :--- | :--- | :--- |
+| **Hygiene & Leak Scanner (`tools/verify-repo-hygiene.sh`)** | Legacy brand/boot-text regression scan, `AI/` & artifact leak gate, secret/host-path scan, dual version sync (`--expect-tag`), public Onyx lock validation, and `--rootfs` ISO/firmware/console isolation mode | (Locally Verified) |
+| **GitHub Actions CI (`.github/workflows/ci.yml`)** | Fail-fast hygiene + SHA-verified `actionlint`/`shellcheck`, 6-arch smoke matrix + non-x86 `--firmware bios` rejection, `x86_64` console firmware/boot matrix, QEMU smoke (UEFI/BIOS/Audio/SMP-4), clean-room Onyx build, expiring artifacts | (Added; Pending Live CI Run) |
+| **Release Pipeline (`.github/workflows/release.yml`)** | Tag (`v*.*.*`) & manual dispatch with `prerelease`/`dry_run`/`skip_cache`; gated by hygiene, build matrix, desktop build, post-stage scan, and QEMU smoke; `SHA256SUMS.txt`, `build-manifest.json`, build provenance attestation, generated release notes | (Added; Pending Live Tag Run) |
+| **Nightly Sweep (`.github/workflows/nightly.yml`)** | Scheduled daily clean-cache (`skip_cache`) Onyx + console + audio + SMP-4 sweep uploading 7-day artifacts without touching Releases | (Added) |
+| **Release Packager (`tools/build-release-isos.sh`)** | Produces versioned `onyx-hybrid`, `onyx-uefi`, `onyx-bios`, `console-hybrid`, and non-x86 compressed images with checksums & manifest; `console-hybrid` built, scanned, checksummed, and dual-firmware boot-verified locally | (Console ISO Verified Locally) |
