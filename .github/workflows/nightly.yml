@@ -47,6 +47,8 @@ jobs:
             grub-pc-bin grub-common grub2-common grub-efi-amd64-bin \
             grub-efi-ia32-bin xorriso curl pkg-config coreutils tar make \
             patch gettext g++ build-essential dpkg-dev xz-utils ccache \
+            rsync python3-pip python3-jinja2 python3-mako python3-yaml \
+            bison flex m4 gperf libparse-yapp-perl nasm \
             qemu-system-x86 ovmf
 
       - name: Restore Onyx dependency cache (only when skip_cache=false)
