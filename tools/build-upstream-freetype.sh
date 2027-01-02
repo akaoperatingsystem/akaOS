@@ -43,9 +43,21 @@ done
 
 mkdir -p "$SOURCE_DIR" "$SOURCE_TREE" "$BUILD_TREE"
 if [[ ! -f "$SOURCE_DIR/freetype-2.14.3.tar.xz" ]]; then
-    curl -fL --retry 2 \
-        https://download.savannah.gnu.org/releases/freetype/freetype-2.14.3.tar.xz \
-        -o "$SOURCE_DIR/freetype-2.14.3.tar.xz"
+    for url in \
+        "https://download.savannah.gnu.org/releases/freetype/freetype-2.14.3.tar.xz" \
+        "https://download-mirror.savannah.gnu.org/releases/freetype/freetype-2.14.3.tar.xz" \
+        "https://downloads.sourceforge.net/project/freetype/freetype2/2.14.3/freetype-2.14.3.tar.xz"; do
+        if curl -fL --connect-timeout 25 --max-time 300 --retry 3 --retry-all-errors \
+            "$url" -o "$SOURCE_DIR/freetype-2.14.3.tar.xz.part"; then
+            mv "$SOURCE_DIR/freetype-2.14.3.tar.xz.part" "$SOURCE_DIR/freetype-2.14.3.tar.xz"
+            break
+        fi
+        rm -f "$SOURCE_DIR/freetype-2.14.3.tar.xz.part"
+    done
+    [[ -f "$SOURCE_DIR/freetype-2.14.3.tar.xz" ]] || {
+        echo "Failed to download freetype-2.14.3.tar.xz from all configured mirrors" >&2
+        exit 1
+    }
 fi
 printf '%s  %s\n' \
     36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f \
