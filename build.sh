@@ -1957,45 +1957,6 @@ build_user_program palette "$ROOT_DIR/userspace/bin/palette/main.c" PALETTE.ELF
 build_user_program terminal "$ROOT_DIR/userspace/bin/terminal/main.c" TERMINAL.ELF
 build_user_program notify "$ROOT_DIR/userspace/bin/notify/main.c" NOTIFY.ELF
 build_user_program beep "$ROOT_DIR/userspace/bin/beep/main.c" BEEP.ELF
-
-# Build lightweight hardened audio client library (libaka_audio.a + libaka_audio.so)
-clang --target=x86_64-unknown-none-elf \
-    -std=c17 -O2 -Wall -Wextra -Werror -Wformat -Wformat-security \
-    -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
-    -ffunction-sections -fdata-sections -mno-red-zone -mcmodel=small \
-    -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
-    -c "$ROOT_DIR/userspace/libaka_audio/aka_audio.c" -o "$BUILD_DIR/libaka_audio.o"
-rm -f "$BUILD_DIR/libaka_audio.a"
-llvm-ar rcs "$BUILD_DIR/libaka_audio.a" "$BUILD_DIR/libaka_audio.o"
-ld.lld -m elf_x86_64 -nostdlib -shared -s -soname libaka_audio.so --hash-style=gnu \
-    --gc-sections -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
-    "$BUILD_DIR/libaka_audio.o" "$BUILD_DIR/libc.so.6" -o "$BUILD_DIR/libaka_audio.so"
-
-build_audio_program() {
-    local name="$1"
-    local source="$2"
-    local output="$3"
-    local opt_flag="${4:--O2}"
-    local main_object="$BUILD_DIR/user-$name-main.o"
-    clang --target=x86_64-unknown-none-elf \
-        -std=c17 "$opt_flag" -Wall -Wextra -Werror -Wformat -Wformat-security \
-        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
-        -ffunction-sections -fdata-sections -mno-red-zone -mcmodel=small \
-        -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
-        -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
-        -c "$source" -o "$main_object"
-    ld.lld -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack \
-        -z max-page-size=0x1000 --strip-all \
-        -T "$ROOT_DIR/userspace/linker/user.ld" \
-        "$BUILD_DIR/user-crt0.o" "$main_object" \
-        --whole-archive "$BUILD_DIR/user-libc-crt_init.o" --no-whole-archive \
-        "$BUILD_DIR/libaka_audio.a" "$BUILD_DIR/libc.a" \
-        -o "$BUILD_DIR/$output"
-}
-build_audio_program aka-audiod "$ROOT_DIR/userspace/bin/aka-audiod/main.c" AKA_AUDIOD.ELF -O3
-build_audio_program akavol "$ROOT_DIR/userspace/bin/akavol/main.c" AKAVOL.ELF -O2
-build_audio_program akaplay "$ROOT_DIR/userspace/bin/akaplay/main.c" AKAPLAY.ELF -O2
-build_audio_program audio-test "$ROOT_DIR/userspace/bin/audio-test/main.c" AUDIO_TEST.ELF -O2
 build_user_program ping "$ROOT_DIR/userspace/bin/ping/main.c" PING.ELF
 build_user_program netstat "$ROOT_DIR/userspace/bin/netstat/main.c" NETSTAT.ELF
 build_user_program tty "$ROOT_DIR/userspace/bin/tty/main.c" TTY.ELF
@@ -2142,6 +2103,44 @@ build_xserver
 build_user_program ld-akaos "$ROOT_DIR/userspace/bin/ld-akaos/main.c" LD_AKAOS.ELF
 build_shared_object libakaos-demo.so
 build_shared_libc libc.so.6
+# Build lightweight hardened audio client library (after libc.so.6 exists on clean checkouts)
+clang --target=x86_64-unknown-none-elf \
+    -std=c17 -O2 -Wall -Wextra -Werror -Wformat -Wformat-security \
+    -ffreestanding -fno-builtin -fstack-protector-strong -fPIC -D_FORTIFY_SOURCE=2 \
+    -ffunction-sections -fdata-sections -mno-red-zone -mcmodel=small \
+    -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" \
+    -c "$ROOT_DIR/userspace/libaka_audio/aka_audio.c" -o "$BUILD_DIR/libaka_audio.o"
+rm -f "$BUILD_DIR/libaka_audio.a"
+llvm-ar rcs "$BUILD_DIR/libaka_audio.a" "$BUILD_DIR/libaka_audio.o"
+ld.lld -m elf_x86_64 -nostdlib -shared -s -soname libaka_audio.so --hash-style=gnu \
+    --gc-sections -z relro -z now -z noexecstack -z max-page-size=0x1000 --strip-all \
+    "$BUILD_DIR/libaka_audio.o" "$BUILD_DIR/libc.so.6" -o "$BUILD_DIR/libaka_audio.so"
+
+build_audio_program() {
+    local name="$1"
+    local source="$2"
+    local output="$3"
+    local opt_flag="${4:--O2}"
+    local main_object="$BUILD_DIR/user-$name-main.o"
+    clang --target=x86_64-unknown-none-elf \
+        -std=c17 "$opt_flag" -Wall -Wextra -Werror -Wformat -Wformat-security \
+        -ffreestanding -fno-builtin -fstack-protector-strong -fPIE -D_FORTIFY_SOURCE=2 \
+        -ffunction-sections -fdata-sections -mno-red-zone -mcmodel=small \
+        -DXSCORE_BUILD_TIMESTAMP="\"$BUILD_TIMESTAMP\"" \
+        -I"$INCLUDE_DIR" -I"$USER_INCLUDE_DIR" -I"$ROOT_DIR/xscore/include" \
+        -c "$source" -o "$main_object"
+    ld.lld -nostdlib -pie -static --gc-sections -s -z relro -z now -z noexecstack \
+        -z max-page-size=0x1000 --strip-all \
+        -T "$ROOT_DIR/userspace/linker/user.ld" \
+        "$BUILD_DIR/user-crt0.o" "$main_object" \
+        --whole-archive "$BUILD_DIR/user-libc-crt_init.o" --no-whole-archive \
+        "$BUILD_DIR/libaka_audio.a" "$BUILD_DIR/libc.a" \
+        -o "$BUILD_DIR/$output"
+}
+build_audio_program aka-audiod "$ROOT_DIR/userspace/bin/aka-audiod/main.c" AKA_AUDIOD.ELF -O3
+build_audio_program akavol "$ROOT_DIR/userspace/bin/akavol/main.c" AKAVOL.ELF -O2
+build_audio_program akaplay "$ROOT_DIR/userspace/bin/akaplay/main.c" AKAPLAY.ELF -O2
+build_audio_program audio-test "$ROOT_DIR/userspace/bin/audio-test/main.c" AUDIO_TEST.ELF -O2
 build_shared_cxx_runtime
 build_shared_libm libm.so.6
 build_dynamic_cpp_program "$ROOT_DIR/userspace/bin/cxx-dynamic-test/main.cpp" CXX_DYNAMIC_TEST.ELF

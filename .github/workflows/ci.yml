@@ -253,6 +253,9 @@ jobs:
             grub-pc-bin grub-common grub2-common grub-efi-amd64-bin \
             grub-efi-ia32-bin xorriso ovmf \
             qemu-system-x86 qemu-system-arm qemu-system-misc
+          if apt-cache show qemu-system-riscv >/dev/null 2>&1; then
+            sudo apt-get install -y --no-install-recommends qemu-system-riscv
+          fi
 
       - name: Build target and run bounded QEMU boot check
         env:
