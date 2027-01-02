@@ -47,7 +47,7 @@ if [[ ! -f "$SOURCE_TREE/meson.build" ]]; then
 fi
 
 export CFLAGS="-Os -ffunction-sections -fdata-sections -nostdinc -idirafter /usr/lib/llvm-21/lib/clang/21/include -ffreestanding -fno-builtin -fno-stack-protector -fPIC -I$ROOT_DIR/sdk/include -I$ROOT_DIR/userspace/libc/include"
-export LDFLAGS="-Wl,--gc-sections -s -nostdlib -fuse-ld=lld -Wl,--as-needed -L$BUILD_DIR $BUILD_DIR/libc.so.6"
+export LDFLAGS="-s -nostdlib -fuse-ld=lld -Wl,--as-needed -L$BUILD_DIR $BUILD_DIR/libc.so.6"
 
 meson_args=(
     --cross-file "$ROOT_DIR/tools/meson-akaos-x86_64.ini"
