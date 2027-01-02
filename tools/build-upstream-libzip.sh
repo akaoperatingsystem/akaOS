@@ -128,7 +128,7 @@ verify_library() {
             *) fail "$library has an unexpected dependency: $needed" ;;
         esac
     done < <(grep 'Shared library:' <<<"$dynamic" || true)
-    llvm-nm -D --defined-only "$library" | grep -Fq " $symbol" || fail "$library does not export $symbol"
+    llvm-nm -D --defined-only "$library" | grep -F " $symbol" >/dev/null || fail "$library does not export $symbol"
     printf '[PASS] %s: ELF64 x86_64, SONAME, full RELRO/NOW, NX stack, stripped, stack protector\n' "$soname"
 }
 verify_library "$SYSROOT/usr/local/lib/libzip.so.5.5.1" libzip.so.5 zip_open

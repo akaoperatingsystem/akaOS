@@ -335,8 +335,8 @@ grep -Eq '\(BIND_NOW\)|\(FLAGS_1\).*[[:space:]]NOW([[:space:]]|$)' <<<"$dynamic"
 grep -Eq 'GNU_STACK.*[[:space:]]RW[[:space:]]+0x' <<<"$programs" || fail "$REAL_LIBRARY has an executable stack"
 ! grep -Eq '[[:space:]]\.symtab[[:space:]]' <<<"$sections" || fail "$REAL_LIBRARY is not stripped"
 ! grep -Eq '\((RPATH|RUNPATH|TEXTREL)\)|Requesting program interpreter' <<<"$dynamic$programs" || fail "$REAL_LIBRARY contains rpath, textrel, or interpreter"
-llvm-nm -D --defined-only "$REAL_LIBRARY" | grep -Eq '[[:space:]]rsvg_handle_new_from_data$' || fail 'librsvg does not export rsvg_handle_new_from_data'
-llvm-nm -D --defined-only "$REAL_LIBRARY" | grep -Eq '[[:space:]]rsvg_handle_render_document$' || fail 'librsvg does not export rsvg_handle_render_document'
+llvm-nm -D --defined-only "$REAL_LIBRARY" | grep -E '[[:space:]]rsvg_handle_new_from_data$' >/dev/null || fail 'librsvg does not export rsvg_handle_new_from_data'
+llvm-nm -D --defined-only "$REAL_LIBRARY" | grep -E '[[:space:]]rsvg_handle_render_document$' >/dev/null || fail 'librsvg does not export rsvg_handle_render_document'
 pkg-config --exists librsvg-2.0 || fail 'pkg-config cannot find librsvg-2.0'
 [[ "$(pkg-config --modversion librsvg-2.0)" == "$VERSION" ]] || fail 'librsvg pkg-config version mismatch'
 

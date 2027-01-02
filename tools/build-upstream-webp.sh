@@ -154,9 +154,9 @@ for library in libwebp.so.9.0.2 libwebpdemux.so.2.17.0; do
     [[ "$(llvm-readelf -h "$path" | awk '/Type:/ {print $2}')" == DYN ]] || {
         echo "WebP output is not a shared ELF object: $path" >&2; exit 1;
     }
-    llvm-readelf -W -l "$path" | grep -q 'GNU_RELRO' || { echo "Missing GNU_RELRO in $path" >&2; exit 1; }
-    llvm-readelf -W -l "$path" | grep -q 'GNU_STACK.* RW ' || { echo "Missing non-executable stack in $path" >&2; exit 1; }
-    llvm-readelf -W -d "$path" | grep -Eq 'BIND_NOW|FLAGS_1.*NOW' || { echo "Missing immediate binding in $path" >&2; exit 1; }
+    llvm-readelf -W -l "$path" | grep 'GNU_RELRO' >/dev/null || { echo "Missing GNU_RELRO in $path" >&2; exit 1; }
+    llvm-readelf -W -l "$path" | grep 'GNU_STACK.* RW ' >/dev/null || { echo "Missing non-executable stack in $path" >&2; exit 1; }
+    llvm-readelf -W -d "$path" | grep -E 'BIND_NOW|FLAGS_1.*NOW' >/dev/null || { echo "Missing immediate binding in $path" >&2; exit 1; }
     while read -r needed; do
         case "$needed" in
             libc.so.6|libm.so.6|libpthread.so|libwebp.so.9|libwebpdemux.so.2|libsharpyuv.so.0) ;;
@@ -171,8 +171,8 @@ for header in "$GRAPHICS_SYSROOT/usr/local/include/webp/decode.h" \
 done
 pkg-config --exists libwebp libwebpdemux
 [[ "$(pkg-config --modversion libwebp)" == "$VERSION" ]]
-llvm-nm -D --defined-only "$GRAPHICS_SYSROOT/usr/local/lib/libwebp.so.9.0.2" | grep -q ' WebPGetDecoderVersion$'
-llvm-nm -D --defined-only "$GRAPHICS_SYSROOT/usr/local/lib/libwebpdemux.so.2.17.0" | grep -q ' WebPGetDemuxVersion$'
+llvm-nm -D --defined-only "$GRAPHICS_SYSROOT/usr/local/lib/libwebp.so.9.0.2" | grep ' WebPGetDecoderVersion$' >/dev/null
+llvm-nm -D --defined-only "$GRAPHICS_SYSROOT/usr/local/lib/libwebpdemux.so.2.17.0" | grep ' WebPGetDemuxVersion$' >/dev/null
 for tool in cwebp dwebp gif2webp img2webp vwebp webpinfo webpmux; do
     [[ ! -e "$GRAPHICS_SYSROOT/usr/local/bin/$tool" ]] || {
         echo "WebP tools must not be installed, found $tool" >&2; exit 1;

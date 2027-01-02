@@ -120,12 +120,12 @@ DESTDIR="$GRAPHICS_SYSROOT" cmake --install "$BUILD_TREE" --component include >"
 path="$GRAPHICS_SYSROOT/usr/local/lib/libjpeg.so.8.3.2"
 [[ -s "$path" ]]
 [[ "$(llvm-readelf -h "$path" | awk '/Type:/ {print $2}')" == DYN ]]
-llvm-readelf -W -l "$path" | grep -q 'GNU_RELRO'
-llvm-readelf -W -l "$path" | grep -q 'GNU_STACK.* RW '
-llvm-readelf -W -d "$path" | grep -Eq 'BIND_NOW|FLAGS_1.*NOW'
+llvm-readelf -W -l "$path" | grep 'GNU_RELRO' >/dev/null
+llvm-readelf -W -l "$path" | grep 'GNU_STACK.* RW ' >/dev/null
+llvm-readelf -W -d "$path" | grep -E 'BIND_NOW|FLAGS_1.*NOW' >/dev/null
 export PKG_CONFIG_LIBDIR="$GRAPHICS_SYSROOT/usr/local/lib/pkgconfig:$GRAPHICS_SYSROOT/usr/lib/pkgconfig"
 export PKG_CONFIG_SYSROOT_DIR="$GRAPHICS_SYSROOT"
 pkg-config --exists libjpeg libturbojpeg
-llvm-nm -D --defined-only "$path" | grep -q ' jpeg_CreateDecompress$'
+llvm-nm -D --defined-only "$path" | grep ' jpeg_CreateDecompress$' >/dev/null
 
 echo "[DONE] Upstream libjpeg-turbo $VERSION for akaOS"

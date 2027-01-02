@@ -142,10 +142,10 @@ DESTDIR="$GRAPHICS_SYSROOT" cmake --install "$BUILD_TREE" >"$BUILD_TREE/install.
 path="$GRAPHICS_SYSROOT/usr/local/lib/libtiff.so.6.1.0"
 [[ -s "$path" ]]
 [[ "$(llvm-readelf -h "$path" | awk '/Type:/ {print $2}')" == DYN ]]
-llvm-readelf -W -l "$path" | grep -q 'GNU_RELRO'
-llvm-readelf -W -l "$path" | grep -q 'GNU_STACK.* RW '
-llvm-readelf -W -d "$path" | grep -Eq 'BIND_NOW|FLAGS_1.*NOW'
+llvm-readelf -W -l "$path" | grep 'GNU_RELRO' >/dev/null
+llvm-readelf -W -l "$path" | grep 'GNU_STACK.* RW ' >/dev/null
+llvm-readelf -W -d "$path" | grep -E 'BIND_NOW|FLAGS_1.*NOW' >/dev/null
 pkg-config --exists libtiff-4
-llvm-nm -D --defined-only "$path" | grep -q ' TIFFOpen$'
+llvm-nm -D --defined-only "$path" | grep ' TIFFOpen$' >/dev/null
 
 echo "[DONE] Upstream libtiff $VERSION for akaOS"

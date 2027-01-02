@@ -171,7 +171,7 @@ verify_library() {
             esac
         fi
     done <<<"$dynamic"
-    llvm-nm -D --defined-only "$library" | grep -Fq " $symbol" || fail "$library does not export $symbol"
+    llvm-nm -D --defined-only "$library" | grep -F " $symbol" >/dev/null || fail "$library does not export $symbol"
     printf '[PASS] %s: ELF64 x86_64, SONAME, PIC, full RELRO/NOW, NX stack, stripped, stack protector, FORTIFY flags\n' "$soname"
 }
 verify_build_flags

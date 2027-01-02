@@ -113,7 +113,7 @@ for prerequisite in "$SYSROOT/usr/local/lib/libudev.so.1" \
     [[ -f "$prerequisite" ]] || fail "missing installed libudev prerequisite: $prerequisite; run tools/build-upstream-libudev.sh first"
 done
 pkg-config --exists libudev || fail 'installed libudev pkg-config metadata is not usable'
-llvm-nm -D --defined-only "$SYSROOT/usr/local/lib/libudev.so.1" | grep -Fq ' udev_new' || \
+llvm-nm -D --defined-only "$SYSROOT/usr/local/lib/libudev.so.1" | grep -F ' udev_new' >/dev/null || \
     fail 'installed libudev does not export udev_new'
 
 fetch_archive "$LIBEVDEV_ARCHIVE" "libevdev-$LIBEVDEV_VERSION.tar.xz" "$LIBEVDEV_URL" "$LIBEVDEV_SHA256"

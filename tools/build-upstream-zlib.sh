@@ -125,12 +125,12 @@ sed -e 's|^prefix=.*$|prefix=/usr|' \
 
 path="$GRAPHICS_SYSROOT/usr/local/lib/libz.so.$VERSION"
 [[ "$(llvm-readelf -h "$path" | awk '/Type:/ {print $2}')" == DYN ]]
-llvm-readelf -W -l "$path" | grep -q 'GNU_RELRO'
-llvm-readelf -W -l "$path" | grep -q 'GNU_STACK.* RW '
-llvm-readelf -W -d "$path" | grep -Eq 'BIND_NOW|FLAGS_1.*NOW'
+llvm-readelf -W -l "$path" | grep 'GNU_RELRO' >/dev/null
+llvm-readelf -W -l "$path" | grep 'GNU_STACK.* RW ' >/dev/null
+llvm-readelf -W -d "$path" | grep -E 'BIND_NOW|FLAGS_1.*NOW' >/dev/null
 export PKG_CONFIG_LIBDIR="$GRAPHICS_SYSROOT/usr/local/lib/pkgconfig:$GRAPHICS_SYSROOT/usr/lib/pkgconfig"
 export PKG_CONFIG_SYSROOT_DIR="$GRAPHICS_SYSROOT"
 pkg-config --exists zlib
-llvm-nm -D --defined-only "$path" | grep -q ' deflate$'
+llvm-nm -D --defined-only "$path" | grep ' deflate$' >/dev/null
 
 echo "[DONE] Upstream zlib $VERSION for akaOS"

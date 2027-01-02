@@ -199,15 +199,15 @@ library="$GRAPHICS_SYSROOT/usr/local/lib/libheif.so.1"
 [[ "$(llvm-readelf -h "$library" | awk '/Type:/ {print $2}')" == DYN ]] || {
     echo "libheif output is not a shared ELF object" >&2; exit 1;
 }
-llvm-readelf -hW "$library" | grep -Eq 'Class:[[:space:]]+ELF64'
-llvm-readelf -hW "$library" | grep -Eq 'Machine:[[:space:]]+Advanced Micro Devices X86-64'
-llvm-readelf -dW "$library" | grep -Fq 'Library soname: [libheif.so.1]'
-if llvm-readelf -dW "$library" | grep -Eq '\((RPATH|RUNPATH)\)'; then
+llvm-readelf -hW "$library" | grep -E 'Class:[[:space:]]+ELF64' >/dev/null
+llvm-readelf -hW "$library" | grep -E 'Machine:[[:space:]]+Advanced Micro Devices X86-64' >/dev/null
+llvm-readelf -dW "$library" | grep -F 'Library soname: [libheif.so.1]' >/dev/null
+if llvm-readelf -dW "$library" | grep -E '\((RPATH|RUNPATH)\)' >/dev/null; then
     echo "libheif output contains a host RPATH/RUNPATH" >&2; exit 1
 fi
-llvm-readelf -W -l "$library" | grep -q 'GNU_RELRO'
-llvm-readelf -W -l "$library" | grep -q 'GNU_STACK.* RW '
-llvm-readelf -W -d "$library" | grep -Eq 'BIND_NOW|FLAGS_1.*NOW'
+llvm-readelf -W -l "$library" | grep 'GNU_RELRO' >/dev/null
+llvm-readelf -W -l "$library" | grep 'GNU_STACK.* RW ' >/dev/null
+llvm-readelf -W -d "$library" | grep -E 'BIND_NOW|FLAGS_1.*NOW' >/dev/null
 while read -r needed; do
     case "$needed" in
         libheif.so.1|libc.so.6|libm.so.6|libpthread.so|libc++.so.1|libc++abi.so.1|libunwind.so.1|libjpeg.so.8.3.2|libpng16.so.16|libtiff.so.6|libwebp.so.9|libsharpyuv.so.0|libz.so.1) ;;
@@ -226,7 +226,7 @@ pkg-config --exists libheif
 if pkg-config --libs --static libheif | grep -Eq -- '(^| )-l(stdc\+\+|c\+\+)( |$)'; then
     echo "libheif.pc selects a host C++ runtime" >&2; exit 1
 fi
-llvm-nm -D --defined-only "$library" | grep -q ' heif_get_version$'
+llvm-nm -D --defined-only "$library" | grep ' heif_get_version$' >/dev/null
 [[ ! -e "$GRAPHICS_SYSROOT/usr/local/bin/heif-enc" && ! -e "$GRAPHICS_SYSROOT/usr/local/bin/heif-dec" ]]
 
 echo "[DONE] Upstream libheif $VERSION for akaOS"
