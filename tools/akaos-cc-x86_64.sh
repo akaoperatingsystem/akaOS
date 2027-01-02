@@ -113,7 +113,7 @@ fi
 if (( compile_mode || has_source )); then
     link_flags=()
     if (( ! compile_mode )); then
-        link_flags=(-Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,-s -Wl,--strip-all)
+        link_flags=(-nostartfiles -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,-s -Wl,--strip-all)
         if (( ! shared_link && ! relocatable_link )); then
             link_flags+=(-pie)
         fi

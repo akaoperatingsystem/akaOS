@@ -58,6 +58,10 @@ if [[ ! -f "$BUILD_TREE/Makefile" ]]; then
             libpcre2_posix_la_LDFLAGS="-nostdlib -Wl,--allow-shlib-undefined"
     ) >"$BUILD_TREE/configure.log" 2>&1 || {
         tail -50 "$BUILD_TREE/configure.log" >&2
+        if [[ -f "$BUILD_TREE/config.log" ]]; then
+            echo "--- config.log ---" >&2
+            tail -50 "$BUILD_TREE/config.log" >&2
+        fi
         exit 1
     }
 fi
